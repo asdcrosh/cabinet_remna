@@ -32,6 +32,7 @@ export interface EnsureSubscriptionInput {
   email: string                   // для Remnawave username
   paymentId?: string              // локальный Payment.id, если выдача идёт из webhook
   periodMode?: 'AUTO' | 'REPLACE' | 'EXTEND'
+  deviceLimitOverride?: number
   whitelistAddon?: {
     internalSquads: string[]
     activatedAt?: Date
@@ -45,6 +46,7 @@ export interface EnsureSubscriptionInput {
     deviceLimit: number
     unlimitedDevices?: boolean
     activeInternalSquads?: string[]
+    externalSquadUuid?: string | null
   }
 }
 
@@ -83,7 +85,16 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
 
   const now = new Date()
   const latestSubscription = getLatestActiveSubscription(user.subscriptions)
-  const isPlanSwitch = Boolean(latestSubscription && latestSubscription.planId !== input.plan.id)
+  const preservesDeviceLimit = input.periodMode === 'EXTEND'
+    && latestSubscription?.planId === input.plan.id
+    && latestSubscription.expireAt > now
+  const plan = {
+    ...input.plan,
+    deviceLimit: input.deviceLimitOverride
+      ?? (preservesDeviceLimit ? latestSubscription.deviceLimit : null)
+      ?? input.plan.deviceLimit,
+  }
+  const isPlanSwitch = Boolean(latestSubscription && latestSubscription.planId !== plan.id)
   const whitelistAddonSource = user.subscriptions.find((subscription) =>
     hasWhitelistAddonEntitlement(subscription, now)
   )
@@ -103,7 +114,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
     rewardSquads: whitelistAddonRewardSquads,
   } = whitelistAddonState
   const activeInternalSquads = Array.from(new Set([
-    ...resolvePlanActiveInternalSquads(input.plan.activeInternalSquads),
+    ...resolvePlanActiveInternalSquads(plan.activeInternalSquads),
     ...whitelistAddonSquads,
   ]))
 
@@ -111,8 +122,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
   let isNew = false
 
   if (hasRemnawaveUserReference(user)) {
-    const activeSubscription = getLatestActiveSubscription(user.subscriptions)
-    const newExpire = computeNewExpireAt(activeSubscription, input.plan, input.periodMode)
+    const newExpire = computeNewExpireAt(latestSubscription, plan, input.periodMode)
     try {
       const updated = await remnawave.updateUser(remnawaveUserReference(user), {
         expireAt: newExpire.toISOString(),
@@ -120,11 +130,12 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
         // При продлении лимит обычно не меняется — но если у нового тарифа другой
         // (например, с безлимита переходим на 200 ГБ), обновим:
         trafficLimitBytes:
-          input.plan.trafficLimitGb == null ? 0 : Number(gbToBytes(input.plan.trafficLimitGb)),
-        hwidDeviceLimit: input.plan.unlimitedDevices ? 0 : input.plan.deviceLimit,
+          plan.trafficLimitGb == null ? 0 : Number(gbToBytes(plan.trafficLimitGb)),
+        hwidDeviceLimit: plan.unlimitedDevices ? 0 : plan.deviceLimit,
         telegramId: toRemnawaveTelegramId(user.telegramId),
         tag: 'IMPORTED',
         activeInternalSquads,
+        ...(plan.externalSquadUuid ? { externalSquadUuidIfMissing: plan.externalSquadUuid } : {}),
       })
       remnawaveUser = updated.response
       if (input.periodMode === 'REPLACE') {
@@ -141,7 +152,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
         localUserId: user.id,
         email: input.email,
         expireAt: newExpire,
-        plan: input.plan,
+        plan,
         activeInternalSquads,
         telegramId: user.telegramId,
       })
@@ -160,12 +171,12 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
   } else {
     // Создаём
     isNew = true
-    const expireAt = computeNewExpireAt(undefined, input.plan, input.periodMode)
+    const expireAt = computeNewExpireAt(undefined, plan, input.periodMode)
     const created = await createRemnawaveUser({
       localUserId: user.id,
       email: input.email,
       expireAt,
-      plan: input.plan,
+      plan,
       activeInternalSquads,
       telegramId: user.telegramId,
     })
@@ -204,7 +215,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
       ? await tx.subscription.update({
           where: { id: latestSubscription.id },
           data: {
-            planId: input.plan.id,
+            planId: plan.id,
             planManagedByCabinet: true,
             startAt: isPlanSwitch ? new Date() : undefined,
             expireAt: new Date(remnawaveUser.expireAt),
@@ -212,7 +223,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
             trafficLimitBytes: trafficLimit === 0n ? null : trafficLimit,
             trafficUsedBytes: trafficUsed,
             lifetimeUsedBytes: lifetimeUsed,
-            deviceLimit: input.plan.unlimitedDevices ? null : input.plan.deviceLimit,
+            deviceLimit: plan.unlimitedDevices ? null : plan.deviceLimit,
             lastSyncedAt: new Date(),
             pendingSync: false,
             whitelistAddonActive,
@@ -231,7 +242,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
       : await tx.subscription.create({
           data: {
             userId: user.id,
-            planId: input.plan.id,
+            planId: plan.id,
             planManagedByCabinet: true,
             startAt: new Date(),
             expireAt: new Date(remnawaveUser.expireAt),
@@ -239,7 +250,7 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
             trafficLimitBytes: trafficLimit === 0n ? null : trafficLimit,
             trafficUsedBytes: trafficUsed,
             lifetimeUsedBytes: lifetimeUsed,
-            deviceLimit: input.plan.unlimitedDevices ? null : input.plan.deviceLimit,
+            deviceLimit: plan.unlimitedDevices ? null : plan.deviceLimit,
             lastSyncedAt: new Date(),
             pendingSync: false,
             whitelistAddonActive,
@@ -439,6 +450,7 @@ function createRemnawaveUser(input: {
       input.plan.trafficLimitGb == null ? 0 : Number(gbToBytes(input.plan.trafficLimitGb)),
     hwidDeviceLimit: input.plan.unlimitedDevices ? 0 : input.plan.deviceLimit,
     activeInternalSquads: input.activeInternalSquads,
+    ...(input.plan.externalSquadUuid ? { externalSquadUuid: input.plan.externalSquadUuid } : {}),
     // По умолчанию — месячный сброс. Если в Remnawave вы настроили
     // свою стратегию — поменяйте здесь.
     trafficLimitStrategy: 'MONTH',

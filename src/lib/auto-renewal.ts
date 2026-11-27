@@ -368,7 +368,7 @@ export async function refreshAutoRenewalSchedule(userId: string, paymentId?: str
       select: { personalDiscountPercent: true },
     }),
   ])
-  if (!subscription?.plan || subscription.plan.isPromo || subscription.plan.priceKopecks <= 0) return
+  if (!subscription?.plan) return
   const subscriptionDeviceLimit = subscription.deviceLimit ?? subscription.plan.deviceLimit
   const currentPricing = tryCalculateRenewalPricing(
     subscription.plan,
@@ -383,7 +383,9 @@ export async function refreshAutoRenewalSchedule(userId: string, paymentId?: str
   )
   const currentPriceKopecks = currentPricing?.totalAmountKopecks ?? null
   const consentCurrent = (
-    !subscription.plan.unlimitedDuration
+    !subscription.plan.isPromo
+    && subscription.plan.priceKopecks > 0
+    && !subscription.plan.unlimitedDuration
     && setting.planId === subscription.plan.id
     && setting.deviceLimit === subscriptionDeviceLimit
     && addonConfigurationValid
@@ -404,6 +406,7 @@ export async function refreshAutoRenewalSchedule(userId: string, paymentId?: str
       lastError: consentCurrent ? null : 'Условия тарифа изменились. Требуется новое согласие на автопродление.',
     },
   })
+  return consentCurrent ? 'ACTIVE' as const : 'PAUSED' as const
 }
 
 export async function registerAutoRenewalFailure(paymentId: string, reason: string) {

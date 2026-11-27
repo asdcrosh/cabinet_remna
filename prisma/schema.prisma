@@ -34,6 +34,7 @@ model Plan {
   deviceAddonEnabled           Boolean          @default(false)
   extraDevicePriceKopecks      Int              @default(0)
   activeInternalSquads         String[]         @default([]) // UUID squads Remnawave для этого тарифа
+  externalSquadUuid            String?          @db.Uuid // внешний сквад тарифа из Remnashop
   whitelistAddonEnabled        Boolean          @default(false)
   whitelistAddonPriceKopecks   Int              @default(0)
   whitelistAddonInternalSquads String[]         @default([])

@@ -8,6 +8,8 @@ import { logError } from '@/lib/logger'
 import { RemnawaveError } from '@/lib/remnawave'
 import { terminateUserSubscription } from '@/lib/subscription-termination'
 import { buildServerErrorDiagnostics } from '@/lib/error-diagnostics'
+import { refreshAutoRenewalSchedule } from '@/lib/auto-renewal'
+import { withDistributedLock } from '@/lib/distributed-lock'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -15,6 +17,7 @@ export const dynamic = 'force-dynamic'
 const schema = z.object({
   planId: z.string().min(1),
   mode: z.enum(['REPLACE', 'EXTEND']).default('REPLACE'),
+  deviceLimit: z.number().int().min(1).max(100).optional(),
 })
 
 export const POST = withAuth(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -23,8 +26,12 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
   const body = await req.json().catch(() => null)
   const parsed = schema.safeParse(body)
   if (!parsed.success) {
-    return jsonResponse({ error: 'Выберите тариф и способ начисления' }, { status: 400 })
+    const invalidLimit = parsed.error.issues.some((issue) => issue.path[0] === 'deviceLimit')
+    return jsonResponse({
+      error: invalidLimit ? 'Укажите целое количество устройств от 1 до 100' : 'Выберите тариф и способ начисления',
+    }, { status: 400 })
   }
+  const { planId, mode, deviceLimit } = parsed.data
 
   const [actor, user, plan] = await Promise.all([
     prisma.user.findUnique({ where: { id: session.uid }, select: { role: true } }),
@@ -32,7 +39,7 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
       where: { id },
       select: { id: true, email: true, role: true },
     }),
-    prisma.plan.findUnique({ where: { id: parsed.data.planId } }),
+    prisma.plan.findUnique({ where: { id: planId } }),
   ])
 
   if (!actor || !user) {
@@ -44,45 +51,57 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
   if (user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
     return jsonResponse({ error: 'Изменять главного администратора нельзя' }, { status: 403 })
   }
+  if (plan.unlimitedDevices && deviceLimit != null) {
+    return jsonResponse({ error: 'В тарифе уже включён безлимит устройств' }, { status: 422 })
+  }
 
-  const result = await ensureRemnawaveSubscription({
-    userId: user.id,
-    email: user.email,
-    periodMode: parsed.data.mode,
-    plan: {
-      id: plan.id,
-      name: plan.name,
-      durationDays: plan.durationDays,
-      unlimitedDuration: plan.unlimitedDuration,
-      trafficLimitGb: plan.trafficLimitGb,
-      deviceLimit: plan.deviceLimit,
-      unlimitedDevices: plan.unlimitedDevices,
-      activeInternalSquads: plan.activeInternalSquads,
-    },
-  })
+  const grant = await withDistributedLock(`payment-provisioning:${user.id}`, async () => {
+    const { subscription, remnawaveUser } = await ensureRemnawaveSubscription({
+      userId: user.id,
+      email: user.email,
+      periodMode: mode,
+      deviceLimitOverride: deviceLimit,
+      plan,
+    })
 
-  await writeAuditLog({
-    actorId: session.uid,
-    targetId: user.id,
-    action: 'ADMIN_PLAN_ASSIGNED',
-    message: parsed.data.mode === 'REPLACE' ? 'Администратор назначил тариф' : 'Администратор продлил тариф',
-    metadata: {
-      planId: plan.id,
-      planName: plan.name,
-      mode: parsed.data.mode,
-      subscriptionId: result.subscription.id,
-      expireAt: result.subscription.expireAt.toISOString(),
-    },
-    request: req,
-  })
+    const autoRenewalStatus = await refreshAutoRenewalSchedule(user.id).catch((error) => {
+      logError('admin.subscription_auto_renewal_refresh_failed', error, { userId: user.id })
+      return 'UNCHECKED' as const
+    })
 
+    await writeAuditLog({
+      actorId: session.uid,
+      targetId: user.id,
+      action: 'ADMIN_PLAN_ASSIGNED',
+      message: mode === 'REPLACE' ? 'Администратор назначил тариф' : 'Администратор продлил тариф',
+      metadata: {
+        planId: plan.id,
+        planName: plan.name,
+        mode,
+        subscriptionId: subscription.id,
+        expireAt: subscription.expireAt.toISOString(),
+        deviceLimit: subscription.deviceLimit,
+        externalSquadUuid: remnawaveUser?.externalSquadUuid ?? null,
+      },
+      request: req,
+    })
+
+    return { subscription, autoRenewalStatus }
+  }, { timeoutMs: 120_000 })
+  if (!grant.acquired) {
+    return jsonResponse({ error: 'Подписка уже обновляется. Попробуйте ещё раз.' }, { status: 409 })
+  }
+
+  const { subscription, autoRenewalStatus } = grant.value
   return jsonResponse({
     subscription: {
-      id: result.subscription.id,
-      planId: result.subscription.planId,
-      expireAt: result.subscription.expireAt.toISOString(),
-      status: result.subscription.status,
+      id: subscription.id,
+      planId: subscription.planId,
+      expireAt: subscription.expireAt.toISOString(),
+      status: subscription.status,
+      deviceLimit: subscription.deviceLimit,
     },
+    autoRenewalStatus: autoRenewalStatus ?? null,
   })
 })
 

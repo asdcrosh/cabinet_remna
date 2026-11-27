@@ -15,12 +15,15 @@ export interface UserPlanOption {
   priceKopecks: number
   durationDays: number
   isActive: boolean
+  deviceLimit: number
+  unlimitedDevices: boolean
 }
 
 export function UserPlanButton({
   userId,
   email,
   currentPlanId,
+  currentDeviceLimit,
   plans,
   showLabel = false,
   label = 'Назначить тариф',
@@ -29,6 +32,7 @@ export function UserPlanButton({
   userId: string
   email: string
   currentPlanId: string | null
+  currentDeviceLimit: number | null
   plans: UserPlanOption[]
   showLabel?: boolean
   label?: string
@@ -39,9 +43,14 @@ export function UserPlanButton({
   const [planId, setPlanId] = useState(currentPlanId ?? plans[0]?.id ?? '')
   // По умолчанию срок добавляется к текущему: перезапись подписки — осознанный выбор.
   const [mode, setMode] = useState<'REPLACE' | 'EXTEND'>('EXTEND')
+  const [deviceLimitOverride, setDeviceLimitOverride] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
   const [serverError, setServerError] = useState<string | null>(null)
+  const selectedPlan = plans.find((plan) => plan.id === planId)
+  const defaultDeviceLimit = mode === 'EXTEND' && planId === currentPlanId
+    ? currentDeviceLimit ?? selectedPlan?.deviceLimit
+    : selectedPlan?.deviceLimit
   const filteredPlans = plans.filter((plan) =>
     `${plan.name} ${plan.durationDays} ${formatPrice(plan.priceKopecks)}`
       .toLowerCase()
@@ -51,17 +60,25 @@ export function UserPlanButton({
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setServerError(null)
-    if (!planId) {
+    if (!selectedPlan) {
       setServerError('Выберите тариф')
       return
     }
     setLoading(true)
     try {
-      await apiFetch(`/api/admin/users/${userId}/plan`, {
+      const { autoRenewalStatus } = await apiFetch<{ autoRenewalStatus: 'ACTIVE' | 'PAUSED' | 'UNCHECKED' | null }>(`/api/admin/users/${userId}/plan`, {
         method: 'POST',
-        body: JSON.stringify({ planId, mode }),
+        body: JSON.stringify({
+          planId,
+          mode,
+          deviceLimit: !selectedPlan.unlimitedDevices && deviceLimitOverride != null
+            ? Number(deviceLimitOverride)
+            : undefined,
+        }),
       })
-      toast(mode === 'REPLACE' ? 'Тариф назначен, новый период начат' : 'Тариф начислен к текущему сроку', 'success')
+      const message = mode === 'REPLACE' ? 'Тариф назначен, новый период начат' : 'Тариф начислен к текущему сроку'
+      toast(autoRenewalStatus === 'PAUSED' ? `${message}. Автопродление на паузе.` : message, 'success')
+      if (autoRenewalStatus === 'UNCHECKED') toast('Не удалось проверить состояние автопродления')
       setOpen(false)
       router.refresh()
     } catch (error) {
@@ -76,7 +93,11 @@ export function UserPlanButton({
       <button
         type="button"
         className={`${primary ? 'btn-primary' : 'btn-secondary hover:text-emerald-700 dark:hover:text-emerald-300'} h-10 min-h-10 shrink-0 ${showLabel ? 'px-3' : 'w-10 px-0'}`}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setDeviceLimitOverride(null)
+          setServerError(null)
+          setOpen(true)
+        }}
         title={label}
         aria-label={label}
       >
@@ -115,7 +136,10 @@ export function UserPlanButton({
                   planId === plan.id ? 'border-slate-950 bg-slate-50 dark:border-white dark:bg-white/5' : ''
                 }`}
               >
-                <input type="radio" name="plan" checked={planId === plan.id} onChange={() => setPlanId(plan.id)} />
+                <input type="radio" name="plan" checked={planId === plan.id} onChange={() => {
+                  setPlanId(plan.id)
+                  setDeviceLimitOverride(null)
+                }} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{plan.name}</span>
                   <span className="text-xs text-slate-500">
@@ -145,13 +169,36 @@ export function UserPlanButton({
               : 'Срок выбранного тарифа добавится к текущей подписке.'}
           </p>
 
+          {selectedPlan && (selectedPlan.unlimitedDevices ? (
+            <div>
+              <div className="label">Количество устройств</div>
+              <p className="text-sm">Безлимит</p>
+            </div>
+          ) : (
+            <label className="block">
+              <span className="label">Количество устройств</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={deviceLimitOverride == null ? Math.max(100, defaultDeviceLimit ?? 0) : 100}
+                step={1}
+                required
+                disabled={loading}
+                className="input"
+                value={deviceLimitOverride ?? defaultDeviceLimit ?? ''}
+                onChange={(event) => setDeviceLimitOverride(event.target.value)}
+              />
+            </label>
+          ))}
+
           {serverError && (
             <FormAlert>{serverError}</FormAlert>
           )}
 
           <div className="grid grid-cols-2 gap-2 border-t pt-4 sm:flex sm:justify-end">
             <button type="button" className="btn-secondary" onClick={() => setOpen(false)} disabled={loading}>Отмена</button>
-            <button type="submit" className="btn-primary" disabled={loading || !planId}>
+            <button type="submit" className="btn-primary" disabled={loading || !selectedPlan}>
               <Save className="h-4 w-4" />
               {loading ? 'Применяем...' : 'Назначить'}
             </button>

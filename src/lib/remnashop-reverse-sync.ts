@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
-import { remnawave } from './remnawave'
+import { remnawave, remnawaveUserReference } from './remnawave'
 import { remnashopQuery } from './remnashop-db'
 import { logInfo, logWarn } from './logger'
 import { markSyncFailed, markSyncSkipped, markSyncSucceeded } from './sync-events'
@@ -304,6 +304,9 @@ async function upsertRemnashopSubscription(input: {
         input.remnashopRemnawaveUuid
       )
     : null
+  const externalSquadUuid = columns.has('external_squad') && input.payment.plan.externalSquadUuid
+    ? (await remnawave.getUser(remnawaveUserReference(input.payment.user))).response.externalSquadUuid
+    : undefined
   const data = pickExistingColumns(columns, {
     user_id: input.remnashopUserId,
     plan_id: input.payment.plan.remnashopPlanId,
@@ -313,6 +316,7 @@ async function upsertRemnashopSubscription(input: {
     is_trial: false,
     disabled_by_channel_leave: false,
     internal_squads: snapshot.internal_squads,
+    ...(externalSquadUuid ? { external_squad: externalSquadUuid } : {}),
     traffic_limit_strategy: 'NO_RESET',
     tag: null,
     expire_at: input.payment.subscription.expireAt,
@@ -330,7 +334,7 @@ async function upsertRemnashopSubscription(input: {
 
   const id = await insertRow('subscriptions', columns, {
     ...data,
-    external_squad: null,
+    external_squad: externalSquadUuid ?? null,
   })
   return Number(id)
 }
@@ -590,7 +594,7 @@ function buildPlanSnapshot(payment: PaymentForRemnashopSync) {
     device_limit: deviceLimit,
     duration: unlimitedDuration ? 0 : durationDays,
     internal_squads: activeInternalSquads ?? [],
-    external_squad: null,
+    external_squad: payment.plan.externalSquadUuid ?? null,
     is_trial: false,
   }
 }

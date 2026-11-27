@@ -159,6 +159,35 @@ describe('ensureRemnawaveSubscription', () => {
     )
   })
 
+  it.each([
+    { periodMode: 'EXTEND', deviceLimitOverride: undefined, expectedLimit: 8 },
+    { periodMode: 'EXTEND', deviceLimitOverride: 3, expectedLimit: 3 },
+    { periodMode: 'REPLACE', deviceLimitOverride: undefined, expectedLimit: 5 },
+  ] as const)('applies the effective limit in $periodMode with override $deviceLimitOverride', async ({ periodMode, deviceLimitOverride, expectedLimit }) => {
+    const externalSquadUuid = '11111111-1111-4111-8111-111111111111'
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{ id: 'sub-1', planId: plan.id, expireAt: new Date('2026-02-01'), status: 'ACTIVE', deviceLimit: 8 }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.remnawave.resetTraffic.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+
+    await ensureRemnawaveSubscription({
+      userId: 'user-1', email: 'user@example.com', periodMode, deviceLimitOverride,
+      plan: { ...plan, externalSquadUuid },
+    })
+
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      expect.objectContaining({ hwidDeviceLimit: expectedLimit, externalSquadUuidIfMissing: externalSquadUuid }),
+    )
+    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deviceLimit: expectedLimit }),
+    }))
+  })
+
   it('reapplies the same target after external success and local commit failure', async () => {
     const currentExpireAt = new Date('2026-01-15T00:00:00.000Z')
     mocks.prisma.payment.findUnique.mockResolvedValue({
@@ -540,7 +569,8 @@ describe('ensureRemnawaveSubscription', () => {
     )
   })
 
-  it('sends Telegram ID when creating a new Remnawave user', async () => {
+  it('sends Telegram ID, the assigned device limit and the plan squad for a new Remnawave user', async () => {
+    const externalSquadUuid = '11111111-1111-4111-8111-111111111111'
     mocks.prisma.payment.findUnique.mockResolvedValue(null)
     mocks.prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',
@@ -556,15 +586,21 @@ describe('ensureRemnawaveSubscription', () => {
     await ensureRemnawaveSubscription({
       userId: 'user-1',
       email: 'user@example.com',
-      plan,
+      deviceLimitOverride: 8,
+      plan: { ...plan, externalSquadUuid },
     })
 
     expect(mocks.remnawave.createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'user@example.com',
         telegramId: 8507156675,
+        hwidDeviceLimit: 8,
+        externalSquadUuid,
       })
     )
+    expect(mocks.prisma.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deviceLimit: 8 }),
+    }))
   })
 
   it('reactivates the existing Remnawave profile after a canceled subscription', async () => {

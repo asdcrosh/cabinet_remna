@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
   const prisma = {
+    plan: { aggregate: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     payment: {
       findFirst: vi.fn(),
       update: vi.fn(),
@@ -34,11 +35,40 @@ vi.mock('./subscription-termination', () => ({
   terminateUserSubscription: mocks.terminateUserSubscription,
 }))
 
-import { makeSourcePlanKey, syncRemnashopPaymentsToCabinet } from './remnashop-sync'
+import { makeSourcePlanKey, syncRemnashopCatalog, syncRemnashopPaymentsToCabinet } from './remnashop-sync'
 
 describe('Remnashop catalog keys', () => {
   it('keeps a zero-day source duration linked to its normalized one-day Cabinet plan', () => {
     expect(makeSourcePlanKey(4, 0)).toBe(makeSourcePlanKey(4, 1))
+  })
+
+  it.each([true, false])('syncs the optional external squad column from Remnashop (exists: %s)', async (hasExternalSquad) => {
+    const externalSquadUuid = hasExternalSquad ? '11111111-1111-4111-8111-111111111111' : null
+    mocks.prisma.$transaction.mockImplementation(async (callback) => callback(mocks.prisma))
+    mocks.prisma.plan.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } })
+    mocks.prisma.plan.findFirst.mockResolvedValue({ id: 'plan-1' })
+    mocks.prisma.plan.update.mockResolvedValue({ id: 'plan-1' })
+    mocks.prisma.plan.findMany.mockResolvedValue([])
+    mocks.remnashopQuery.mockImplementation(async (sql: string, values?: string[]) => {
+      if (sql.includes('FROM information_schema.columns') && values?.[0] === 'plans') {
+        return { rows: hasExternalSquad ? [{ column_name: 'external_squad' }] : [] }
+      }
+      if (sql.includes('FROM plans p')) {
+        expect(sql).toContain(hasExternalSquad ? 'p.external_squad::text' : 'NULL::text AS external_squad')
+        return { rows: [{
+          id: 10, name: 'Стандарт', is_active: true, is_trial: false, traffic_limit: 0,
+          device_limit: 5, duration_days: 30, price_rub: '199', internal_squads: [],
+          external_squad: externalSquadUuid, availability: 'ALL', allowed_telegram_ids: [], allowed_emails: [],
+        }] }
+      }
+      return { rows: [] }
+    })
+
+    await syncRemnashopCatalog({ includePromoCodes: false })
+
+    expect(mocks.prisma.plan.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ externalSquadUuid }),
+    }))
   })
 })
 

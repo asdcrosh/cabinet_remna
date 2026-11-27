@@ -68,10 +68,12 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
           deviceLimit: purchaseSnapshot.selectedDeviceLimit,
           unlimitedDevices: purchaseSnapshot.unlimitedDevices,
           activeInternalSquads: purchaseSnapshot.activeInternalSquads,
+          externalSquadUuid: payment.plan?.externalSquadUuid,
         }
       : {
           ...input.plan,
           deviceLimit: payment.deviceLimit ?? input.plan.deviceLimit,
+          externalSquadUuid: payment.plan?.externalSquadUuid,
         },
   }
 

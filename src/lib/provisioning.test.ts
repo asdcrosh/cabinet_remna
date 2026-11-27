@@ -187,10 +187,12 @@ describe('provisionPaymentSubscription', () => {
     expect(mocks.syncCabinetPaymentToRemnashopBestEffort).not.toHaveBeenCalled()
   })
 
-  it('uses the paid device limit snapshot and trims only excess devices', async () => {
+  it('uses the paid device limit and the plan external squad, and trims only excess devices', async () => {
+    const externalSquadUuid = '11111111-1111-4111-8111-111111111111'
     mocks.prisma.payment.findUnique.mockResolvedValue({
       id: 'pay-1',
       deviceLimit: 8,
+      plan: { externalSquadUuid },
       planSnapshot: {
         version: 1,
         id: 'plan-1',
@@ -227,6 +229,7 @@ describe('provisionPaymentSubscription', () => {
       plan: expect.objectContaining({
         deviceLimit: 8,
         activeInternalSquads: ['squad-1'],
+        externalSquadUuid,
       }),
     }))
     expect(mocks.trimUserDevicesToLimit).toHaveBeenCalledWith({

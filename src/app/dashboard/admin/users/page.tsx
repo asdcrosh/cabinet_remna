@@ -10,7 +10,7 @@ import { BonusBoxAttemptsButton } from '@/components/admin/bonus-box-attempts-bu
 import { UserProfileEditButton } from '@/components/admin/user-profile-edit-button'
 import { LazyListLoader } from '@/components/admin/lazy-list-loader'
 import { ADMIN_LIST_PAGE_SIZE, parseAdminListLimit } from '@/lib/admin-list'
-import { UserPlanButton } from '@/components/admin/user-plan-button'
+import { UserPlanButton, type UserPlanOption } from '@/components/admin/user-plan-button'
 import { UserDetailsButton, type AdminUserDetails } from '@/components/admin/user-details-button'
 import { UserSyncButton } from '@/components/admin/user-sync-button'
 import { formatPrice } from '@/lib/format'
@@ -109,7 +109,7 @@ export default async function AdminUsersPage({
     }),
     prisma.plan.findMany({
       orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }],
-      select: { id: true, name: true, priceKopecks: true, durationDays: true, isActive: true },
+      select: { id: true, name: true, priceKopecks: true, durationDays: true, isActive: true, deviceLimit: true, unlimitedDevices: true },
     }),
   ])
   const now = new Date()
@@ -398,6 +398,7 @@ function buildUserDetails(user: {
     trafficLimitBytes: bigint | null
     trafficUsedBytes: bigint
     lastSyncedAt: Date
+    deviceLimit: number | null
     whitelistAddonActive: boolean
     whitelistAddonExpireAt: Date | null
     plan: { name: string } | null
@@ -545,7 +546,7 @@ function UserActions({
   subscriptionPlanId: string | null
   attemptsCount: number
   actorRole: string
-  plans: Array<{ id: string; name: string; priceKopecks: number; durationDays: number; isActive: boolean }>
+  plans: UserPlanOption[]
   showLabels?: boolean
 }) {
   const canManageUser = actorRole === 'SUPER_ADMIN' || user.role !== 'SUPER_ADMIN'
@@ -584,6 +585,7 @@ function UserActions({
           userId={user.id}
           email={user.email}
           currentPlanId={subscriptionPlanId}
+          currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
           plans={plans}
           showLabel={showLabels}
         />

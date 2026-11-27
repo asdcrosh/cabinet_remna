@@ -83,6 +83,26 @@ describe('Remnawave v2/v3 user identifiers', () => {
     })
   })
 
+  it.each([null, '11111111-1111-4111-8111-222222222222'])('applies the fallback only when the external squad is absent (%s)', async (externalSquadUuid) => {
+    const defaultSquad = '11111111-1111-4111-8111-333333333333'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ response: { ...v2User, externalSquadUuid } }))
+      .mockResolvedValueOnce(jsonResponse({ response: v2User }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { remnawave } = await import('./remnawave')
+
+    await remnawave.updateUser({ uuid: v2User.uuid }, {
+      hwidDeviceLimit: 8,
+      externalSquadUuidIfMissing: defaultSquad,
+    })
+
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      uuid: v2User.uuid,
+      hwidDeviceLimit: 8,
+      ...(externalSquadUuid ? {} : { externalSquadUuid: defaultSquad }),
+    })
+  })
+
   it('falls back from numeric id to UUID when a v2 route rejects the id', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ message: 'Validation failed' }, 400))
