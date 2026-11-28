@@ -108,6 +108,7 @@ export interface UpdateUserRequest {
 
 export interface UserResponse {
   activeInternalSquads?: Array<{ uuid: string; name?: string }>
+  externalSquadUuid?: string | null
   id?: number
   uuid?: string
   shortUuid: string
@@ -792,11 +793,17 @@ export const remnawave = {
     )
   },
 
-  async updateUser(reference: RemnawaveUserReference, input: UpdateUserRequest) {
+  async updateUser(
+    reference: RemnawaveUserReference,
+    { externalSquadUuidIfMissing, ...input }: UpdateUserRequest & { externalSquadUuidIfMissing?: string }
+  ) {
     const user = await resolveUser(reference)
     const identifier = resolvedIdentifier(user)
     return request<{ response: UserResponse }>('PATCH', '/api/users', {
       ...identifier.body,
+      ...(externalSquadUuidIfMissing && !user.externalSquadUuid
+        ? { externalSquadUuid: externalSquadUuidIfMissing }
+        : {}),
       ...input,
     })
   },

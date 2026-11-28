@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   paymentUpdate: vi.fn(),
   autoRenewalFindMany: vi.fn(),
   autoRenewalFindFirst: vi.fn(),
+  autoRenewalFindUnique: vi.fn(),
   autoRenewalUpdate: vi.fn(),
+  subscriptionFindFirst: vi.fn(),
+  userFindUnique: vi.fn(),
   transactionAutoRenewalUpdate: vi.fn(),
   notifyUser: vi.fn(),
   withDistributedLock: vi.fn(),
@@ -19,8 +22,11 @@ vi.mock('./prisma', () => ({
     autoRenewal: {
       findMany: mocks.autoRenewalFindMany,
       findFirst: mocks.autoRenewalFindFirst,
+      findUnique: mocks.autoRenewalFindUnique,
       update: mocks.autoRenewalUpdate,
     },
+    subscription: { findFirst: mocks.subscriptionFindFirst },
+    user: { findUnique: mocks.userFindUnique },
     payment: {
       findUnique: mocks.paymentFindUnique,
       findFirst: mocks.paymentFindFirst,
@@ -42,7 +48,8 @@ vi.mock('./logger', () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn
 vi.mock('./app-url', () => ({ getAppUrl: () => 'https://cabinet.example' }))
 vi.mock('./distributed-lock', () => ({ withDistributedLock: mocks.withDistributedLock }))
 
-import { processDueAutoRenewals } from './auto-renewal'
+import { processDueAutoRenewals, refreshAutoRenewalSchedule } from './auto-renewal'
+import { AUTO_RENEWAL_CONSENT_VERSION } from './auto-renewal-consent'
 
 describe('automatic renewal device pricing', () => {
   beforeEach(() => {
@@ -60,7 +67,7 @@ describe('automatic renewal device pricing', () => {
       status: 'ACTIVE',
       paymentMethodIdEncrypted: 'encrypted-method',
       consentAcceptedAt: new Date('2026-08-01T00:00:00.000Z'),
-      consentVersion: 'auto-renewal-v1',
+      consentVersion: AUTO_RENEWAL_CONSENT_VERSION,
       consentPriceKopecks: 110000,
       consentDurationDays: 30,
       deviceLimit: 8,
@@ -112,6 +119,26 @@ describe('automatic renewal device pricing', () => {
     expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
       amount: 1100,
       metadata: expect.objectContaining({ deviceLimit: '8' }),
+    }))
+  })
+
+  it.each([
+    { deviceLimit: 8, status: 'ACTIVE' },
+    { deviceLimit: 6, status: 'PAUSED' },
+    { deviceLimit: 25, status: 'PAUSED' },
+  ])('refreshes the renewal to $status when the effective limit is $deviceLimit', async ({ deviceLimit, status }) => {
+    const [setting] = await mocks.autoRenewalFindMany()
+    mocks.autoRenewalFindUnique.mockResolvedValue(setting)
+    mocks.userFindUnique.mockResolvedValue(setting.user)
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      plan: setting.plan,
+      deviceLimit,
+      expireAt: new Date('2027-01-31T00:00:00.000Z'),
+    })
+
+    await expect(refreshAutoRenewalSchedule('user-1')).resolves.toBe(status)
+    expect(mocks.autoRenewalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status, nextChargeAt: status === 'PAUSED' ? null : expect.any(Date) }),
     }))
   })
 

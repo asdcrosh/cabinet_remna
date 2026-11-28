@@ -110,7 +110,7 @@ export default async function AdminUserCardPage({
     permissions.canManageUser
       ? prisma.plan.findMany({
           orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }],
-          select: { id: true, name: true, priceKopecks: true, durationDays: true, isActive: true },
+          select: { id: true, name: true, priceKopecks: true, durationDays: true, isActive: true, deviceLimit: true, unlimitedDevices: true },
         })
       : Promise.resolve<UserPlanOption[]>([]),
     permissions.canGrantBonusAttempts
@@ -240,6 +240,7 @@ export default async function AdminUserCardPage({
             userId={user.id}
             email={user.email}
             currentPlanId={currentSubscription?.planId ?? null}
+            currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
             plans={plans}
             showLabel
             primary

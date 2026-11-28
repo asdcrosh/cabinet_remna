@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   userUpdate: vi.fn(),
   remnashopQuery: vi.fn(),
   getSubscriptionByUsername: vi.fn(),
+  getUser: vi.fn(),
 }))
 
 vi.mock('./prisma', () => ({
@@ -29,7 +30,9 @@ vi.mock('./remnashop-db', () => ({
 vi.mock('./remnawave', () => ({
   remnawave: {
     getSubscriptionByUsername: mocks.getSubscriptionByUsername,
+    getUser: mocks.getUser,
   },
+  remnawaveUserReference: (user: { remnawaveUsername: string }) => ({ username: user.remnawaveUsername }),
 }))
 
 vi.mock('./logger', () => ({
@@ -233,6 +236,22 @@ describe('remnashop reverse sync', () => {
     expect(subscriptionInsert?.[1]).toContain('NO_RESET')
     expect(subscriptionInsert?.[0]).toContain('"url"')
     expect(subscriptionInsert?.[1]).toContain('https://subscription.example/remna-short')
+  })
+
+  it('writes the effective external squad instead of the plan fallback to the shop subscription', async () => {
+    const planSquad = '11111111-1111-4111-8111-111111111111'
+    const existingSquad = '22222222-2222-4222-8222-222222222222'
+    mocks.paymentFindUnique.mockResolvedValue({ ...payment, plan: { ...payment.plan, externalSquadUuid: planSquad } })
+    mocks.getUser.mockResolvedValue({ response: { externalSquadUuid: existingSquad } })
+
+    await expect(syncCabinetPaymentToRemnashop('pay-1')).resolves.toMatchObject({ ok: true })
+
+    const [sql, values] = mocks.remnashopQuery.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO "subscriptions"')
+    ) ?? []
+    expect(sql).toContain('"external_squad"')
+    expect(values).toContain(existingSquad)
+    expect(values).toContainEqual(expect.stringContaining(`"external_squad":"${planSquad}"`))
   })
 
   it('fills Remnashop language columns when creating a missing user', async () => {

@@ -22,6 +22,7 @@ interface RemnashopPlanRow {
   price_rub: string | null
   extra_device_price_rub: string | null
   internal_squads: string[] | string
+  external_squad: string | null
   availability: 'ALL' | 'NEW' | 'EXISTING' | 'INVITED' | 'ALLOWED' | 'LINK'
   allowed_telegram_ids: Array<string | number | bigint>
   allowed_emails: string[]
@@ -490,6 +491,7 @@ export async function syncRemnashopCatalog(options: {
         maxDeviceLimit: normalized.maxDeviceLimit,
         extraDevicePriceKopecks: normalized.extraDevicePriceKopecks,
         activeInternalSquads: normalized.activeInternalSquads,
+        externalSquadUuid: plan.external_squad,
         isPromo: normalized.isPromo,
         isActive: normalized.isActive,
       }
@@ -932,6 +934,7 @@ async function fetchRemnashopPlans() {
   const maxDeviceLimitSql = planColumns.has('max_device_limit')
     ? 'p.max_device_limit'
     : 'p.device_limit'
+  const externalSquadSql = planColumns.has('external_squad') ? 'p.external_squad::text' : 'NULL::text'
   const extraDevicePriceSql = planPriceColumns.has('extra_device_price')
     ? "MAX(CASE WHEN pp.currency = 'RUB' THEN pp.extra_device_price::text END)"
     : 'NULL::text'
@@ -945,6 +948,7 @@ async function fetchRemnashopPlans() {
       p.device_limit,
       ${maxDeviceLimitSql} AS max_device_limit,
       p.internal_squads,
+      ${externalSquadSql} AS external_squad,
       p.availability::text AS availability,
       COALESCE(
         ARRAY(SELECT allowed_id::text FROM unnest(p.allowed_telegram_ids) AS allowed_id),
