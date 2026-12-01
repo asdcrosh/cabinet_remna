@@ -19,6 +19,24 @@ export interface UserPlanOption {
   unlimitedDevices: boolean
 }
 
+const ACCESS_OPTIONS = [
+  { value: 'PAID', label: 'Платный' },
+  { value: 'FREE', label: 'Бесплатный' },
+  { value: 'TEST', label: 'Тестовый' },
+] as const
+
+const PAYMENT_METHODS = [
+  { value: 'TRANSFER', label: 'Перевод' },
+  { value: 'CASH', label: 'Наличные' },
+  { value: 'OTHER', label: 'Другое' },
+] as const
+
+function todayInputValue() {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
 export function UserPlanButton({
   userId,
   email,
@@ -47,6 +65,14 @@ export function UserPlanButton({
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
   const [serverError, setServerError] = useState<string | null>(null)
+  const [accessType, setAccessType] = useState<'PAID' | 'FREE' | 'TEST'>('PAID')
+  const [accessReason, setAccessReason] = useState('')
+  const [accessUntil, setAccessUntil] = useState('')
+  const [recordPayment, setRecordPayment] = useState(false)
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState<'TRANSFER' | 'CASH' | 'OTHER'>('TRANSFER')
+  const [paymentDate, setPaymentDate] = useState(todayInputValue)
+  const [notifyUser, setNotifyUser] = useState(false)
   const selectedPlan = plans.find((plan) => plan.id === planId)
   const defaultDeviceLimit = mode === 'EXTEND' && planId === currentPlanId
     ? currentDeviceLimit ?? selectedPlan?.deviceLimit
@@ -64,6 +90,21 @@ export function UserPlanButton({
       setServerError('Выберите тариф')
       return
     }
+    let payment: { amountKopecks: number; method: string; paidAt: string; notifyUser: boolean } | undefined
+    if (recordPayment) {
+      const amountKopecks = Math.round(Number(paymentAmount.replace(',', '.')) * 100)
+      if (!Number.isFinite(amountKopecks) || amountKopecks < 100) {
+        setServerError('Сумма должна быть не меньше 1 ₽')
+        return
+      }
+      // Полдень по локальному времени, чтобы дата не съезжала при переводе в UTC.
+      const paidAt = new Date(`${paymentDate}T12:00:00`)
+      if (Number.isNaN(paidAt.getTime())) {
+        setServerError('Укажите дату оплаты')
+        return
+      }
+      payment = { amountKopecks, method: paymentMethod, paidAt: paidAt.toISOString(), notifyUser }
+    }
     setLoading(true)
     try {
       const { autoRenewalStatus } = await apiFetch<{ autoRenewalStatus: 'ACTIVE' | 'PAUSED' | 'UNCHECKED' | null }>(`/api/admin/users/${userId}/plan`, {
@@ -74,6 +115,12 @@ export function UserPlanButton({
           deviceLimit: !selectedPlan.unlimitedDevices && deviceLimitOverride != null
             ? Number(deviceLimitOverride)
             : undefined,
+          accessType: recordPayment ? 'PAID' : accessType,
+          accessReason: !recordPayment && accessType !== 'PAID' && accessReason.trim() ? accessReason.trim() : undefined,
+          accessUntil: !recordPayment && accessType === 'FREE' && accessUntil
+            ? new Date(`${accessUntil}T23:59:59`).toISOString()
+            : undefined,
+          payment,
         }),
       })
       const message = mode === 'REPLACE' ? 'Тариф назначен, новый период начат' : 'Тариф начислен к текущему сроку'
@@ -96,6 +143,13 @@ export function UserPlanButton({
         onClick={() => {
           setDeviceLimitOverride(null)
           setServerError(null)
+          setAccessType('PAID')
+          setAccessReason('')
+          setAccessUntil('')
+          setRecordPayment(false)
+          setPaymentAmount('')
+          setPaymentDate(todayInputValue())
+          setNotifyUser(false)
           setOpen(true)
         }}
         title={label}
@@ -191,6 +245,120 @@ export function UserPlanButton({
               />
             </label>
           ))}
+
+          <div>
+            <div className="label">Тип доступа</div>
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-1 dark:bg-white/5">
+              {ACCESS_OPTIONS.map((option) => {
+                const selected = (recordPayment ? 'PAID' : accessType) === option.value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={loading || (recordPayment && option.value !== 'PAID')}
+                    className={selected ? 'btn-primary' : 'btn-secondary'}
+                    onClick={() => setAccessType(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {!recordPayment && accessType !== 'PAID' && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">Причина</span>
+                <input
+                  className="input"
+                  maxLength={200}
+                  value={accessReason}
+                  onChange={(event) => setAccessReason(event.target.value)}
+                  disabled={loading}
+                />
+              </label>
+              {accessType === 'FREE' && (
+                <label className="block">
+                  <span className="label">До (необязательно)</span>
+                  <input
+                    type="date"
+                    className="input"
+                    value={accessUntil}
+                    onChange={(event) => setAccessUntil(event.target.value)}
+                    disabled={loading}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-3 rounded-xl border p-3">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={recordPayment}
+                disabled={loading}
+                onChange={(event) => setRecordPayment(event.target.checked)}
+              />
+              Записать оплату
+            </label>
+            {recordPayment && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="block">
+                    <span className="label">Сумма, ₽</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={1}
+                      step="0.01"
+                      required
+                      className="input"
+                      value={paymentAmount}
+                      onChange={(event) => setPaymentAmount(event.target.value)}
+                      disabled={loading}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="label">Способ</span>
+                    <select
+                      className="input"
+                      value={paymentMethod}
+                      onChange={(event) => setPaymentMethod(event.target.value as typeof paymentMethod)}
+                      disabled={loading}
+                    >
+                      {PAYMENT_METHODS.map((method) => (
+                        <option key={method.value} value={method.value}>{method.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="label">Дата оплаты</span>
+                    <input
+                      type="date"
+                      required
+                      max={todayInputValue()}
+                      className="input"
+                      value={paymentDate}
+                      onChange={(event) => setPaymentDate(event.target.value)}
+                      disabled={loading}
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={notifyUser}
+                    disabled={loading}
+                    onChange={(event) => setNotifyUser(event.target.checked)}
+                  />
+                  Сообщить клиенту
+                </label>
+              </>
+            )}
+          </div>
 
           {serverError && (
             <FormAlert>{serverError}</FormAlert>

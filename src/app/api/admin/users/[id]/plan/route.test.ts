@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => {
     refreshAutoRenewalSchedule: vi.fn(),
     terminateUserSubscription: vi.fn(),
     writeAuditLog: vi.fn(),
+    subscriptionUpdate: vi.fn(),
+    createManualPaymentRecord: vi.fn(),
+    notifyPaymentSucceeded: vi.fn(),
   }
 })
 
@@ -26,8 +29,14 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.userFindUnique },
     plan: { findUnique: mocks.planFindUnique },
+    subscription: { update: mocks.subscriptionUpdate },
   },
 }))
+vi.mock('@/lib/manual-payment', async () => ({
+  ...(await vi.importActual<typeof import('@/lib/manual-payment')>('@/lib/manual-payment')),
+  createManualPaymentRecord: mocks.createManualPaymentRecord,
+}))
+vi.mock('@/lib/notifications', () => ({ notifyPaymentSucceeded: mocks.notifyPaymentSucceeded }))
 vi.mock('@/lib/subscription', () => ({ ensureRemnawaveSubscription: mocks.ensureRemnawaveSubscription }))
 vi.mock('@/lib/auto-renewal', () => ({ refreshAutoRenewalSchedule: mocks.refreshAutoRenewalSchedule }))
 vi.mock('@/lib/distributed-lock', () => ({
@@ -50,7 +59,7 @@ const context = { params: Promise.resolve({ id: 'user-1' }) }
 describe('admin plan assignment', () => {
   const plan = { id: 'plan-1', name: 'Стандарт', deviceLimit: 5, unlimitedDevices: false, externalSquadUuid: 'squad-1' }
 
-  function assign(body: { deviceLimit?: number }) {
+  function assign(body: Record<string, unknown>) {
     return POST(new Request('https://cabinet.example/api/admin/users/user-1/plan', {
       method: 'POST',
       body: JSON.stringify({ planId: plan.id, mode: 'EXTEND', ...body }),
@@ -69,6 +78,70 @@ describe('admin plan assignment', () => {
       remnawaveUser: { externalSquadUuid: plan.externalSquadUuid },
     })
     mocks.refreshAutoRenewalSchedule.mockResolvedValue('PAUSED')
+    mocks.createManualPaymentRecord.mockResolvedValue({ paymentId: 'pay-1' })
+    mocks.notifyPaymentSucceeded.mockResolvedValue(undefined)
+  })
+
+  const payment = { amountKopecks: 40000, method: 'TRANSFER', paidAt: '2026-11-20T00:00:00Z' }
+
+  it('records the manual payment inside the lock before provisioning and audits both actions', async () => {
+    const response = await assign({ payment })
+
+    expect(response.status).toBe(200)
+    expect(mocks.createManualPaymentRecord).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user-1', plan, amountKopecks: 40000, method: 'TRANSFER', paidAt: new Date('2026-11-20T00:00:00Z'),
+    }))
+    expect(mocks.ensureRemnawaveSubscription).toHaveBeenCalledWith(expect.objectContaining({
+      paymentId: 'pay-1', periodMode: 'EXTEND',
+    }))
+    expect(mocks.createManualPaymentRecord.mock.invocationCallOrder[0]!)
+      .toBeLessThan(mocks.ensureRemnawaveSubscription.mock.invocationCallOrder[0]!)
+    const actions = mocks.writeAuditLog.mock.calls.map(([entry]) => entry.action)
+    expect(actions).toEqual(['ADMIN_PLAN_ASSIGNED', 'ADMIN_MANUAL_PAYMENT_RECORDED'])
+    expect(mocks.writeAuditLog.mock.calls[1]?.[0].metadata).toMatchObject({
+      paymentId: 'pay-1', amountKopecks: 40000, method: 'TRANSFER',
+    })
+    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled()
+    expect(mocks.notifyPaymentSucceeded).not.toHaveBeenCalled()
+  })
+
+  it('notifies the customer only when asked', async () => {
+    await assign({ payment: { ...payment, notifyUser: true } })
+    expect(mocks.notifyPaymentSucceeded).toHaveBeenCalledWith('pay-1')
+  })
+
+  it('rejects a free subscription with a payment', async () => {
+    const response = await assign({ payment, accessType: 'FREE' })
+    expect(response.status).toBe(422)
+    expect((await response.json()).error).toBe('Оплаченная подписка не может быть бесплатной')
+    expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
+  })
+
+  it('rejects an amount below 1 ruble', async () => {
+    const response = await assign({ payment: { ...payment, amountKopecks: 50 } })
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toBe('Сумма должна быть не меньше 1 ₽')
+    expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
+  })
+
+  it('marks a grant without payment as free', async () => {
+    const response = await assign({ accessType: 'FREE', accessReason: 'Свои' })
+    expect(response.status).toBe(200)
+    expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { accessType: 'FREE', accessReason: 'Свои', accessUntil: null },
+    })
+  })
+
+  it('does not record a payment for a super admin target when the actor is not one', async () => {
+    mocks.userFindUnique.mockImplementation(async ({ where }) => where.id === 'admin-1'
+      ? { role: 'ADMIN' }
+      : { id: 'user-1', email: 'user@example.com', role: 'SUPER_ADMIN' })
+    const response = await assign({ payment })
+    expect(response.status).toBe(403)
+    expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
+    expect(mocks.ensureRemnawaveSubscription).not.toHaveBeenCalled()
   })
 
   it('passes the admin limit and plan squad to provisioning, reports the paused renewal and audits the grant', async () => {

@@ -19,6 +19,7 @@ import { UserSyncButton } from '@/components/admin/user-sync-button'
 import { BonusBoxAttemptsButton } from '@/components/admin/bonus-box-attempts-button'
 import { UserWhitelistAddonButton } from '@/components/admin/user-whitelist-addon-button'
 import { UserProfileEditButton } from '@/components/admin/user-profile-edit-button'
+import { UserAccessTypeButton } from '@/components/admin/user-access-type-button'
 import { UserRoleSelect } from '@/components/admin/user-role-select'
 import { UserSubscriptionDeleteButton } from '@/components/admin/user-subscription-delete-button'
 import {
@@ -201,6 +202,11 @@ export default async function AdminUserCardPage({
                   </span>
                 </div>
                 <div className="mt-1 text-sm text-slate-500">до {formatDate(currentSubscription.expireAt)}</div>
+                {currentSubscription.accessType !== 'PAID' ? (
+                  <div className="mt-1 text-sm font-medium text-amber-700 dark:text-amber-300">
+                    {accessTypeLabel(currentSubscription.accessType, currentSubscription.accessReason)}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="mt-2 text-sm text-slate-400">Подписки нет</div>
@@ -245,6 +251,14 @@ export default async function AdminUserCardPage({
             showLabel
             primary
             label="Продлить или сменить тариф"
+          />
+        ) : null}
+        {permissions.canManageUser && activeSubscription ? (
+          <UserAccessTypeButton
+            userId={user.id}
+            email={user.email}
+            currentType={activeSubscription.accessType}
+            currentReason={activeSubscription.accessReason}
           />
         ) : null}
         <UserSyncButton userId={user.id} showLabel />
@@ -344,6 +358,12 @@ export default async function AdminUserCardPage({
   )
 }
 
+function accessTypeLabel(type: 'PAID' | 'FREE' | 'TEST', reason: string | null) {
+  if (type === 'FREE') return reason ? `Бесплатно: ${reason}` : 'Бесплатно'
+  if (type === 'TEST') return reason ? `Тест: ${reason}` : 'Тест'
+  return 'Платный'
+}
+
 function SubscriptionsPanel({
   subscriptions,
   total,
@@ -352,6 +372,8 @@ function SubscriptionsPanel({
   subscriptions: Array<{
     id: string
     status: string
+    accessType: 'PAID' | 'FREE' | 'TEST'
+    accessReason: string | null
     startAt: Date
     expireAt: Date
     deviceLimit: number | null
@@ -380,6 +402,11 @@ function SubscriptionsPanel({
               <div className="flex min-w-0 items-center gap-2">
                 <SubscriptionBadge status={subscription.status} />
                 <span className="truncate font-semibold">{subscription.plan?.name || 'Без тарифа'}</span>
+                {subscription.accessType !== 'PAID' ? (
+                  <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                    {accessTypeLabel(subscription.accessType, subscription.accessReason)}
+                  </span>
+                ) : null}
               </div>
               <span className="text-xs text-slate-500">Синхронизация: {formatDateTime(subscription.lastSyncedAt)}</span>
             </div>

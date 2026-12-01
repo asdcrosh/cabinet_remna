@@ -10,6 +10,8 @@ import { terminateUserSubscription } from '@/lib/subscription-termination'
 import { buildServerErrorDiagnostics } from '@/lib/error-diagnostics'
 import { refreshAutoRenewalSchedule } from '@/lib/auto-renewal'
 import { withDistributedLock } from '@/lib/distributed-lock'
+import { createManualPaymentRecord, validateManualPayment } from '@/lib/manual-payment'
+import { notifyPaymentSucceeded } from '@/lib/notifications'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,6 +20,15 @@ const schema = z.object({
   planId: z.string().min(1),
   mode: z.enum(['REPLACE', 'EXTEND']).default('REPLACE'),
   deviceLimit: z.number().int().min(1).max(100).optional(),
+  accessType: z.enum(['PAID', 'FREE', 'TEST']).optional(),
+  accessReason: z.string().trim().max(200).optional(),
+  accessUntil: z.string().min(1).optional(),
+  payment: z.object({
+    amountKopecks: z.number().int(),
+    method: z.enum(['TRANSFER', 'CASH', 'OTHER']),
+    paidAt: z.string().min(1),
+    notifyUser: z.boolean().optional(),
+  }).optional(),
 })
 
 export const POST = withAuth(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -27,11 +38,31 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
   const parsed = schema.safeParse(body)
   if (!parsed.success) {
     const invalidLimit = parsed.error.issues.some((issue) => issue.path[0] === 'deviceLimit')
+    const invalidAccess = parsed.error.issues.some((issue) =>
+      ['accessType', 'accessReason', 'accessUntil', 'payment'].includes(String(issue.path[0])))
     return jsonResponse({
-      error: invalidLimit ? 'Укажите целое количество устройств от 1 до 100' : 'Выберите тариф и способ начисления',
+      error: invalidLimit
+        ? 'Укажите целое количество устройств от 1 до 100'
+        : invalidAccess
+          ? 'Проверьте тип доступа и данные оплаты'
+          : 'Выберите тариф и способ начисления',
     }, { status: 400 })
   }
-  const { planId, mode, deviceLimit } = parsed.data
+  const { planId, mode, deviceLimit, payment, accessReason } = parsed.data
+  const accessType = parsed.data.accessType ?? 'PAID'
+
+  const accessUntil = parsed.data.accessUntil ? new Date(parsed.data.accessUntil) : null
+  if (accessUntil && Number.isNaN(accessUntil.getTime())) {
+    return jsonResponse({ error: 'Некорректная дата «До»' }, { status: 400 })
+  }
+  if (payment && accessType !== 'PAID') {
+    return jsonResponse({ error: 'Оплаченная подписка не может быть бесплатной' }, { status: 422 })
+  }
+  const paidAt = payment ? new Date(payment.paidAt) : null
+  if (payment && paidAt) {
+    const paymentError = validateManualPayment({ amountKopecks: payment.amountKopecks, paidAt })
+    if (paymentError) return jsonResponse({ error: paymentError }, { status: 400 })
+  }
 
   const [actor, user, plan] = await Promise.all([
     prisma.user.findUnique({ where: { id: session.uid }, select: { role: true } }),
@@ -56,13 +87,37 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
   }
 
   const grant = await withDistributedLock(`payment-provisioning:${user.id}`, async () => {
+    // Платёж создаём до выдачи: ensureRemnawaveSubscription сам отметит его выданным и сделает подписку платной.
+    const manualPayment = payment && paidAt
+      ? await createManualPaymentRecord({
+          userId: user.id,
+          plan,
+          deviceLimit: deviceLimit ?? plan.deviceLimit,
+          amountKopecks: payment.amountKopecks,
+          method: payment.method,
+          paidAt,
+        })
+      : null
+
     const { subscription, remnawaveUser } = await ensureRemnawaveSubscription({
       userId: user.id,
       email: user.email,
       periodMode: mode,
       deviceLimitOverride: deviceLimit,
       plan,
+      ...(manualPayment ? { paymentId: manualPayment.paymentId } : {}),
     })
+
+    if (!manualPayment && parsed.data.accessType) {
+      await prisma.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          accessType,
+          accessReason: accessReason || null,
+          accessUntil,
+        },
+      })
+    }
 
     const autoRenewalStatus = await refreshAutoRenewalSchedule(user.id).catch((error) => {
       logError('admin.subscription_auto_renewal_refresh_failed', error, { userId: user.id })
@@ -86,13 +141,35 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
       request: req,
     })
 
-    return { subscription, autoRenewalStatus }
+    if (manualPayment && payment) {
+      await writeAuditLog({
+        actorId: session.uid,
+        targetId: user.id,
+        action: 'ADMIN_MANUAL_PAYMENT_RECORDED',
+        message: 'Администратор записал ручную оплату',
+        metadata: {
+          paymentId: manualPayment.paymentId,
+          amountKopecks: payment.amountKopecks,
+          method: payment.method,
+          planId: plan.id,
+          subscriptionId: subscription.id,
+        },
+        request: req,
+      })
+    }
+
+    return { subscription, autoRenewalStatus, paymentId: manualPayment?.paymentId ?? null }
   }, { timeoutMs: 120_000 })
   if (!grant.acquired) {
     return jsonResponse({ error: 'Подписка уже обновляется. Попробуйте ещё раз.' }, { status: 409 })
   }
 
-  const { subscription, autoRenewalStatus } = grant.value
+  const { subscription, autoRenewalStatus, paymentId } = grant.value
+  if (paymentId && payment?.notifyUser === true) {
+    await notifyPaymentSucceeded(paymentId).catch((error) => {
+      logError('admin.manual_payment_notify_failed', error, { userId: user.id, paymentId })
+    })
+  }
   return jsonResponse({
     subscription: {
       id: subscription.id,
