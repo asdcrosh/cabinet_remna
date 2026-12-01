@@ -84,6 +84,7 @@ describe('admin user profile discounts', () => {
       data: expect.objectContaining({
         personalDiscountPercent: 15,
         nextPurchaseDiscountPercent: 25,
+        nextPurchaseDiscountExpiresAt: null,
       }),
     }))
   })

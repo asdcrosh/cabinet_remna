@@ -87,6 +87,7 @@ model User {
   role                        UserRole @default(USER)
   personalDiscountPercent     Int      @default(0)
   nextPurchaseDiscountPercent Int      @default(0)
+  nextPurchaseDiscountExpiresAt DateTime?
 
   // Реферальная система: код пользователя и кто его пригласил.
   referralCode             String?          @unique

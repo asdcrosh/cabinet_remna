@@ -8,15 +8,28 @@ export type CalculatedUserDiscount = {
   finalAmountKopecks: number
 }
 
+export function effectiveNextPurchaseDiscountPercent(
+  user: { nextPurchaseDiscountPercent: number; nextPurchaseDiscountExpiresAt?: Date | null },
+  now: Date = new Date()
+) {
+  if (user.nextPurchaseDiscountExpiresAt && user.nextPurchaseDiscountExpiresAt <= now) return 0
+  return normalizeDiscountPercent(user.nextPurchaseDiscountPercent)
+}
+
 export function calculateUserDiscount(
   amountKopecks: number,
   discounts: {
     personalDiscountPercent: number
     nextPurchaseDiscountPercent?: number
-  }
+    nextPurchaseDiscountExpiresAt?: Date | null
+  },
+  now: Date = new Date()
 ): CalculatedUserDiscount | null {
   const personal = normalizeDiscountPercent(discounts.personalDiscountPercent)
-  const nextPurchase = normalizeDiscountPercent(discounts.nextPurchaseDiscountPercent ?? 0)
+  const nextPurchase = effectiveNextPurchaseDiscountPercent({
+    nextPurchaseDiscountPercent: discounts.nextPurchaseDiscountPercent ?? 0,
+    nextPurchaseDiscountExpiresAt: discounts.nextPurchaseDiscountExpiresAt,
+  }, now)
   const source = nextPurchase > personal ? 'NEXT_PURCHASE' : 'PERSONAL'
   const discountPercent = Math.max(personal, nextPurchase)
 
@@ -61,6 +74,27 @@ export function preferUserDiscount<T extends { discountPercent: number; discount
 function normalizeDiscountPercent(value: number) {
   if (!Number.isInteger(value) || value < 0 || value > 99) return 0
   return value
+}
+
+// Выдаёт скидку на следующую покупку, если она больше текущей или текущая истекла.
+export async function grantNextPurchaseDiscount(
+  input: { userId: string; percent: number; expiresAt: Date | null },
+  now: Date = new Date()
+) {
+  const result = await prisma.user.updateMany({
+    where: {
+      id: input.userId,
+      OR: [
+        { nextPurchaseDiscountPercent: { lt: input.percent } },
+        { nextPurchaseDiscountExpiresAt: { lte: now } },
+      ],
+    },
+    data: {
+      nextPurchaseDiscountPercent: input.percent,
+      nextPurchaseDiscountExpiresAt: input.expiresAt,
+    },
+  })
+  return { applied: result.count > 0 }
 }
 
 export async function restoreNextPurchaseDiscount(paymentId: string) {

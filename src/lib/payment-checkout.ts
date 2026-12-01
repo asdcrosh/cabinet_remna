@@ -616,6 +616,7 @@ export async function createPaymentForUser(
               select: {
                 personalDiscountPercent: true,
                 nextPurchaseDiscountPercent: true,
+                nextPurchaseDiscountExpiresAt: true,
               },
             })
           : null

@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, CheckCircle2, ChevronDown, ExternalLink, XCircle } from 'lucide-react'
 import { prisma } from '@/lib/prisma'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import { formatPrice } from '@/lib/format'
@@ -68,6 +69,7 @@ export default async function AdminUserCardPage({
       role: true,
       personalDiscountPercent: true,
       nextPurchaseDiscountPercent: true,
+      nextPurchaseDiscountExpiresAt: true,
       telegramId: true,
       telegramUsername: true,
       emailVerifiedAt: true,
@@ -172,8 +174,8 @@ export default async function AdminUserCardPage({
               {user.personalDiscountPercent > 0 ? (
                 <span className="text-xs font-medium text-violet-600 dark:text-violet-300">Персональная скидка {user.personalDiscountPercent}%</span>
               ) : null}
-              {user.nextPurchaseDiscountPercent > 0 ? (
-                <span className="text-xs font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%</span>
+              {effectiveNextPurchaseDiscountPercent(user) > 0 ? (
+                <span className="text-xs font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%{user.nextPurchaseDiscountExpiresAt ? ` до ${user.nextPurchaseDiscountExpiresAt.toLocaleDateString('ru-RU')}` : ''}</span>
               ) : null}
             </div>
 

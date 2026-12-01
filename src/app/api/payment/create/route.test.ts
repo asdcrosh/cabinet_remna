@@ -643,6 +643,26 @@ describe('payment create route', () => {
     })
   })
 
+  it('ignores and does not consume an expired next-purchase discount', async () => {
+    mocks.txUserFindUnique.mockResolvedValue({
+      personalDiscountPercent: 0,
+      nextPurchaseDiscountPercent: 20,
+      nextPurchaseDiscountExpiresAt: new Date(Date.now() - 60_000),
+    })
+
+    const response = await POST(paymentRequest())
+
+    expect(response.status).toBe(200)
+    expect(mocks.txUserUpdateMany).not.toHaveBeenCalled()
+    expect(mocks.txPaymentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        amountKopecks: 30000,
+        discountKopecks: 0,
+        userDiscountType: undefined,
+      }),
+    })
+  })
+
   it('records the previous tariff when creating a switch payment', async () => {
     mocks.prisma.subscription.findFirst.mockResolvedValue({
       id: 'subscription-1',

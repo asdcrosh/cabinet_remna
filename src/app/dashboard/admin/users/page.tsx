@@ -4,6 +4,7 @@ import { ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, Download, Search, S
 import { cn } from '@/lib/cn'
 import { isAccessOverdue, pickSubscriptionForAccess } from '@/lib/free-access-overview'
 import { prisma } from '@/lib/prisma'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { SubscriptionBadge } from '@/components/admin/admin-badges'
@@ -81,6 +82,7 @@ export default async function AdminUsersPage({
         role: true,
         personalDiscountPercent: true,
         nextPurchaseDiscountPercent: true,
+        nextPurchaseDiscountExpiresAt: true,
         telegramId: true,
         telegramUsername: true,
         emailVerifiedAt: true,
@@ -268,8 +270,8 @@ export default async function AdminUsersPage({
                     {user.personalDiscountPercent > 0 ? (
                       <span className="font-medium text-violet-600 dark:text-violet-300">Персональная скидка {user.personalDiscountPercent}%</span>
                     ) : null}
-                    {user.nextPurchaseDiscountPercent > 0 ? (
-                      <span className="font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%</span>
+                    {effectiveNextPurchaseDiscountPercent(user) > 0 ? (
+                      <span className="font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%{user.nextPurchaseDiscountExpiresAt ? ` до ${user.nextPurchaseDiscountExpiresAt.toLocaleDateString('ru-RU')}` : ''}</span>
                     ) : null}
                   </div>
                 </div>
@@ -579,6 +581,7 @@ function UserActions({
     role: string
     personalDiscountPercent: number
     nextPurchaseDiscountPercent: number
+    nextPurchaseDiscountExpiresAt: Date | null
     emailVerifiedAt: Date | null
     telegramId: bigint | null
     telegramUsername: string | null
