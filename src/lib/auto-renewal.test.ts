@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
+vi.mock('./app-url', () => ({ getAppUrl: () => 'https://cabinet.example' }))
+vi.mock('./branding', () => ({ getBrandName: () => 'Brand' }))
 vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
 
 import { notifyAutoRenewalNotSavedBestEffort } from './auto-renewal'
@@ -41,9 +43,15 @@ describe('notifyAutoRenewalNotSavedBestEffort', () => {
       type: 'PAYMENT_SUCCESS',
       dedupeKey: 'auto-renewal-not-saved:pay-1',
       title: 'Автопродление не подключилось',
-      body: 'Оплата прошла, подписка продлена. Автопродление не подключилось — включить его можно в разделе «Платежи».',
+      body: 'Оплата прошла. Автопродление не подключилось — включить его можно в разделе «Платежи».',
       actionHref: '/dashboard/billing',
       actionLabel: 'Открыть платежи',
+      telegramText: expect.stringContaining('Автопродление не подключилось'),
+      telegramActionUrl: 'https://cabinet.example/dashboard/billing',
+      telegramActionLabel: 'Открыть платежи',
+      emailSubject: 'Автопродление не подключилось в Brand',
+      emailText: expect.stringContaining('Автопродление не подключилось'),
+      emailHtml: expect.stringContaining('https://cabinet.example/dashboard/billing'),
     }))
   })
 

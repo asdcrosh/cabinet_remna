@@ -6,6 +6,8 @@ import { createPayment, type YooPayment } from './yookassa'
 import { logError, logInfo } from './logger'
 import { notifyUser } from './notifications'
 import { getAppUrl } from './app-url'
+import { getBrandName } from './branding'
+import { renderActionEmail } from './email-template'
 import { AUTO_RENEWAL_CONSENT_VERSION } from './auto-renewal-consent'
 import {
   buildPlanPurchaseSnapshot,
@@ -337,14 +339,33 @@ export async function notifyAutoRenewalNotSavedBestEffort(localPaymentId: string
       select: { autoRenewalConsentAcceptedAt: true, purchaseType: true, userId: true },
     })
     if (!payment?.autoRenewalConsentAcceptedAt || payment.purchaseType !== 'SUBSCRIPTION') return
+    const title = 'Автопродление не подключилось'
+    const body = 'Оплата прошла. Автопродление не подключилось — включить его можно в разделе «Платежи».'
+    const billingUrl = `${getAppUrl()}/dashboard/billing`
     await notifyUser({
       userId: payment.userId,
       type: 'PAYMENT_SUCCESS',
       dedupeKey: `auto-renewal-not-saved:${localPaymentId}`,
-      title: 'Автопродление не подключилось',
-      body: 'Оплата прошла, подписка продлена. Автопродление не подключилось — включить его можно в разделе «Платежи».',
+      title,
+      body,
       actionHref: '/dashboard/billing',
       actionLabel: 'Открыть платежи',
+      telegramText: `<b>${title}</b>\n\n${body}`,
+      telegramActionUrl: billingUrl,
+      telegramActionLabel: 'Открыть платежи',
+      telegramActionOpenInTelegram: true,
+      emailSubject: `${title} в ${getBrandName()}`,
+      emailText: body,
+      emailHtml: renderActionEmail({
+        eyebrow: 'Оплата прошла',
+        title,
+        lead: body,
+        body,
+        ctaLabel: 'Открыть платежи',
+        ctaUrl: billingUrl,
+        expiry: 'Уведомление отправлено автоматически.',
+        securityNote: 'Если вопрос уже решён, дополнительных действий не требуется.',
+      }),
     })
   } catch (error) {
     logError('auto_renewal.not_saved_notification_failed', error, { paymentId: localPaymentId })
