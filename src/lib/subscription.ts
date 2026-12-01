@@ -285,14 +285,23 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
     }
 
     if (input.paymentId) {
-      await tx.payment.update({
+      const payment = await tx.payment.update({
         where: { id: input.paymentId },
         data: {
           subscriptionId: row.id,
           subscriptionProvisionedAt: new Date(),
           provisioningError: null,
         },
+        select: { amountKopecks: true },
       })
+
+      // Реальная оплата делает подписку платной; пробные платежи с нулевой суммой не в счёт.
+      if ((payment?.amountKopecks ?? 0) > 0) {
+        await tx.subscription.update({
+          where: { id: row.id },
+          data: { accessType: 'PAID', accessReason: null, accessUntil: null },
+        })
+      }
     }
 
     return row

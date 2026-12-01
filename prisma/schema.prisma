@@ -656,6 +656,11 @@ model Subscription {
   graceStartedAt                 DateTime?
   graceExpireAt                  DateTime?
 
+  // Тип доступа: PAID — платная подписка, FREE — бесплатная выдача, TEST — тестовый доступ.
+  accessType   SubscriptionAccessType @default(PAID)
+  accessReason String?
+  accessUntil  DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -671,6 +676,12 @@ model Subscription {
   @@index([whitelistAddonActive, whitelistAddonExpireAt])
   @@index([whitelistAddonRemainingSeconds])
   @@index([graceExpireAt])
+}
+
+enum SubscriptionAccessType {
+  PAID
+  FREE
+  TEST
 }
 
 enum SubscriptionStatus {

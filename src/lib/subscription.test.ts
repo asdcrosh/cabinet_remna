@@ -308,6 +308,57 @@ describe('ensureRemnawaveSubscription', () => {
     )
   })
 
+  it('marks a free subscription as paid after a real payment', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(null)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.com',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{
+        id: 'sub-1',
+        planId: 'plan-1',
+        expireAt: new Date('2026-01-15T00:00:00.000Z'),
+        status: 'ACTIVE',
+        accessType: 'FREE',
+      }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+    mocks.prisma.payment.update.mockResolvedValue({ amountKopecks: 40000 })
+
+    await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', paymentId: 'pay-1', plan })
+
+    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { accessType: 'PAID', accessReason: null, accessUntil: null },
+    })
+  })
+
+  it('keeps the access type when the payment is a zero-amount trial', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(null)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.com',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{
+        id: 'sub-1',
+        planId: 'plan-1',
+        expireAt: new Date('2026-01-15T00:00:00.000Z'),
+        status: 'ACTIVE',
+        accessType: 'FREE',
+      }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+    mocks.prisma.payment.update.mockResolvedValue({ amountKopecks: 0 })
+
+    await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', paymentId: 'pay-1', plan })
+
+    expect(mocks.prisma.subscription.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ accessType: 'PAID' }) })
+    )
+  })
+
   it('activates a bundled whitelist add-on for the purchased period', async () => {
     mocks.prisma.payment.findUnique.mockResolvedValue(null)
     mocks.prisma.user.findUnique.mockResolvedValue({
