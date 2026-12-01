@@ -2,7 +2,7 @@ import { Activity, CreditCard, RefreshCw, Repeat2, Timer, UsersRound, Wallet } f
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { formatPrice } from '@/lib/format'
-import { conversionPercent, getProductAnalytics } from '@/lib/product-analytics'
+import { conversionPercent, getAutoRenewalCheckoutShare, getProductAnalytics } from '@/lib/product-analytics'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Аналитика' }
@@ -14,6 +14,23 @@ const reasonLabels: Record<string, string> = {
   PAYMENT_PROBLEM: 'Не подходит оплата',
   MISSING_REGION: 'Нет локации',
   OTHER: 'Другая причина',
+}
+
+const methodLabels: Record<string, string> = {
+  bank_card: 'Карта',
+  sberbank: 'SberPay',
+  sbp: 'СБП',
+  yoo_money: 'ЮMoney',
+  unknown: 'Не указан',
+}
+
+const channelLabels: Record<string, string> = {
+  WEB: 'Сайт',
+  MOBILE_APP: 'Приложение',
+  MINIAPP: 'Мини-приложение',
+  BOT: 'Чат-бот',
+  ADMIN: 'Админ',
+  unknown: 'Не указан',
 }
 
 const autoRenewalLabels: Record<string, string> = {
@@ -35,6 +52,7 @@ export default async function AdminAnalyticsPage({
   const requestedDays = Number(params.days)
   const periodDays = [7, 30, 90, 180].includes(requestedDays) ? requestedDays : 30
   const analytics = await getProductAnalytics(periodDays)
+  const checkoutShare = await getAutoRenewalCheckoutShare(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
   const registered = analytics.funnel[0]?.value ?? 0
   const paid = analytics.funnel.find((item) => item.key === 'paid')?.value ?? 0
 
@@ -130,6 +148,16 @@ export default async function AdminAnalyticsPage({
 
         <div className="space-y-4">
           <Breakdown title="Автопродление" icon={RefreshCw} items={analytics.autoRenewal.map((item) => ({ label: autoRenewalLabels[item.status] ?? item.status, value: item.count }))} empty="Автопродление ещё не настраивали" />
+          <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025]">
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white">Автопродление при оплате · 30 дней</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+              {checkoutShare.total > 0
+                ? `С автопродлением: ${checkoutShare.withConsent} из ${checkoutShare.total} (${conversionPercent(checkoutShare.withConsent, checkoutShare.total)}%) · способ сохранён: ${checkoutShare.saved}`
+                : 'Оплат через ЮKassa за 30 дней нет'}
+            </p>
+          </section>
+          <Breakdown title="Автопродление по способам оплаты" icon={CreditCard} items={checkoutShare.byMethod.map((item) => ({ label: methodLabels[item.key] ?? item.key, value: item.total, valueLabel: `${item.withConsent} из ${item.total}` }))} empty="Оплат через ЮKassa за 30 дней нет" />
+          <Breakdown title="Автопродление по каналам" icon={Repeat2} items={checkoutShare.byChannel.map((item) => ({ label: channelLabels[item.key] ?? item.key, value: item.total, valueLabel: `${item.withConsent} из ${item.total}` }))} empty="Оплат через ЮKassa за 30 дней нет" />
           <Breakdown title="Почему отключают" icon={Activity} items={analytics.retentionReasons.map((item) => ({ label: reasonLabels[item.reason] ?? item.reason, value: item.count }))} empty="Причины появятся после первых отключений" />
         </div>
       </section>
@@ -174,7 +202,7 @@ function Metric({ icon: Icon, label, value, detail }: {
 function Breakdown({ title, icon: Icon, items, empty }: {
   title: string
   icon: typeof Activity
-  items: Array<{ label: string; value: number }>
+  items: Array<{ label: string; value: number; valueLabel?: string }>
   empty: string
 }) {
   const total = items.reduce((sum, item) => sum + item.value, 0)
@@ -187,7 +215,7 @@ function Breakdown({ title, icon: Icon, items, empty }: {
       <div className="mt-4 space-y-3">
         {items.map((item) => (
           <div key={item.label}>
-            <div className="flex items-center justify-between gap-3 text-xs"><span className="text-slate-600 dark:text-slate-300">{item.label}</span><strong className="tabular-nums text-slate-900 dark:text-white">{item.value}</strong></div>
+            <div className="flex items-center justify-between gap-3 text-xs"><span className="text-slate-600 dark:text-slate-300">{item.label}</span><strong className="tabular-nums text-slate-900 dark:text-white">{item.valueLabel ?? item.value}</strong></div>
             <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.07]"><div className="h-full rounded-full bg-cyan-400" style={{ width: `${Math.max(4, conversionPercent(item.value, total))}%` }} /></div>
           </div>
         ))}
