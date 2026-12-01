@@ -13,6 +13,7 @@ export type MiniAppOverview = {
   starsEnabled: boolean
   starsRateKopecks: number | null
   warning: string | null
+  personalDiscountPercent: number
   plans: Array<{ id: string; name: string; description: string | null; days: number; unlimited: boolean;
     trafficLimitGb: number | null; devices: number; unlimitedDevices: boolean; maxDevices: number;
     initialDevices: number; deviceAddonEnabled: boolean; extraDevicePriceKopecks: number;
@@ -23,7 +24,7 @@ export type MiniAppOverview = {
 export const miniAppDemo: MiniAppOverview = {
   name: 'Артём', subscription: { title: 'Подписка активна', description: 'Доступ работает. Можно подключать устройства.',
     usable: true, daysLeft: 24, expiresAt: '2026-12-05T12:00:00Z', planName: 'VPN Cabinet', deviceLimit: 5, pending: false },
-  deviceCount: 2, support: true, referrals: true, admin: false, starsEnabled: true, starsRateKopecks: 300, warning: null,
+  deviceCount: 2, support: true, referrals: true, admin: false, starsEnabled: true, starsRateKopecks: 300, warning: null, personalDiscountPercent: 0,
   plans: [{ id: 'demo', name: 'VPN Cabinet', description: 'Спокойный доступ каждый день', days: 30,
     unlimited: false, trafficLimitGb: null, devices: 5, unlimitedDevices: false, maxDevices: 5,
     initialDevices: 5, deviceAddonEnabled: false, extraDevicePriceKopecks: 0, priceKopecks: 29900,

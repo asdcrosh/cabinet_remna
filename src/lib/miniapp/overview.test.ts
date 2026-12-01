@@ -39,4 +39,11 @@ describe('Mini App overview admin flag', () => {
     const overview = await getMiniAppOverview('user-1')
     expect(overview.admin).toBe(expected)
   })
+
+  it('returns the personal discount, defaulting to 0', async () => {
+    mocks.findUnique.mockResolvedValue({ ...account('USER'), personalDiscountPercent: 15 })
+    expect((await getMiniAppOverview('user-1')).personalDiscountPercent).toBe(15)
+    mocks.findUnique.mockResolvedValue(account('USER'))
+    expect((await getMiniAppOverview('user-1')).personalDiscountPercent).toBe(0)
+  })
 })

@@ -219,6 +219,7 @@
 .sheetTotal { display: flex; align-items: baseline; justify-content: space-between; padding: 14px 0 2px; }
 .sheetTotal span { color: var(--app-muted); font-size: 13px; }
 .sheetTotal strong { font-size: 28px; font-weight: 650; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.termsLink { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .sheetSecure { margin-top: 14px; color: var(--app-muted); font-size: 12px; line-height: 1.6; text-align: center; }
 
 /* Нижнее меню — как плавающее меню кабинета на телефоне. */

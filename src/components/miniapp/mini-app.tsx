@@ -14,6 +14,8 @@ import { getTelegramLaunchData, loadTelegramMiniAppSdk, telegramStarsInvoiceUrl 
 import { miniAppDestination } from '@/lib/miniapp/destination'
 import { miniAppDemo, type MiniAppOverview, type TelegramRubleMethod } from '@/lib/miniapp/model'
 import { AUTO_RENEWAL_CONSENT_VERSION } from '@/lib/auto-renewal-consent'
+import { autoRenewalTermsLine, getCheckoutActions, type CheckoutActionKind } from '@/lib/checkout-actions'
+import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 import { formatSubscriptionDaysLeft } from '@/lib/subscription-time'
 import { useTelegramBackButton } from '@/components/telegram/telegram-back-button'
 import styles from './mini-app.module.css'
@@ -43,7 +45,7 @@ async function request<T>(url: string, body?: unknown, method?: 'POST' | 'PATCH'
   const response = await fetch(url, { method: method ?? (body === undefined ? 'GET' : 'POST'), credentials: 'same-origin', cache: 'no-store',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(25000) })
   const data = await response.json()
-  if (!response.ok || data.error) throw new Error(data.error || 'Не удалось получить данные')
+  if (!response.ok || data.error) throw Object.assign(new Error(data.error || 'Не удалось получить данные'), { code: typeof data.code === 'string' ? data.code : undefined })
   return data as T
 }
 
@@ -67,6 +69,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [botCheckoutGrant, setBotCheckoutGrant] = useState<string | null>(null)
   const [autoRenewal, setAutoRenewal] = useState<AutoRenewalState>(null)
   const [renewalConsent, setRenewalConsent] = useState(false)
+  const [oneTimeOnly, setOneTimeOnly] = useState(false)
   const [bonusData, setBonusData] = useState<BonusBoxOverview | null>(null)
   const [bonusOff, setBonusOff] = useState(false)
   const [bonusReload, setBonusReload] = useState(0)
@@ -116,12 +119,13 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
             setRequestedPlanId(requestedPlan)
+            if (params.get('renew') === '0') setOneTimeOnly(true)
             if (params.get('browserCheckout') !== '1' && (result.botCheckout || result.rublePaymentMethods?.length)) setCheckoutPlanId(requestedPlan)
             // Ссылка из бота с применённым промокодом: предзаполняем поле, чтобы скидка применилась автоматически.
             if (requestedPromo) setPromoCodes(previous => ({ ...previous, [requestedPlan]: requestedPromo }))
           }
           if (params.get('paid') || requestedPlan) {
-            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout']) params.delete(key)
+            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew']) params.delete(key)
             const query = params.toString()
             history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
           }
@@ -260,13 +264,14 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     else if (!webApp?.initData) window.open(url.toString(), '_blank', 'noopener,noreferrer')
     else setError('Откройте сайт кабинета в обычном браузере.')
   }
-  async function payInTelegram(plan: MiniAppOverview['plans'][number], method: TelegramRubleMethod) {
+  async function payInTelegram(plan: MiniAppOverview['plans'][number], method: TelegramRubleMethod, kind: CheckoutActionKind) {
     if (demo) { setNotice('Это демонстрация. Счёт не создаётся.'); return }
     setBusy(true); setError(''); setNotice('')
     try {
       const result = await request<{ confirmationUrl?: string; redirectUrl?: string }>('/api/miniapp/checkout', {
         planId: plan.id, purchaseType: 'SUBSCRIPTION', provider: 'YOOKASSA', paymentMethodType: method,
         ...(botCheckoutGrant && data?.botCheckout?.planId === plan.id ? { botCheckoutGrant } : {}),
+        ...(kind === 'AUTO_RENEWAL' ? { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION } : {}),
         deviceLimit: selectedLimits[plan.id] ?? plan.initialDevices, idempotencyKey: crypto.randomUUID(),
         ...(promoCodes[plan.id]?.trim() ? { promoCode: promoCodes[plan.id]!.trim() } : {}),
       })
@@ -274,8 +279,18 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       if (!result.confirmationUrl) throw new Error('Ссылка на оплату не получена')
       // Страница ЮKassa открывается в этом же окне Telegram — без внешнего браузера.
       window.location.href = result.confirmationUrl
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
+    } catch (e) {
+      if ((e as { code?: string }).code === 'YOOKASSA_AUTOPAYMENTS_UNAVAILABLE') setError('Автопродление сейчас недоступно. Оплатите один раз — включить его можно позже в «Платежах».')
+      else setError(e instanceof Error ? e.message : 'Не удалось создать счёт')
+    }
     finally { setBusy(false) }
+  }
+  function openOffer() {
+    const url = new URL('/offer', window.location.origin).toString()
+    const webApp = window.Telegram?.WebApp
+    if (webApp?.openLink) webApp.openLink(url)
+    else if (!webApp?.initData) window.open(url, '_blank', 'noopener,noreferrer')
+    else setError('Откройте сайт кабинета в обычном браузере.')
   }
   async function toggleAutoRenewal() {
     if (demo) { setNotice('Это демонстрация. Настройка не меняется.'); return }
@@ -328,6 +343,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     data?.botCheckout?.planId === planId ? data.botCheckout.methods : data?.rublePaymentMethods ?? []
   const checkoutLimit = checkoutPlan ? selectedLimits[checkoutPlan.id] ?? checkoutPlan.initialDevices : 0
   const checkoutExtraKopecks = checkoutPlan ? Math.max(0, checkoutLimit - checkoutPlan.devices) * checkoutPlan.extraDevicePriceKopecks : 0
+  const checkoutRenewalActive = Boolean(autoRenewal && autoRenewal.status !== 'DISABLED' && checkoutPlan && autoRenewal.plan?.id === checkoutPlan.id)
+  const checkoutRenewalTerms = checkoutPlan ? autoRenewalTermsLine(rub.format(calculateRenewalPricing({
+    priceKopecks: checkoutPlan.priceKopecks, deviceLimit: checkoutPlan.devices, maxDeviceLimit: checkoutPlan.maxDevices,
+    extraDevicePriceKopecks: checkoutPlan.extraDevicePriceKopecks }, checkoutLimit, data?.personalDiscountPercent ?? 0).totalAmountKopecks / 100), checkoutPlan.days) : ''
   const checkoutTotalKopecks = checkoutPlan ? checkoutPlan.priceKopecks + checkoutExtraKopecks : 0
   const date = sub?.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : 'Без ограничения срока'
   const currentPlan = data?.plans.find(plan => plan.current && !plan.isPromo) ?? null
@@ -529,11 +548,20 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
               {checkoutExtraKopecks > 0 && <div className={styles.sheetLine}><span>Дополнительные устройства · {checkoutLimit - checkoutPlan.devices}</span><b>+{rub.format(checkoutExtraKopecks / 100)}</b></div>}
             </div>
             <div className={styles.sheetTotal}><span>Итого{promoCodes[checkoutPlan.id]?.trim() ? ' до скидки' : ''}</span><strong>{rub.format(checkoutTotalKopecks / 100)}</strong></div>
-            {methodsForPlan(checkoutPlan.id).map(method => (
-              <button key={method} className={styles.primary} disabled={busy} onClick={() => void payInTelegram(checkoutPlan, method)}>
-                <Lock size={18} />{method === 'bank_card' ? 'Оплатить картой' : 'Оплатить по СБП'}<ArrowUpRight size={18} />
-              </button>
-            ))}
+            {methodsForPlan(checkoutPlan.id).map(method => {
+              const { actions, hint } = getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: method,
+                unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly })
+              return <div key={method}>
+                {actions.map(action => <div key={action.kind}>
+                  <button className={action.primary ? styles.primary : styles.secondary} disabled={busy} onClick={() => void payInTelegram(checkoutPlan, method, action.kind)}>
+                    <Lock size={18} />{action.label}<ArrowUpRight size={18} />
+                  </button>
+                  {action.kind === 'AUTO_RENEWAL' && <p className={styles.sheetSecure}>{checkoutRenewalTerms}{' '}
+                    <button type="button" className={styles.termsLink} onClick={openOffer}>Условия автоплатежа</button></p>}
+                </div>)}
+                {hint && <p className={styles.sheetSecure}>{hint}</p>}
+              </div>
+            })}
             <p className={styles.sheetSecure}>ЮKassa покажет итоговую сумму с учётом скидок.</p>
           </section>
         </div>}

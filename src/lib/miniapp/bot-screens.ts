@@ -195,7 +195,8 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
     hasBotRublePayments ? isYookassaConfigured() : false,
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
-  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account))
+  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account),
+    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 })
 }
 
 // Проверяет, что промокод доступен именно этому пользователю (выдан ему и не использован).
