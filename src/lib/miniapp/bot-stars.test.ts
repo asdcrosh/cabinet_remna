@@ -55,7 +55,7 @@ describe('Telegram bot Stars checkout', () => {
 
     expect(mocks.limitKey).toHaveBeenCalledWith(expect.stringMatching(/^bot-stars:[0-9a-f]{64}$/), 10, 60_000)
     expect(mocks.limitKey.mock.calls[0]?.[0]).not.toContain('123')
-    expect(mocks.checkout).toHaveBeenCalledWith(expect.any(Request), 'account-1', { telegramBot: true })
+    expect(mocks.checkout).toHaveBeenCalledWith(expect.any(Request), 'account-1', { telegramBot: true, channel: 'BOT' })
     expect(mocks.botCall).toHaveBeenCalledWith('sendInvoice', expect.objectContaining({
       chat_id: 123, currency: 'XTR', prices: [{ label: 'Стандарт 7 дн.', amount: 44 }],
     }))

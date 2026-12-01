@@ -55,7 +55,7 @@ describe('Telegram payment method switches', () => {
     expect((await checkout({ paymentMethodType: 'bank_card' })).status).toBe(403)
     expect((await checkout({ paymentMethodType: 'bank_card' })).status).toBe(200)
     expect(createPaymentForUser).toHaveBeenCalledWith(
-      expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: 'bank_card' },
+      expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' },
     )
   })
 

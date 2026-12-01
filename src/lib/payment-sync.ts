@@ -10,6 +10,7 @@ import {
   captureSavedPaymentMethodBestEffort,
   registerAutoRenewalFailureBestEffort,
 } from './auto-renewal'
+import { recordProviderPaymentMethod } from './payment-method-record'
 import { restoreNextPurchaseDiscountBestEffort } from './user-discounts'
 import { applyPlategaChargeback } from './platega-chargeback'
 import { validateYooKassaPayment } from './yookassa-payment-validation'
@@ -320,6 +321,7 @@ export async function syncPaymentProvisioning(input: {
     }),
   ])
   await captureSavedPaymentMethodBestEffort({ localPaymentId: payment.id, providerPayment: yooPayment })
+  await recordProviderPaymentMethod(payment.id, yooPayment)
   if (payment.purchaseType !== 'WHITELIST_ADDON' && payment.purchaseType !== 'DEVICE_LIMIT_ADDON') {
     await cancelOtherPendingPaymentsForUser(payment.userId, payment.id)
   }

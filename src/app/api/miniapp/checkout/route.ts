@@ -48,7 +48,7 @@ export const POST = withAuth(async (req: Request) => {
   }
   const checkoutRequest = new Request(req.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const locked = await withDistributedLock(`billing-operation:${session.uid}`,
-    () => createPaymentForUser(checkoutRequest, session.uid, { telegramBot: true, paymentMethodType }), { timeoutMs: 30_000 })
+    () => createPaymentForUser(checkoutRequest, session.uid, { telegramBot: true, paymentMethodType, channel: 'MINIAPP' }), { timeoutMs: 30_000 })
   if (!locked.acquired) return jsonResponse({ error: 'Другая операция оплаты уже выполняется' }, { status: 409 })
   return locked.value
 })

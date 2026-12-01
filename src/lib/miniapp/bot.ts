@@ -1025,7 +1025,7 @@ async function sendStarsInvoiceFromBot(telegramId: number, callbackId: string, p
   const limited = await rateLimitKey(limitKey, 10, 60_000)
   if (!limited.ok) return fail('Слишком много попыток оплаты. Попробуйте позже.')
   const locked = await withDistributedLock(`billing-operation:${account.id}`,
-    () => createPaymentForUser(request, account.id, { telegramBot: true }), { timeoutMs: 30_000 })
+    () => createPaymentForUser(request, account.id, { telegramBot: true, channel: 'BOT' }), { timeoutMs: 30_000 })
   if (!locked.acquired) return fail('Другая операция оплаты ещё выполняется. Повторите позже.')
   const result = await locked.value.json() as { confirmationUrl?: string; localPaymentId?: string; starsAmount?: number; error?: string; redirectUrl?: string }
   if (result.error) return fail(result.error)

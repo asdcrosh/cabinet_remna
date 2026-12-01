@@ -19,7 +19,7 @@ export const POST = withAuth(async (req: Request) => {
 
   const locked = await withDistributedLock(
     `billing-operation:${session.uid}`,
-    () => createPaymentForUser(req, session.uid, { mobileApp: isMobileSession(session) }),
+    () => createPaymentForUser(req, session.uid, { mobileApp: isMobileSession(session), channel: isMobileSession(session) ? 'MOBILE_APP' : 'WEB' }),
     { timeoutMs: 30_000 }
   )
   if (!locked.acquired) {

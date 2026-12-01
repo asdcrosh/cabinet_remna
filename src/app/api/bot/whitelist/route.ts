@@ -85,7 +85,7 @@ export async function POST(req: Request) {
       const response = await createPaymentForUser(new Request(req.url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ planId: offer.planId, purchaseType: 'WHITELIST_ADDON', provider: input.provider, idempotencyKey: checkoutKey }),
-      }), user.id, { telegramBot: true, returnUrl: `https://t.me/${username}?start=whitelist` })
+      }), user.id, { telegramBot: true, channel: 'BOT', returnUrl: `https://t.me/${username}?start=whitelist` })
       if (!response.ok) return response
       const result = await response.json()
       const payment = await prisma.payment.findFirst({ where: { id: result.localPaymentId ?? result.paymentId, userId: user.id } })

@@ -51,7 +51,7 @@ describe('authenticated bot checkout transport', () => {
   it('creates a whitelist-only checkout via the shared engine without email or browser cookies', async () => {
     expect((await POST(request(checkout))).status).toBe(200)
     expect(mocks.lock).toHaveBeenCalledWith('billing-operation:local-user', expect.any(Function), expect.any(Object))
-    expect(mocks.checkout).toHaveBeenCalledWith(expect.any(Request), 'local-user', { telegramBot: true, returnUrl: 'https://t.me/test_bot?start=whitelist' })
+    expect(mocks.checkout).toHaveBeenCalledWith(expect.any(Request), 'local-user', { telegramBot: true, channel: 'BOT', returnUrl: 'https://t.me/test_bot?start=whitelist' })
   })
   it('rejects a stale quote and unavailable entitlement before charging', async () => {
     expect((await POST(request({ ...checkout, priceKopecks: 100 }))).status).toBe(409)

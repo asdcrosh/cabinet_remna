@@ -1,5 +1,5 @@
 import { jsonResponse } from '@/lib/json-response'
-import { Prisma, type Payment } from '@prisma/client'
+import { Prisma, type Payment, type PurchaseChannel } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { createPaymentSchema } from '@/lib/auth/validation'
 import { createPayment } from '@/lib/yookassa'
@@ -50,7 +50,7 @@ export async function createPaymentForUser(
   req: Request,
   userId: string,
   // mobileApp: платёж из приложения StealthNet — после оплаты вернуть пользователя в приложение.
-  options: { telegramBot?: boolean; returnUrl?: string; mobileApp?: boolean; paymentMethodType?: 'bank_card' | 'sbp' } = {}
+  options: { telegramBot?: boolean; returnUrl?: string; mobileApp?: boolean; paymentMethodType?: 'bank_card' | 'sbp'; channel?: PurchaseChannel } = {}
 ) {
   let body: unknown
   try {
@@ -520,6 +520,7 @@ export async function createPaymentForUser(
               deviceLimit: pricing.selectedDeviceLimit,
               planSnapshot: planSnapshot as unknown as Prisma.InputJsonValue,
               provider: 'LOCAL',
+              purchaseChannel: options.channel,
               providerStatus: 'succeeded',
               checkoutKey: idempotencyKey,
               status: 'SUCCEEDED',
@@ -642,6 +643,7 @@ export async function createPaymentForUser(
           data: {
             userId: user.id,
             planId: plan.id,
+            purchaseChannel: options.channel,
             subscriptionId: isWhitelistAddon ? activeSubscription?.id : isDeviceLimitAddon ? currentSubscription?.id : undefined,
             purchaseType,
             promoCodeId: discount?.promoCode.id,

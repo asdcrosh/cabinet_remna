@@ -835,6 +835,11 @@ model Payment {
   autoRenewalConsentAcceptedAt DateTime?
   autoRenewalConsentVersion    String?
 
+  // Где оформлен платёж и каким способом реально оплачен (по данным провайдера).
+  purchaseChannel             PurchaseChannel?
+  providerPaymentMethodType   String?
+  providerPaymentMethodSaved  Boolean?
+
   status                    PaymentStatus @default(PENDING)
   paidAt                    DateTime?
   subscriptionProvisionedAt DateTime?
@@ -870,8 +875,17 @@ model Payment {
   @@index([provider, status, createdAt])
   @@index([provider, status, updatedAt])
   @@index([purchaseType, status, createdAt])
+  @@index([purchaseChannel, status, createdAt])
   @@index([promoCodeId])
   @@index([autoRenewalId, createdAt])
+}
+
+enum PurchaseChannel {
+  WEB
+  MOBILE_APP
+  MINIAPP
+  BOT
+  ADMIN
 }
 
 enum UserDiscountType {
