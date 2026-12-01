@@ -98,7 +98,9 @@ export function UserPlanButton({
         return
       }
       // Полдень по локальному времени, чтобы дата не съезжала при переводе в UTC.
-      const paidAt = new Date(`${paymentDate}T12:00:00`)
+      // Для сегодняшней даты берём текущий момент: сервер не принимает оплату из будущего.
+      const noon = new Date(`${paymentDate}T12:00:00`)
+      const paidAt = paymentDate === todayInputValue() && noon.getTime() > Date.now() ? new Date() : noon
       if (Number.isNaN(paidAt.getTime())) {
         setServerError('Укажите дату оплаты')
         return

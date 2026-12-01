@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => {
     subscriptionUpdate: vi.fn(),
     createManualPaymentRecord: vi.fn(),
     notifyPaymentSucceeded: vi.fn(),
+    alignManualPaymentDeviceLimit: vi.fn(),
+    cancelManualPayment: vi.fn(),
+    syncRemnashop: vi.fn(),
   }
 })
 
@@ -35,7 +38,10 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/manual-payment', async () => ({
   ...(await vi.importActual<typeof import('@/lib/manual-payment')>('@/lib/manual-payment')),
   createManualPaymentRecord: mocks.createManualPaymentRecord,
+  alignManualPaymentDeviceLimit: mocks.alignManualPaymentDeviceLimit,
+  cancelManualPayment: mocks.cancelManualPayment,
 }))
+vi.mock('@/lib/remnashop-reverse-sync', () => ({ syncCabinetPaymentToRemnashopBestEffort: mocks.syncRemnashop }))
 vi.mock('@/lib/notifications', () => ({ notifyPaymentSucceeded: mocks.notifyPaymentSucceeded }))
 vi.mock('@/lib/subscription', () => ({ ensureRemnawaveSubscription: mocks.ensureRemnawaveSubscription }))
 vi.mock('@/lib/auto-renewal', () => ({ refreshAutoRenewalSchedule: mocks.refreshAutoRenewalSchedule }))
@@ -80,6 +86,9 @@ describe('admin plan assignment', () => {
     mocks.refreshAutoRenewalSchedule.mockResolvedValue('PAUSED')
     mocks.createManualPaymentRecord.mockResolvedValue({ paymentId: 'pay-1' })
     mocks.notifyPaymentSucceeded.mockResolvedValue(undefined)
+    mocks.cancelManualPayment.mockResolvedValue(undefined)
+    mocks.alignManualPaymentDeviceLimit.mockResolvedValue(undefined)
+    mocks.syncRemnashop.mockResolvedValue(undefined)
   })
 
   const payment = { amountKopecks: 40000, method: 'TRANSFER', paidAt: '2026-11-20T00:00:00Z' }
@@ -103,6 +112,30 @@ describe('admin plan assignment', () => {
     })
     expect(mocks.subscriptionUpdate).not.toHaveBeenCalled()
     expect(mocks.notifyPaymentSucceeded).not.toHaveBeenCalled()
+    expect(mocks.syncRemnashop).toHaveBeenCalledWith('pay-1')
+    expect(mocks.cancelManualPayment).not.toHaveBeenCalled()
+  })
+
+  it('cancels the manual payment and skips its audit when provisioning fails', async () => {
+    const failure = new Error('remnawave down')
+    mocks.ensureRemnawaveSubscription.mockRejectedValue(failure)
+
+    await expect(assign({ payment })).rejects.toThrow('remnawave down')
+
+    expect(mocks.cancelManualPayment).toHaveBeenCalledWith('pay-1', failure)
+    expect(mocks.writeAuditLog).not.toHaveBeenCalled()
+    expect(mocks.syncRemnashop).not.toHaveBeenCalled()
+  })
+
+  it('aligns the payment with the granted limit on EXTEND without override', async () => {
+    mocks.ensureRemnawaveSubscription.mockResolvedValue({
+      subscription: { id: 'sub-1', planId: plan.id, deviceLimit: 8, status: 'ACTIVE', expireAt: new Date('2026-12-31') },
+      remnawaveUser: null,
+    })
+
+    await assign({ payment })
+
+    expect(mocks.alignManualPaymentDeviceLimit).toHaveBeenCalledWith('pay-1', plan, 8)
   })
 
   it('notifies the customer only when asked', async () => {

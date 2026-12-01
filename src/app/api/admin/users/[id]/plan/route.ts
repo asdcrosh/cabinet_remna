@@ -10,8 +10,14 @@ import { terminateUserSubscription } from '@/lib/subscription-termination'
 import { buildServerErrorDiagnostics } from '@/lib/error-diagnostics'
 import { refreshAutoRenewalSchedule } from '@/lib/auto-renewal'
 import { withDistributedLock } from '@/lib/distributed-lock'
-import { createManualPaymentRecord, validateManualPayment } from '@/lib/manual-payment'
+import {
+  alignManualPaymentDeviceLimit,
+  cancelManualPayment,
+  createManualPaymentRecord,
+  validateManualPayment,
+} from '@/lib/manual-payment'
 import { notifyPaymentSucceeded } from '@/lib/notifications'
+import { syncCabinetPaymentToRemnashopBestEffort } from '@/lib/remnashop-reverse-sync'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -99,14 +105,32 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
         })
       : null
 
-    const { subscription, remnawaveUser } = await ensureRemnawaveSubscription({
-      userId: user.id,
-      email: user.email,
-      periodMode: mode,
-      deviceLimitOverride: deviceLimit,
-      plan,
-      ...(manualPayment ? { paymentId: manualPayment.paymentId } : {}),
-    })
+    let provisioned: Awaited<ReturnType<typeof ensureRemnawaveSubscription>>
+    try {
+      provisioned = await ensureRemnawaveSubscription({
+        userId: user.id,
+        email: user.email,
+        periodMode: mode,
+        deviceLimitOverride: deviceLimit,
+        plan,
+        ...(manualPayment ? { paymentId: manualPayment.paymentId } : {}),
+      })
+    } catch (error) {
+      if (manualPayment) {
+        await cancelManualPayment(manualPayment.paymentId, error).catch((cancelError) => {
+          logError('admin.manual_payment_cancel_failed', cancelError, { userId: user.id, paymentId: manualPayment.paymentId })
+        })
+      }
+      throw error
+    }
+    const { subscription, remnawaveUser } = provisioned
+
+    if (manualPayment) {
+      if (subscription.deviceLimit != null && subscription.deviceLimit !== (deviceLimit ?? plan.deviceLimit)) {
+        await alignManualPaymentDeviceLimit(manualPayment.paymentId, plan, subscription.deviceLimit)
+      }
+      await syncCabinetPaymentToRemnashopBestEffort(manualPayment.paymentId)
+    }
 
     if (!manualPayment && parsed.data.accessType) {
       await prisma.subscription.update({

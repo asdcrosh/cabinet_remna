@@ -22,6 +22,20 @@ export function validateManualPayment(
   return null
 }
 
+function buildManualSnapshot(plan: Plan, deviceLimit: number) {
+  // Админ может выдать больше устройств, чем разрешает тариф для покупки, поэтому цену считаем вручную.
+  const extraDeviceCount = Math.max(0, deviceLimit - plan.deviceLimit)
+  const extraDeviceAmountKopecks = extraDeviceCount * plan.extraDevicePriceKopecks
+  return buildPlanPurchaseSnapshot(plan, {
+    baseDeviceLimit: plan.deviceLimit,
+    maxDeviceLimit: Math.max(plan.maxDeviceLimit, deviceLimit),
+    selectedDeviceLimit: deviceLimit,
+    extraDeviceCount,
+    extraDeviceAmountKopecks,
+    originalAmountKopecks: plan.priceKopecks + extraDeviceAmountKopecks,
+  }) as unknown as Prisma.InputJsonValue
+}
+
 // Платёж создаётся без subscriptionProvisionedAt: срок начислит ensureRemnawaveSubscription.
 export async function createManualPaymentRecord(input: {
   userId: string
@@ -32,18 +46,6 @@ export async function createManualPaymentRecord(input: {
   paidAt: Date
 }): Promise<{ paymentId: string }> {
   const { plan } = input
-  // Админ может выдать больше устройств, чем разрешает тариф для покупки, поэтому цену считаем вручную.
-  const extraDeviceCount = Math.max(0, input.deviceLimit - plan.deviceLimit)
-  const extraDeviceAmountKopecks = extraDeviceCount * plan.extraDevicePriceKopecks
-  const planSnapshot = buildPlanPurchaseSnapshot(plan, {
-    baseDeviceLimit: plan.deviceLimit,
-    maxDeviceLimit: Math.max(plan.maxDeviceLimit, input.deviceLimit),
-    selectedDeviceLimit: input.deviceLimit,
-    extraDeviceCount,
-    extraDeviceAmountKopecks,
-    originalAmountKopecks: plan.priceKopecks + extraDeviceAmountKopecks,
-  })
-
   const payment = await prisma.payment.create({
     data: {
       userId: input.userId,
@@ -51,7 +53,7 @@ export async function createManualPaymentRecord(input: {
       amountKopecks: input.amountKopecks,
       originalAmountKopecks: input.amountKopecks,
       deviceLimit: input.deviceLimit,
-      planSnapshot: planSnapshot as unknown as Prisma.InputJsonValue,
+      planSnapshot: buildManualSnapshot(plan, input.deviceLimit),
       provider: 'LOCAL',
       status: 'SUCCEEDED',
       paidAt: input.paidAt,
@@ -61,4 +63,24 @@ export async function createManualPaymentRecord(input: {
     select: { id: true },
   })
   return { paymentId: payment.id }
+}
+
+// Фактический лимит мог остаться прежним (EXTEND без override): платёж не должен с ним расходиться.
+export async function alignManualPaymentDeviceLimit(paymentId: string, plan: Plan, deviceLimit: number) {
+  await prisma.payment.update({
+    where: { id: paymentId },
+    data: { deviceLimit, planSnapshot: buildManualSnapshot(plan, deviceLimit) },
+  })
+}
+
+// Выдача не удалась: платёж нельзя оставлять SUCCEEDED, иначе его подхватит воркер.
+export async function cancelManualPayment(paymentId: string, error: unknown) {
+  await prisma.payment.update({
+    where: { id: paymentId },
+    data: {
+      status: 'CANCELED',
+      providerStatus: 'manual_provisioning_failed',
+      provisioningError: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+    },
+  })
 }
