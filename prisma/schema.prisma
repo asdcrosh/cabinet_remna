@@ -111,6 +111,11 @@ model User {
   remnawaveShortUuid String? @unique
   remnawaveUsername  String? @unique
 
+  // Подключение к VPN по данным Remnawave (синхронизируется воркером).
+  vpnFirstConnectedAt   DateTime?
+  vpnLastOnlineAt       DateTime?
+  vpnConnectionSyncedAt DateTime?
+
   // Согласия: время и редакция документа фиксируются отдельно.
   agreedToTermsAt            DateTime?
   agreedToTermsVersion       String?

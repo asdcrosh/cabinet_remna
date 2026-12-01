@@ -392,4 +392,19 @@ describe('Remnawave v2/v3 user identifiers', () => {
       ['https://panel.example.test/api/hosts/55555555-5555-4555-8555-555555555555', 'DELETE'],
     ])
   })
+
+  it('lists panel users page by page and unwraps the response', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({
+      response: { total: 1, users: [{ ...v3User, userTraffic: { onlineAt: null, firstConnectedAt: null } }] },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { remnawave } = await import('./remnawave')
+
+    const page = await remnawave.listUsers({ start: 100, size: 50 })
+
+    expect(page.total).toBe(1)
+    expect(page.users[0]!.username).toBe('alice')
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://panel.example.test/api/users?start=100&size=50')
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ method: 'GET' })
+  })
 })
