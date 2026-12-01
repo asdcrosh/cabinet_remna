@@ -57,7 +57,7 @@ export function PaymentHistory({
                 <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <span>{formatPaymentDate(payment.createdAt)}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{paymentProviderLabel(payment.provider)}</span>
+                  <span>{paymentProviderLabel(payment.provider, payment.providerStatus)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {payment.purchaseType === 'WHITELIST_ADDON'

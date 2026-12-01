@@ -203,7 +203,7 @@ export default async function AdminPaymentsPage({
                     {payment.user.name ? <div className="mt-0.5 truncate text-xs text-slate-500">{payment.user.name}</div> : null}
                     <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500">
                       <span>{formatAdminPaymentDate(payment.createdAt)}</span>
-                      <span>{paymentProviderLabel(payment.provider)}</span>
+                      <span>{paymentProviderLabel(payment.provider, payment.providerStatus)}</span>
                       <span className="font-mono text-[11px]">{shortId(payment.externalPaymentId || payment.yookassaId || payment.id)}</span>
                     </div>
                   </div>
@@ -241,7 +241,7 @@ export default async function AdminPaymentsPage({
                 <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-3 dark:border-white/[0.07] lg:grid-cols-1 lg:justify-end lg:border-0 lg:pt-0">
                   <PaymentTimelineButton
                     paymentId={payment.id}
-                    provider={paymentProviderLabel(payment.provider)}
+                    provider={paymentProviderLabel(payment.provider, payment.providerStatus)}
                     providerStatus={payment.providerStatus}
                     paymentStatus={payment.status}
                     createdAt={payment.createdAt.toISOString()}

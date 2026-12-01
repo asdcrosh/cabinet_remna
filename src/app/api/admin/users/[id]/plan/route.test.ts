@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
     terminateUserSubscription: vi.fn(),
     writeAuditLog: vi.fn(),
     subscriptionUpdate: vi.fn(),
+    subscriptionFindUnique: vi.fn(),
     createManualPaymentRecord: vi.fn(),
     notifyPaymentSucceeded: vi.fn(),
     alignManualPaymentDeviceLimit: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.userFindUnique },
     plan: { findUnique: mocks.planFindUnique },
-    subscription: { update: mocks.subscriptionUpdate },
+    subscription: { update: mocks.subscriptionUpdate, findUnique: mocks.subscriptionFindUnique },
   },
 }))
 vi.mock('@/lib/manual-payment', async () => ({
@@ -89,6 +90,10 @@ describe('admin plan assignment', () => {
     mocks.cancelManualPayment.mockResolvedValue(undefined)
     mocks.alignManualPaymentDeviceLimit.mockResolvedValue(undefined)
     mocks.syncRemnashop.mockResolvedValue(undefined)
+    mocks.subscriptionFindUnique.mockResolvedValue({ accessType: 'PAID', accessReason: null })
+    mocks.subscriptionUpdate.mockImplementation(async ({ data }) => ({
+      accessType: data.accessType, accessReason: data.accessReason,
+    }))
   })
 
   const payment = { amountKopecks: 40000, method: 'TRANSFER', paidAt: '2026-11-20T00:00:00Z' }
@@ -164,6 +169,27 @@ describe('admin plan assignment', () => {
     expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
       data: { accessType: 'FREE', accessReason: 'Свои', accessUntil: null },
+      select: { accessType: true, accessReason: true },
+    })
+    expect(mocks.writeAuditLog.mock.calls[0]?.[0].metadata).toMatchObject({
+      accessType: 'FREE', accessReason: 'Свои',
+    })
+  })
+
+  it('keeps the free access type of an extended subscription when the type is not sent', async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue({ accessType: 'FREE', accessReason: 'Друзья' })
+
+    const response = await assign({})
+
+    expect(response.status).toBe(200)
+    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled()
+    expect(mocks.subscriptionFindUnique).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      select: { accessType: true, accessReason: true },
+    })
+    expect(mocks.writeAuditLog.mock.calls[0]?.[0]).toMatchObject({
+      action: 'ADMIN_PLAN_ASSIGNED',
+      metadata: { accessType: 'FREE', accessReason: 'Друзья' },
     })
   })
 

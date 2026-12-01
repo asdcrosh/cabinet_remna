@@ -4,10 +4,11 @@ const mocks = vi.hoisted(() => ({
   listUsers: vi.fn(),
   findMany: vi.fn(),
   update: vi.fn(),
+  updateMany: vi.fn(),
 }))
 
 vi.mock('./prisma', () => ({
-  prisma: { user: { findMany: mocks.findMany, update: mocks.update } },
+  prisma: { user: { findMany: mocks.findMany, update: mocks.update, updateMany: mocks.updateMany } },
 }))
 vi.mock('./remnawave', () => ({ remnawave: { listUsers: mocks.listUsers } }))
 
@@ -41,6 +42,7 @@ describe('syncVpnConnections', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.update.mockResolvedValue({})
+    mocks.updateMany.mockResolvedValue({ count: 0 })
   })
 
   it('matches by remnawave id, then by username, and skips unknown users', async () => {
@@ -63,10 +65,14 @@ describe('syncVpnConnections', () => {
       data: {
         vpnFirstConnectedAt: new Date(FIRST),
         vpnLastOnlineAt: new Date(ONLINE),
-        vpnConnectionSyncedAt: now,
       },
     })
     expect(mocks.update.mock.calls.map(([arg]) => arg.where.id).sort()).toEqual(['u1', 'u2'])
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u1', 'u2'] } },
+      data: { vpnConnectionSyncedAt: now },
+    })
     expect(mocks.findMany).toHaveBeenCalledTimes(1)
     expect(mocks.findMany.mock.calls[0]![0].where).toEqual({
       OR: [{ remnawaveId: { in: [13, 99, 7] } }, { remnawaveUsername: { in: ['rs_1', 'rs_99', 'rs_7'] } }],
@@ -85,14 +91,21 @@ describe('syncVpnConnections', () => {
       },
     ])
 
-    const result = await syncVpnConnections()
+    const now = new Date('2026-12-01T00:00:00.000Z')
+
+    const result = await syncVpnConnections({ now })
 
     expect(result).toEqual({ scanned: 1, matched: 1, updated: 0 })
     expect(mocks.update).not.toHaveBeenCalled()
+    // Синхронизирован, даже если даты не изменились: «проверен и не подключался» ≠ «не проверялся».
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u1'] } },
+      data: { vpnConnectionSyncedAt: now },
+    })
   })
 
-  it('overwrites a stored date with null when the panel returns null', async () => {
-    mocks.listUsers.mockResolvedValue({ total: 1, users: [panelUser(13, 'rs_1', { onlineAt: null, firstConnectedAt: FIRST })] })
+  it('overwrites the last online date with null but keeps the first connection', async () => {
+    mocks.listUsers.mockResolvedValue({ total: 1, users: [panelUser(13, 'rs_1', { onlineAt: null, firstConnectedAt: null })] })
     mocks.findMany.mockResolvedValue([
       { id: 'u1', remnawaveId: 13, remnawaveUsername: null, vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: new Date(ONLINE) },
     ])
@@ -100,7 +113,32 @@ describe('syncVpnConnections', () => {
     const result = await syncVpnConnections()
 
     expect(result.updated).toBe(1)
-    expect(mocks.update.mock.calls[0]![0].data).toMatchObject({ vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: null })
+    expect(mocks.update.mock.calls[0]![0].data).toEqual({ vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: null })
+  })
+
+  it('never moves the first connection later', async () => {
+    const later = '2026-11-20T09:00:00.000Z'
+    mocks.listUsers.mockResolvedValue({ total: 1, users: [panelUser(13, 'rs_1', { onlineAt: ONLINE, firstConnectedAt: later })] })
+    mocks.findMany.mockResolvedValue([
+      { id: 'u1', remnawaveId: 13, remnawaveUsername: null, vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: new Date(ONLINE) },
+    ])
+
+    const result = await syncVpnConnections()
+
+    expect(result.updated).toBe(0)
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('takes an earlier first connection from the panel', async () => {
+    const earlier = '2026-10-01T09:00:00.000Z'
+    mocks.listUsers.mockResolvedValue({ total: 1, users: [panelUser(13, 'rs_1', { onlineAt: ONLINE, firstConnectedAt: earlier })] })
+    mocks.findMany.mockResolvedValue([
+      { id: 'u1', remnawaveId: 13, remnawaveUsername: null, vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: new Date(ONLINE) },
+    ])
+
+    await syncVpnConnections()
+
+    expect(mocks.update.mock.calls[0]![0].data).toEqual({ vpnFirstConnectedAt: new Date(earlier), vpnLastOnlineAt: new Date(ONLINE) })
   })
 
   it('pages until all users are read', async () => {
@@ -118,6 +156,7 @@ describe('syncVpnConnections', () => {
       { start: 200, size: 100 },
     ])
     expect(result).toEqual({ scanned: 250, matched: 0, updated: 0 })
+    expect(mocks.updateMany).not.toHaveBeenCalled()
   })
 
   it('handles an empty panel and stops on an empty page', async () => {

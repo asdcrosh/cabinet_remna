@@ -42,3 +42,16 @@ export async function getPayingStatus(
     subscriptionId: subscription.id,
   }
 }
+
+// Число платящих клиентов одним запросом: успешная оплата > 0 и активная платная подписка.
+export function countPayingUsers(now: Date = new Date()): Promise<number> {
+  return prisma.user.count({
+    where: {
+      role: 'USER',
+      payments: { some: { status: 'SUCCEEDED', amountKopecks: { gt: 0 } } },
+      subscriptions: {
+        some: { accessType: 'PAID', status: { in: ACTIVE_STATUSES }, expireAt: { gt: now } },
+      },
+    },
+  })
+}

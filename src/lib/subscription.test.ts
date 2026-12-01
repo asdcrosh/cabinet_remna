@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     subscription: {
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     $transaction: vi.fn(async (fn) => fn(prisma)),
   }
@@ -328,10 +329,39 @@ describe('ensureRemnawaveSubscription', () => {
 
     await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', paymentId: 'pay-1', plan })
 
-    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
-      where: { id: 'sub-1' },
+    expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: 'sub-1', accessType: 'FREE' },
       data: { accessType: 'PAID', accessReason: null, accessUntil: null },
     })
+  })
+
+  it('keeps a test subscription as test after a real payment', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(null)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.com',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{
+        id: 'sub-1',
+        planId: 'plan-1',
+        expireAt: new Date('2026-01-15T00:00:00.000Z'),
+        status: 'ACTIVE',
+        accessType: 'TEST',
+      }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+    mocks.prisma.payment.update.mockResolvedValue({ amountKopecks: 40000 })
+
+    await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', paymentId: 'pay-1', plan })
+
+    // Only a FREE row may flip: the filter leaves TEST untouched at the database level.
+    expect(mocks.prisma.subscription.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ accessType: 'PAID' }) })
+    )
+    for (const [args] of mocks.prisma.subscription.updateMany.mock.calls) {
+      expect(args.where).toMatchObject({ accessType: 'FREE' })
+    }
   })
 
   it('keeps the access type when the payment is a zero-amount trial', async () => {
@@ -357,6 +387,7 @@ describe('ensureRemnawaveSubscription', () => {
     expect(mocks.prisma.subscription.update).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ accessType: 'PAID' }) })
     )
+    expect(mocks.prisma.subscription.updateMany).not.toHaveBeenCalled()
   })
 
   it('activates a bundled whitelist add-on for the purchased period', async () => {

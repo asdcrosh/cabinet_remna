@@ -70,8 +70,19 @@ describe('Telegram payment method switches', () => {
     expect((await checkout({ ...botPayment, botCheckoutGrant: createBotCheckoutGrant('user-two', 'plan-one') })).status).toBe(403)
     expect((await checkout({ ...botPayment, paymentMethodType: 'bank_card' })).status).toBe(403)
     expect((await checkout(botPayment)).status).toBe(200)
+    expect(createPaymentForUser).toHaveBeenCalledWith(
+      expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: 'sbp', channel: 'BOT' },
+    )
     vi.advanceTimersByTime(16 * 60_000)
     expect((await checkout(botPayment)).status).toBe(403)
     expect(createPaymentForUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not trust a bot grant for a Stars payment', async () => {
+    vi.stubEnv('TELEGRAM_STARS_ENABLED', 'true')
+    expect((await checkout({ provider: 'TELEGRAM_STARS', botCheckoutGrant: 'forged' })).status).toBe(200)
+    expect(createPaymentForUser).toHaveBeenCalledWith(
+      expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: undefined, channel: 'MINIAPP' },
+    )
   })
 })

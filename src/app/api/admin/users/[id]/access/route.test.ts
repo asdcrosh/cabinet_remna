@@ -48,7 +48,7 @@ describe('admin access type route', () => {
     expect(response.status).toBe(200)
     expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
-      data: { accessType: 'TEST', accessReason: 'Проверка', accessUntil: null },
+      data: { accessType: 'TEST', accessReason: 'Проверка' },
     })
     expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
       actorId: 'admin-1',
@@ -56,6 +56,34 @@ describe('admin access type route', () => {
       action: 'ADMIN_ACCESS_TYPE_CHANGED',
       metadata: expect.objectContaining({ subscriptionId: 'sub-1', from: 'PAID', to: 'TEST', reason: 'Проверка' }),
     }))
+  })
+
+  it('keeps the stored until date when only the reason is sent', async () => {
+    const response = await patch({ accessType: 'FREE', accessReason: 'Друзья' })
+
+    expect(response.status).toBe(200)
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { accessType: 'FREE', accessReason: 'Друзья' },
+    })
+  })
+
+  it('keeps the stored reason when it is not sent', async () => {
+    await patch({ accessType: 'FREE', accessUntil: '2027-01-31T20:59:59.000Z' })
+
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { accessType: 'FREE', accessUntil: new Date('2027-01-31T20:59:59.000Z') },
+    })
+  })
+
+  it('clears the reason and until date on an explicit null', async () => {
+    await patch({ accessType: 'PAID', accessReason: null, accessUntil: null })
+
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { accessType: 'PAID', accessReason: null, accessUntil: null },
+    })
   })
 
   it('returns 404 without an active subscription', async () => {

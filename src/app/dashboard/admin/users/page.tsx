@@ -592,7 +592,11 @@ function UserActions({
     remnawaveUsername: string | null
     createdAt: Date
     lastLoginAt: Date | null
-    subscriptions: Parameters<typeof buildUserDetails>[0]['subscriptions']
+    subscriptions: Array<Parameters<typeof buildUserDetails>[0]['subscriptions'][number] & {
+      accessType: 'PAID' | 'FREE' | 'TEST'
+      accessReason: string | null
+      accessUntil: Date | null
+    }>
     payments: Parameters<typeof buildUserDetails>[0]['payments']
     devices: Parameters<typeof buildUserDetails>[0]['devices']
   }
@@ -639,6 +643,9 @@ function UserActions({
           email={user.email}
           currentPlanId={subscriptionPlanId}
           currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
+          currentAccessType={activeSubscription?.accessType ?? 'PAID'}
+          currentAccessReason={activeSubscription?.accessReason ?? null}
+          currentAccessUntil={activeSubscription?.accessUntil?.toISOString() ?? null}
           plans={plans}
           showLabel={showLabels}
         />

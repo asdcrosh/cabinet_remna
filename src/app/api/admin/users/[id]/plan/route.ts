@@ -132,16 +132,19 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
       await syncCabinetPaymentToRemnashopBestEffort(manualPayment.paymentId)
     }
 
-    if (!manualPayment && parsed.data.accessType) {
-      await prisma.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          accessType,
-          accessReason: accessReason || null,
-          accessUntil,
-        },
-      })
-    }
+    // Без явного типа доступа подписка сохраняет свой тип, причину и срок.
+    const accessSelect = { accessType: true, accessReason: true } as const
+    const access = !manualPayment && parsed.data.accessType
+      ? await prisma.subscription.update({
+          where: { id: subscription.id },
+          data: {
+            accessType,
+            accessReason: accessReason || null,
+            accessUntil,
+          },
+          select: accessSelect,
+        })
+      : await prisma.subscription.findUnique({ where: { id: subscription.id }, select: accessSelect })
 
     const autoRenewalStatus = await refreshAutoRenewalSchedule(user.id).catch((error) => {
       logError('admin.subscription_auto_renewal_refresh_failed', error, { userId: user.id })
@@ -161,6 +164,8 @@ export const POST = withAuth(async (req: Request, { params }: { params: Promise<
         expireAt: subscription.expireAt.toISOString(),
         deviceLimit: subscription.deviceLimit,
         externalSquadUuid: remnawaveUser?.externalSquadUuid ?? null,
+        accessType: access?.accessType ?? null,
+        accessReason: access?.accessReason ?? null,
       },
       request: req,
     })

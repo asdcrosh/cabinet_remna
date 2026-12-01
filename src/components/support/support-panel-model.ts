@@ -82,6 +82,7 @@ export interface SupportTicket {
     payments?: Array<{
       id: string
       provider: PaymentProvider
+      providerStatus: string | null
       status: string
       externalPaymentId: string | null
       yookassaId: string | null

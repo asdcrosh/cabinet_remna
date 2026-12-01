@@ -249,6 +249,9 @@ export default async function AdminUserCardPage({
             email={user.email}
             currentPlanId={currentSubscription?.planId ?? null}
             currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
+            currentAccessType={activeSubscription?.accessType ?? 'PAID'}
+            currentAccessReason={activeSubscription?.accessReason ?? null}
+            currentAccessUntil={activeSubscription?.accessUntil?.toISOString() ?? null}
             plans={plans}
             showLabel
             primary
@@ -261,6 +264,7 @@ export default async function AdminUserCardPage({
             email={user.email}
             currentType={activeSubscription.accessType}
             currentReason={activeSubscription.accessReason}
+            currentUntil={activeSubscription.accessUntil?.toISOString() ?? null}
           />
         ) : null}
         <UserSyncButton userId={user.id} showLabel />
@@ -443,6 +447,7 @@ async function PaymentsPanel({ userId, email, total }: { userId: string; email: 
       id: true,
       status: true,
       provider: true,
+      providerStatus: true,
       amountKopecks: true,
       paidAt: true,
       createdAt: true,
@@ -473,7 +478,7 @@ async function PaymentsPanel({ userId, email, total }: { userId: string; email: 
             {formatDateTime(payment.createdAt)}
             {payment.paidAt ? <div className="text-xs text-slate-400">оплачен {formatDateTime(payment.paidAt)}</div> : null}
           </div>
-          <div className="text-sm text-slate-500">{paymentProviderLabel(payment.provider)}</div>
+          <div className="text-sm text-slate-500">{paymentProviderLabel(payment.provider, payment.providerStatus)}</div>
           <div className="flex items-center gap-2 md:flex-col md:items-end md:gap-1">
             <span className="font-semibold">{formatPrice(payment.amountKopecks)}</span>
             <PaymentBadge status={payment.status} />

@@ -7,8 +7,7 @@ import { AdminModal } from '@/components/admin/admin-modal'
 import { apiFetch } from '@/lib/api-client'
 import { toast } from '@/components/ui/toaster'
 import { FormAlert } from '@/components/ui/form-alert'
-
-type AccessType = 'PAID' | 'FREE' | 'TEST'
+import { buildAccessTypePatch, toDateInputValue, type AccessType } from '@/components/admin/access-type-model'
 
 const OPTIONS: Array<{ value: AccessType; label: string }> = [
   { value: 'PAID', label: 'Платный' },
@@ -21,17 +20,19 @@ export function UserAccessTypeButton({
   email,
   currentType,
   currentReason,
+  currentUntil,
 }: {
   userId: string
   email: string
   currentType: AccessType
   currentReason: string | null
+  currentUntil: string | null
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [accessType, setAccessType] = useState<AccessType>(currentType)
   const [reason, setReason] = useState(currentReason ?? '')
-  const [until, setUntil] = useState('')
+  const [until, setUntil] = useState(() => toDateInputValue(currentUntil))
   const [loading, setLoading] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
 
@@ -42,11 +43,10 @@ export function UserAccessTypeButton({
     try {
       await apiFetch(`/api/admin/users/${userId}/access`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          accessType,
-          accessReason: accessType !== 'PAID' && reason.trim() ? reason.trim() : undefined,
-          accessUntil: accessType === 'FREE' && until ? new Date(`${until}T23:59:59`).toISOString() : undefined,
-        }),
+        body: JSON.stringify(buildAccessTypePatch(
+          { accessType: currentType, accessReason: currentReason, accessUntil: currentUntil },
+          { accessType, reason, until }
+        )),
       })
       toast('Тип доступа изменён', 'success')
       setOpen(false)
@@ -66,7 +66,7 @@ export function UserAccessTypeButton({
         onClick={() => {
           setAccessType(currentType)
           setReason(currentReason ?? '')
-          setUntil('')
+          setUntil(toDateInputValue(currentUntil))
           setServerError(null)
           setOpen(true)
         }}

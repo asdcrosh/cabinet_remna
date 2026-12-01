@@ -20,6 +20,13 @@ function sameTime(a: Date | null, b: Date | null) {
   return (a?.getTime() ?? null) === (b?.getTime() ?? null)
 }
 
+// Первое подключение не сдвигается вперёд и не стирается: панель могла сбросить статистику.
+function earliestDate(stored: Date | null, panel: Date | null) {
+  if (!stored) return panel
+  if (!panel) return stored
+  return panel.getTime() < stored.getTime() ? panel : stored
+}
+
 export async function syncVpnConnections(options: {
   pageSize?: number
   shouldStop?: () => boolean
@@ -52,13 +59,18 @@ export async function syncVpnConnections(options: {
     const byId = new Map(cabinetUsers.flatMap((user) => (user.remnawaveId == null ? [] : [[user.remnawaveId, user] as const])))
     const byUsername = new Map(cabinetUsers.flatMap((user) => (user.remnawaveUsername ? [[user.remnawaveUsername, user] as const] : [])))
 
+    const matchedIds = new Set<string>()
+
     for (const panelUser of users) {
       const cabinetUser =
         (typeof panelUser.id === 'number' ? byId.get(panelUser.id) : undefined) ?? byUsername.get(panelUser.username)
       if (!cabinetUser) continue
       matched += 1
+      matchedIds.add(cabinetUser.id)
 
-      const { firstConnectedAt, lastOnlineAt } = parseConnectionTimes(panelUser)
+      const panelTimes = parseConnectionTimes(panelUser)
+      const firstConnectedAt = earliestDate(cabinetUser.vpnFirstConnectedAt, panelTimes.firstConnectedAt)
+      const lastOnlineAt = panelTimes.lastOnlineAt
       if (
         sameTime(cabinetUser.vpnFirstConnectedAt, firstConnectedAt) &&
         sameTime(cabinetUser.vpnLastOnlineAt, lastOnlineAt)
@@ -70,10 +82,17 @@ export async function syncVpnConnections(options: {
         data: {
           vpnFirstConnectedAt: firstConnectedAt,
           vpnLastOnlineAt: lastOnlineAt,
-          vpnConnectionSyncedAt: now,
         },
       })
       updated += 1
+    }
+
+    // Отметка проверки — всем найденным, даже без изменений: так «не подключался» отличается от «не проверяли».
+    if (matchedIds.size > 0) {
+      await prisma.user.updateMany({
+        where: { id: { in: [...matchedIds] } },
+        data: { vpnConnectionSyncedAt: now },
+      })
     }
 
     start += users.length

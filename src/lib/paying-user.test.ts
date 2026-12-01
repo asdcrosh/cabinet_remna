@@ -4,12 +4,13 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     subscription: { findFirst: vi.fn() },
     payment: { count: vi.fn() },
+    user: { count: vi.fn() },
   },
 }))
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
 
-import { getPayingStatus, isPayingSubscription } from './paying-user'
+import { countPayingUsers, getPayingStatus, isPayingSubscription } from './paying-user'
 
 const now = new Date('2026-12-01T12:00:00Z')
 const future = new Date('2026-12-20T00:00:00Z')
@@ -84,6 +85,29 @@ describe('getPayingStatus', () => {
       paying: false,
       accessType: 'FREE',
       subscriptionId: 'sub-2',
+    })
+  })
+})
+
+describe('countPayingUsers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('counts customers with a real payment and an active paid subscription in one query', async () => {
+    mocks.prisma.user.count.mockResolvedValue(7)
+
+    await expect(countPayingUsers(now)).resolves.toBe(7)
+
+    expect(mocks.prisma.user.count).toHaveBeenCalledTimes(1)
+    expect(mocks.prisma.user.count).toHaveBeenCalledWith({
+      where: {
+        role: 'USER',
+        payments: { some: { status: 'SUCCEEDED', amountKopecks: { gt: 0 } } },
+        subscriptions: {
+          some: { accessType: 'PAID', status: { in: ['ACTIVE', 'LIMITED'] }, expireAt: { gt: now } },
+        },
+      },
     })
   })
 })

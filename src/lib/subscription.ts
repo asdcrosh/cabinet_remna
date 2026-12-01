@@ -295,10 +295,11 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
         select: { amountKopecks: true },
       })
 
-      // Реальная оплата делает подписку платной; пробные платежи с нулевой суммой не в счёт.
+      // Реальная оплата делает бесплатную подписку платной; пробные платежи с нулевой суммой не в счёт.
+      // Тестовая подписка остаётся тестовой: её оплаты — проверки, а не выручка.
       if ((payment?.amountKopecks ?? 0) > 0) {
-        await tx.subscription.update({
-          where: { id: row.id },
+        await tx.subscription.updateMany({
+          where: { id: row.id, accessType: 'FREE' },
           data: { accessType: 'PAID', accessReason: null, accessUntil: null },
         })
       }

@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api-client'
 import { toast } from '@/components/ui/toaster'
 import { formatPrice } from '@/lib/format'
 import { FormAlert } from '@/components/ui/form-alert'
+import { buildPlanAccessFields, toDateInputValue, type AccessType } from '@/components/admin/access-type-model'
 
 export interface UserPlanOption {
   id: string
@@ -42,6 +43,9 @@ export function UserPlanButton({
   email,
   currentPlanId,
   currentDeviceLimit,
+  currentAccessType,
+  currentAccessReason,
+  currentAccessUntil,
   plans,
   showLabel = false,
   label = 'Назначить тариф',
@@ -51,6 +55,9 @@ export function UserPlanButton({
   email: string
   currentPlanId: string | null
   currentDeviceLimit: number | null
+  currentAccessType: AccessType
+  currentAccessReason: string | null
+  currentAccessUntil: string | null
   plans: UserPlanOption[]
   showLabel?: boolean
   label?: string
@@ -65,9 +72,10 @@ export function UserPlanButton({
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
   const [serverError, setServerError] = useState<string | null>(null)
-  const [accessType, setAccessType] = useState<'PAID' | 'FREE' | 'TEST'>('PAID')
-  const [accessReason, setAccessReason] = useState('')
-  const [accessUntil, setAccessUntil] = useState('')
+  const currentAccess = { accessType: currentAccessType, accessReason: currentAccessReason, accessUntil: currentAccessUntil }
+  const [accessType, setAccessType] = useState<AccessType>(currentAccessType)
+  const [accessReason, setAccessReason] = useState(currentAccessReason ?? '')
+  const [accessUntil, setAccessUntil] = useState(() => toDateInputValue(currentAccessUntil))
   const [recordPayment, setRecordPayment] = useState(false)
   const [paymentAmount, setPaymentAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'TRANSFER' | 'CASH' | 'OTHER'>('TRANSFER')
@@ -117,11 +125,13 @@ export function UserPlanButton({
           deviceLimit: !selectedPlan.unlimitedDevices && deviceLimitOverride != null
             ? Number(deviceLimitOverride)
             : undefined,
-          accessType: recordPayment ? 'PAID' : accessType,
-          accessReason: !recordPayment && accessType !== 'PAID' && accessReason.trim() ? accessReason.trim() : undefined,
-          accessUntil: !recordPayment && accessType === 'FREE' && accessUntil
-            ? new Date(`${accessUntil}T23:59:59`).toISOString()
-            : undefined,
+          // Тип доступа уходит, только если администратор его изменил: иначе FREE/TEST сохраняются.
+          ...buildPlanAccessFields(currentAccess, {
+            accessType,
+            reason: accessReason,
+            until: accessUntil,
+            recordPayment,
+          }),
           payment,
         }),
       })
@@ -145,9 +155,9 @@ export function UserPlanButton({
         onClick={() => {
           setDeviceLimitOverride(null)
           setServerError(null)
-          setAccessType('PAID')
-          setAccessReason('')
-          setAccessUntil('')
+          setAccessType(currentAccessType)
+          setAccessReason(currentAccessReason ?? '')
+          setAccessUntil(toDateInputValue(currentAccessUntil))
           setRecordPayment(false)
           setPaymentAmount('')
           setPaymentDate(todayInputValue())

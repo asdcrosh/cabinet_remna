@@ -10,8 +10,9 @@ export const dynamic = 'force-dynamic'
 
 const schema = z.object({
   accessType: z.enum(['PAID', 'FREE', 'TEST']),
-  accessReason: z.string().trim().max(200).optional(),
-  accessUntil: z.string().min(1).optional(),
+  // Поле не передано — значение в подписке не меняется; null — очистить.
+  accessReason: z.string().trim().max(200).nullable().optional(),
+  accessUntil: z.string().min(1).nullable().optional(),
 })
 
 export const PATCH = withAuth(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -22,7 +23,7 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
     return jsonResponse({ error: 'Проверьте тип доступа и причину' }, { status: 400 })
   }
   const { accessType, accessReason } = parsed.data
-  const accessUntil = parsed.data.accessUntil ? new Date(parsed.data.accessUntil) : null
+  const accessUntil = parsed.data.accessUntil == null ? parsed.data.accessUntil : new Date(parsed.data.accessUntil)
   if (accessUntil && Number.isNaN(accessUntil.getTime())) {
     return jsonResponse({ error: 'Некорректная дата «До»' }, { status: 400 })
   }
@@ -45,7 +46,11 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
 
   await prisma.subscription.update({
     where: { id: status.subscriptionId },
-    data: { accessType, accessReason: accessReason || null, accessUntil },
+    data: {
+      accessType,
+      ...(accessReason !== undefined ? { accessReason: accessReason || null } : {}),
+      ...(accessUntil !== undefined ? { accessUntil } : {}),
+    },
   })
 
   await writeAuditLog({
@@ -57,8 +62,8 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
       subscriptionId: status.subscriptionId,
       from: status.accessType,
       to: accessType,
-      reason: accessReason || null,
-      until: accessUntil?.toISOString() ?? null,
+      reason: accessReason === undefined ? undefined : accessReason || null,
+      until: accessUntil === undefined ? undefined : accessUntil?.toISOString() ?? null,
     },
     request: req,
   })
