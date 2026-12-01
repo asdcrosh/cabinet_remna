@@ -16,6 +16,7 @@ import { terminateUserSubscription } from '@/lib/subscription-termination'
 import { paymentErrorDetails, recordPaymentEvent } from '@/lib/payment-events'
 import {
   captureSavedPaymentMethodBestEffort,
+  notifyAutoRenewalNotSavedBestEffort,
   registerAutoRenewalFailureBestEffort,
 } from '@/lib/auto-renewal'
 import { recordProviderPaymentMethod } from '@/lib/payment-method-record'
@@ -137,10 +138,11 @@ export async function POST(req: Request) {
 
   if (payment.status === 'SUCCEEDED' && payment.subscriptionProvisionedAt) {
     try {
-      await captureSavedPaymentMethodBestEffort({
+      const saved = await captureSavedPaymentMethodBestEffort({
         localPaymentId: payment.id,
         providerPayment: freshPayment,
       })
+      if (!saved) await notifyAutoRenewalNotSavedBestEffort(payment.id, freshPayment)
     } catch (error) {
       logError('webhook.capture_saved_payment_method_failed', error, { paymentId: payment.id })
     }
@@ -153,10 +155,11 @@ export async function POST(req: Request) {
   }
 
   if (status === 'succeeded') {
-    await captureSavedPaymentMethodBestEffort({
+    const saved = await captureSavedPaymentMethodBestEffort({
       localPaymentId: payment.id,
       providerPayment: freshPayment,
     })
+    if (!saved) await notifyAutoRenewalNotSavedBestEffort(payment.id, freshPayment)
     await recordProviderPaymentMethod(payment.id, freshPayment)
     await prisma.payment.update({
       where: { id: payment.id },

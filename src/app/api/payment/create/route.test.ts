@@ -775,6 +775,51 @@ describe('payment create route', () => {
     expect(mocks.createPayment.mock.calls[0]?.[0]).not.toHaveProperty('paymentMethodType')
   })
 
+  it('accepts auto-renewal consent from Telegram only for a bank card subscription', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+    const consent = { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION }
+    const response = await createPaymentForUser(
+      paymentRequest(consent), user.id,
+      { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' }
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.txPaymentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        autoRenewalConsentAcceptedAt: expect.any(Date),
+        autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+      }),
+    })
+    expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
+      savePaymentMethod: true,
+      paymentMethodType: 'bank_card',
+    }))
+
+    mocks.createPayment.mockClear()
+    const addon = await createPaymentForUser(
+      paymentRequest({ ...consent, whitelistAddon: true, idempotencyKey: '7dad4f34-1b9e-4863-9ce1-5db7a29e12f7' }),
+      user.id, { telegramBot: true, paymentMethodType: 'bank_card' }
+    )
+    expect(addon.status).toBe(400)
+    expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects auto-renewal consent with SBP in every channel before any payment is created', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+    const consent = { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION }
+    for (const options of [
+      { telegramBot: true, paymentMethodType: 'sbp' as const },
+      { paymentMethodType: 'sbp' as const },
+    ]) {
+      const response = await createPaymentForUser(paymentRequest(consent), user.id, options)
+      expect(response.status).toBe(422)
+      expect((await response.json()).error).toBe('Автопродление доступно при оплате картой или SberPay')
+    }
+    expect(mocks.prisma.plan.findUnique).not.toHaveBeenCalled()
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+    expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
   it('does not accept auto-renewal consent for providers without recurring payments', async () => {
     const response = await POST(paymentRequest({
       provider: 'PLATEGA',

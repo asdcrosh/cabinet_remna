@@ -84,8 +84,15 @@ export async function createPaymentForUser(
   if (provider === 'TELEGRAM_STARS' && (purchaseType !== 'SUBSCRIPTION' || autoRenewalConsent || whitelistAddon)) {
     return jsonResponse({ error: 'Для Stars доступна покупка подписки без автопродления и дополнений' }, { status: 400 })
   }
+  if (autoRenewalConsent && options.paymentMethodType === 'sbp') {
+    return jsonResponse(
+      { error: 'Автопродление доступно при оплате картой или SberPay' },
+      { status: 422 }
+    )
+  }
   const miniAppCardSubscription = options.telegramBot && provider === 'YOOKASSA'
-    && purchaseType === 'SUBSCRIPTION' && !whitelistAddon && !autoRenewalConsent
+    && purchaseType === 'SUBSCRIPTION' && !whitelistAddon
+    && (!autoRenewalConsent || options.paymentMethodType === 'bank_card')
   if (options.telegramBot && provider !== 'TELEGRAM_STARS' && !miniAppCardSubscription && (
     purchaseType !== 'WHITELIST_ADDON' || provider === 'PAYANYWAY'
     || promoCode || whitelistAddon || autoRenewalConsent

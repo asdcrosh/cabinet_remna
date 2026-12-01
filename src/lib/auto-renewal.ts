@@ -329,6 +329,28 @@ export async function captureSavedPaymentMethodBestEffort(input: {
   }
 }
 
+export async function notifyAutoRenewalNotSavedBestEffort(localPaymentId: string, providerPayment: YooPayment) {
+  try {
+    if (providerPayment.status !== 'succeeded' || providerPayment.payment_method?.saved === true) return
+    const payment = await prisma.payment.findUnique({
+      where: { id: localPaymentId },
+      select: { autoRenewalConsentAcceptedAt: true, purchaseType: true, userId: true },
+    })
+    if (!payment?.autoRenewalConsentAcceptedAt || payment.purchaseType !== 'SUBSCRIPTION') return
+    await notifyUser({
+      userId: payment.userId,
+      type: 'PAYMENT_SUCCESS',
+      dedupeKey: `auto-renewal-not-saved:${localPaymentId}`,
+      title: 'Автопродление не подключилось',
+      body: 'Оплата прошла, подписка продлена. Автопродление не подключилось — включить его можно в разделе «Платежи».',
+      actionHref: '/dashboard/billing',
+      actionLabel: 'Открыть платежи',
+    })
+  } catch (error) {
+    logError('auto_renewal.not_saved_notification_failed', error, { paymentId: localPaymentId })
+  }
+}
+
 export async function refreshAutoRenewalSchedule(userId: string, paymentId?: string) {
   const setting = await prisma.autoRenewal.findUnique({ where: { userId } })
   if (
