@@ -70,6 +70,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [autoRenewal, setAutoRenewal] = useState<AutoRenewalState>(null)
   const [renewalConsent, setRenewalConsent] = useState(false)
   const [oneTimeOnly, setOneTimeOnly] = useState(false)
+  const [renewalKnown, setRenewalKnown] = useState(demo)
   const [bonusData, setBonusData] = useState<BonusBoxOverview | null>(null)
   const [bonusOff, setBonusOff] = useState(false)
   const [bonusReload, setBonusReload] = useState(0)
@@ -135,6 +136,18 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     void boot()
     return () => { cancelled = true }
   }, [demo])
+
+  // Состояние автопродления нужно листу оплаты до показа кнопок: без него согласие не предлагаем.
+  useEffect(() => {
+    if (demo) return
+    if (!checkoutPlanId) { setOneTimeOnly(false); return }
+    let cancelled = false
+    setRenewalKnown(false)
+    request<{ autoRenewal: AutoRenewalState }>('/api/auto-renewal')
+      .then(value => { if (!cancelled) { setAutoRenewal(value.autoRenewal); setRenewalKnown(true) } })
+      .catch(() => { /* состояние неизвестно: остаётся только разовая оплата */ })
+    return () => { cancelled = true }
+  }, [checkoutPlanId, demo])
 
   useEffect(() => {
     if (!data || demo) return
@@ -550,7 +563,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <div className={styles.sheetTotal}><span>Итого{promoCodes[checkoutPlan.id]?.trim() ? ' до скидки' : ''}</span><strong>{rub.format(checkoutTotalKopecks / 100)}</strong></div>
             {methodsForPlan(checkoutPlan.id).map(method => {
               const { actions, hint } = getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: method,
-                unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly })
+                unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly: oneTimeOnly || !renewalKnown })
               return <div key={method}>
                 {actions.map(action => <div key={action.kind}>
                   <button className={action.primary ? styles.primary : styles.secondary} disabled={busy} onClick={() => void payInTelegram(checkoutPlan, method, action.kind)}>

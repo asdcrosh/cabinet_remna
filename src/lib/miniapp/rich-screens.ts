@@ -508,7 +508,7 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
-  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }) {
+  renewal?: { cardAvailable: boolean; personalDiscountPercent: number; activeForPlan?: boolean }) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
@@ -529,7 +529,7 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   else checkoutUrl.searchParams.set('browserCheckout', '1')
   const autoRenewal = botCheckoutGrant && renewal?.cardAvailable
     ? getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: 'bank_card', unlimitedDuration: plan.unlimited,
-      autoRenewalActiveForPlan: false }).actions.some(action => action.kind === 'AUTO_RENEWAL')
+      autoRenewalActiveForPlan: Boolean(renewal.activeForPlan) }).actions.some(action => action.kind === 'AUTO_RENEWAL')
     : false
   if (autoRenewal) {
     const oneTimeUrl = new URL(checkoutUrl)
@@ -539,7 +539,7 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
       plan.initialDevices, renewal!.personalDiscountPercent).totalAmountKopecks
     parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">🔁 Оплатить с автопродлением</tg-button>`),
       row(`<tg-button type="web_app" url="${escape(oneTimeUrl.toString())}">💳 Оплатить один раз</tg-button>`),
-      `<p>${escape(autoRenewalTermsLine(formatPrice(nextPrice), plan.days))}</p>`)
+      `<p>${escape(autoRenewalTermsLine(formatPrice(nextPrice), plan.days))} <a href="${escape(new URL('/offer', input.appUrl).toString())}">Условия автоплатежа</a></p>`)
   } else {
     parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
   }

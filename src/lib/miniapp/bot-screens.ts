@@ -195,8 +195,10 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
     hasBotRublePayments ? isYookassaConfigured() : false,
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
+  const renewalState = account ? await prisma.autoRenewal.findUnique({ where: { userId: account.id }, select: { status: true, planId: true } }) : null
   return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account),
-    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 })
+    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0,
+      activeForPlan: Boolean(renewalState && renewalState.status !== 'DISABLED' && renewalState.planId === planId) })
 }
 
 // Проверяет, что промокод доступен именно этому пользователю (выдан ему и не использован).
