@@ -69,17 +69,23 @@ test('тарифы показывают текущий доступ, точну�
     paymentBody = route.request().postDataJSON()
     await route.fulfill({ json: { redirectUrl: '/dashboard/billing' } })
   })
-  await checkout.getByRole('button', { name: /Перейти к оплате/ }).click()
-  if (!mobile) {
+  if (mobile) {
+    await expect(checkout.getByRole('button', { name: 'Оплатить с автопродлением', exact: true })).toBeVisible()
+    await expect(checkout.getByRole('link', { name: 'Условия автоплатежа' })).toBeVisible()
+    await checkout.getByRole('button', { name: 'Оплатить один раз', exact: true }).click()
+  } else {
+    await checkout.getByRole('button', { name: /Перейти к оплате/ }).click()
     const confirmation = page.getByRole('dialog', { name: 'Перейти на тариф «E2E 90 дней»?' })
     const purchaseSummary = confirmation.getByRole('region', { name: 'Итог покупки' })
     await expect(purchaseSummary).toContainText('Срок')
     await expect(purchaseSummary).toContainText('Устройства')
     await expect(purchaseSummary).toContainText('К оплате сейчас')
     await expect(purchaseSummary).toContainText('Автопродление')
-    await confirmation.getByRole('button', { name: /Оплатить/ }).click()
+    await expect(confirmation.getByRole('button', { name: 'Оплатить с автопродлением', exact: true })).toBeVisible()
+    await expect(confirmation.getByRole('link', { name: 'Условия автоплатежа' })).toBeVisible()
+    await confirmation.getByRole('button', { name: 'Оплатить один раз', exact: true }).click()
   }
   await expect(page).toHaveURL(/\/dashboard\/billing/)
-  expect(paymentBody).toMatchObject({ planId: alternativePlanId, deviceLimit: 5, provider: 'YOOKASSA' })
+  expect(paymentBody).toMatchObject({ planId: alternativePlanId, deviceLimit: 5, provider: 'YOOKASSA', oneTimeChoice: true })
   expect(paymentBody).not.toHaveProperty('autoRenewalConsent')
 })
