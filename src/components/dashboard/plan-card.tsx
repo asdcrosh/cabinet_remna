@@ -14,6 +14,11 @@ import type { CheckoutPaymentProvider } from "@/lib/payment-providers";
 import { AUTO_RENEWAL_CONSENT_VERSION } from "@/lib/auto-renewal-consent";
 import { calculateRenewalPricing } from "@/lib/renewal-pricing";
 import {
+  autoRenewalTermsLine,
+  getCheckoutActions,
+  type CheckoutActionKind,
+} from "@/lib/checkout-actions";
+import {
   ArrowRight,
   BadgePercent,
   CalendarDays,
@@ -124,7 +129,6 @@ export function PlanCard({
   const [promoOpen, setPromoOpen] = useState(false);
   const [manualPromoOpen, setManualPromoOpen] = useState(false);
   const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
-  const [autoRenewalRequested, setAutoRenewalRequested] = useState(false);
   const [whitelistAddonRequested, setWhitelistAddonRequested] = useState(
     initialWhitelistAddonRequested || (autoRenewalEnabled && autoRenewalWhitelistAddonEnabled),
   );
@@ -223,9 +227,14 @@ export function PlanCard({
   const bestPromo = suggestedPromoCodes[0] ?? null;
   const showManualPromoInput =
     promoOpen && (manualPromoOpen || suggestedPromoCodes.length === 0);
-  const autoRenewalSupported = !unlimitedDuration && selectedProvider === "YOOKASSA";
   const autoRenewalTermsCurrent = autoRenewalEnabled
     && autoRenewalWhitelistAddonEnabled === whitelistAddonRequested;
+  const checkoutActions = getCheckoutActions({
+    provider: selectedProvider,
+    unlimitedDuration,
+    autoRenewalActiveForPlan: autoRenewalTermsCurrent,
+  });
+  const hasAutoRenewalAction = checkoutActions.actions.some((action) => action.kind === "AUTO_RENEWAL");
 
   function selectDeviceLimit(value: number) {
     const nextValue = clampDeviceLimit(value, deviceLimit, normalizedMaxDeviceLimit);
@@ -263,10 +272,10 @@ export function PlanCard({
     setPromoInput(initialPromoCode);
   }, [initialPromoCode, isPromoPlan, normalizedInitialPromoCode, promoCodesEnabled, suggestedPromoCodes]);
 
-  async function buy() {
+  async function buy(kind: CheckoutActionKind) {
     const checkoutFingerprint = isPromoPlan
       ? `${id}:LOCAL`
-      : `${id}:${selectedDeviceLimit}:${selectedProvider}:${appliedPromo?.code ?? ""}:${autoRenewalRequested ? "AUTO" : "MANUAL"}:${whitelistAddonRequested ? "ADDON" : "BASE"}`;
+      : `${id}:${selectedDeviceLimit}:${selectedProvider}:${appliedPromo?.code ?? ""}:${kind === "AUTO_RENEWAL" ? "AUTO" : "MANUAL"}:${whitelistAddonRequested ? "ADDON" : "BASE"}`;
     if (checkoutAttemptRef.current?.fingerprint !== checkoutFingerprint) {
       checkoutAttemptRef.current = {
         key: crypto.randomUUID(),
@@ -318,7 +327,7 @@ export function PlanCard({
           provider: selectedProvider,
           idempotencyKey,
           whitelistAddon: whitelistAddonRequested && whitelistAddonAvailable,
-          ...(autoRenewalRequested
+          ...(kind === "AUTO_RENEWAL"
             ? {
                 autoRenewalConsent: true,
                 autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
@@ -338,7 +347,11 @@ export function PlanCard({
       }
     } catch (error) {
       resetFailedCheckoutAttempt(error);
-      redirectToRequiredAction(error);
+      if (errorCode(error) === "YOOKASSA_AUTOPAYMENTS_UNAVAILABLE") {
+        toast("Автопродление сейчас недоступно. Оплатите один раз — включить его можно позже в «Платежах».");
+      } else {
+        redirectToRequiredAction(error);
+      }
     } finally {
       setLoading(false);
     }
@@ -353,24 +366,75 @@ export function PlanCard({
       toast("Оплата временно недоступна");
       return;
     }
-    setAutoRenewalRequested(false);
     setCheckoutConfirmOpen(true);
   }
 
-  function resetFailedCheckoutAttempt(error: unknown) {
+  function errorCode(error: unknown) {
     if (
       error instanceof Error
       && "data" in error
       && typeof error.data === "object"
       && error.data !== null
       && "code" in error.data
-      && (
-        error.data.code === "PAYMENT_PROVIDER_CREATE_FAILED"
-        || error.data.code === "PAYMENT_ATTEMPT_CANCELED"
-      )
+    ) {
+      return error.data.code;
+    }
+    return null;
+  }
+
+  function resetFailedCheckoutAttempt(error: unknown) {
+    const code = errorCode(error);
+    if (
+      code === "PAYMENT_PROVIDER_CREATE_FAILED"
+      || code === "PAYMENT_ATTEMPT_CANCELED"
+      || code === "YOOKASSA_AUTOPAYMENTS_UNAVAILABLE"
     ) {
       checkoutAttemptRef.current = null;
     }
+  }
+
+  function renderPayActions(extraClassName?: string) {
+    const [primaryAction, ...secondaryActions] = checkoutActions.actions;
+    if (!primaryAction) return null;
+    const disabled = loading || paymentProviders.length === 0;
+    return (
+      <div className={cn("space-y-2", extraClassName)}>
+        <button
+          type="button"
+          onClick={() => void buy(primaryAction.kind)}
+          disabled={disabled}
+          className="plan-payment-cta btn-primary group min-h-12 w-full justify-between px-4"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CreditCard className="h-4 w-4" />
+            {loading ? "Создаём платёж..." : primaryAction.label}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-2">
+            {!loading ? <span className="tabular-nums">{checkoutTotalPrice}</span> : null}
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </button>
+        {hasAutoRenewalAction && primaryAction.kind === "AUTO_RENEWAL" ? (
+          <p className="text-center text-xs leading-5 text-slate-500 dark:text-slate-400">
+            {autoRenewalTermsLine(renewalTotalPrice, durationDays)}{" "}
+            <Link href="/offer" target="_blank" rel="noreferrer" className="font-semibold text-brand-600 hover:underline dark:text-brand-300">
+              Условия автоплатежа
+            </Link>
+          </p>
+        ) : null}
+        {secondaryActions.map((action) => (
+          <button
+            key={action.kind}
+            type="button"
+            onClick={() => void buy(action.kind)}
+            disabled={disabled}
+            className="btn-secondary min-h-11 w-full justify-center px-4"
+          >
+            {action.label}
+          </button>
+        ))}
+      </div>
+    );
   }
 
   function redirectToRequiredAction(error: unknown) {
@@ -842,8 +906,7 @@ export function PlanCard({
                   aria-checked={selectedProvider === provider.id}
                   onClick={() => {
                     setSelectedProvider(provider.id);
-                    if (provider.id !== "YOOKASSA") setAutoRenewalRequested(false);
-                  }}
+                                      }}
                   className={cn(
                     "plan-payment-provider flex min-h-[3.75rem] items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition",
                     selectedProvider === provider.id
@@ -919,16 +982,7 @@ export function PlanCard({
                 onChange={setWhitelistAddonRequested}
               />
             ) : null}
-            {!unlimitedDuration ? (
-              <AutoRenewalChoice
-                enabled={autoRenewalTermsCurrent}
-                supported={autoRenewalSupported}
-                requested={autoRenewalRequested}
-                price={renewalTotalPrice}
-                durationDays={durationDays}
-                onChange={setAutoRenewalRequested}
-              />
-            ) : null}
+            {!unlimitedDuration && autoRenewalTermsCurrent ? <AutoRenewalActiveNotice /> : null}
           </div>
         ) : null}
 
@@ -942,7 +996,7 @@ export function PlanCard({
                 {displayedDiscount ? <div className="flex justify-between gap-4"><dt>Скидка</dt><dd className="shrink-0 tabular-nums">−{formatPrice(displayedDiscount.discountKopecks)}</dd></div> : null}
                 {whitelistAddonRequested && whitelistAddonAvailable ? <div className="flex justify-between gap-4"><dt>Белые списки</dt><dd className="shrink-0 tabular-nums">+{formatPrice(whitelistAddonPriceKopecks)}</dd></div> : null}
                 <div className="flex justify-between gap-4 border-t border-slate-200 pt-3 text-base font-semibold text-slate-950 dark:border-white/10 dark:text-white"><dt>Итого к оплате</dt><dd className="shrink-0 tabular-nums" aria-live="polite">{checkoutTotalPrice}</dd></div>
-                {autoRenewalRequested || autoRenewalTermsCurrent ? <div className="flex justify-between gap-4"><dt>Следующее автопродление</dt><dd className="shrink-0 tabular-nums">{renewalTotalPrice}</dd></div> : null}
+                {autoRenewalTermsCurrent ? <div className="flex justify-between gap-4"><dt>Следующее автопродление</dt><dd className="shrink-0 tabular-nums">{renewalTotalPrice}</dd></div> : null}
               </dl>
             </section>
           </>
@@ -955,9 +1009,10 @@ export function PlanCard({
               : "mt-3",
           )}
         >
+          {!isPromoPlan && checkoutDisplay ? renderPayActions() : (
           <button
             type="button"
-            onClick={isPromoPlan || checkoutDisplay ? buy : openCheckoutConfirmation}
+            onClick={isPromoPlan ? () => void buy("ONE_TIME") : openCheckoutConfirmation}
             disabled={loading || (!isPromoPlan && paymentProviders.length === 0)}
             className="plan-payment-cta btn-primary group min-h-12 w-full justify-between px-4"
           >
@@ -978,6 +1033,7 @@ export function PlanCard({
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </span>
           </button>
+          )}
         </div>
       </div>
     </div>
@@ -986,19 +1042,16 @@ export function PlanCard({
       title={isPlanSwitch ? `Перейти на тариф «${name}»?` : current ? "Продлить тариф" : "Подтвердите оплату"}
       description={isPlanSwitch
         ? "Новый тариф включится сразу после успешной оплаты"
-        : "Проверьте заказ и выберите, нужно ли продлевать доступ автоматически"}
+        : "Проверьте заказ и выберите способ оплаты"}
       panelClassName="sm:max-w-[34rem]"
       onClose={() => {
         if (!loading) setCheckoutConfirmOpen(false);
       }}
       footer={(
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="flex flex-col gap-2">
+          {renderPayActions()}
           <button type="button" className="btn-secondary" disabled={loading} onClick={() => setCheckoutConfirmOpen(false)}>
             Назад
-          </button>
-          <button type="button" className="btn-primary min-w-[12rem] justify-between" disabled={loading} onClick={() => void buy()}>
-            <span>{loading ? "Создаём платёж..." : "Оплатить"}</span>
-            <span className="tabular-nums">{checkoutTotalPrice}</span>
           </button>
         </div>
       )}
@@ -1044,7 +1097,7 @@ export function PlanCard({
           discountLabel={appliedPromo && !automaticDiscountWins ? appliedPromo.code : null}
           whitelistAddonKopecks={whitelistAddonRequested && whitelistAddonAvailable ? whitelistAddonPriceKopecks : 0}
           checkoutTotalKopecks={checkoutTotalKopecks}
-          autoRenewal={autoRenewalRequested || autoRenewalTermsCurrent}
+          autoRenewal={autoRenewalTermsCurrent}
           renewalTotalKopecks={renewalTotalKopecks}
         />
 
@@ -1056,16 +1109,7 @@ export function PlanCard({
           />
         ) : null}
 
-        {!unlimitedDuration ? (
-          <AutoRenewalChoice
-            enabled={autoRenewalTermsCurrent}
-            supported={autoRenewalSupported}
-            requested={autoRenewalRequested}
-            price={renewalTotalPrice}
-            durationDays={durationDays}
-            onChange={setAutoRenewalRequested}
-          />
-        ) : null}
+        {!unlimitedDuration && autoRenewalTermsCurrent ? <AutoRenewalActiveNotice /> : null}
       </div>
     </Modal>
     </>
@@ -1165,64 +1209,20 @@ function paymentProviderHint(provider: CheckoutPaymentProvider) {
   return "Оплата продолжится на защищённой странице ЮKassa";
 }
 
-function AutoRenewalChoice({
-  enabled,
-  supported,
-  requested,
-  price,
-  durationDays,
-  onChange,
-}: {
-  enabled: boolean;
-  supported: boolean;
-  requested: boolean;
-  price: string;
-  durationDays: number;
-  onChange: (value: boolean) => void;
-}) {
+function AutoRenewalActiveNotice() {
   return (
-    <div className={cn(
-      "rounded-2xl border p-4",
-      enabled
-        ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-400/20 dark:bg-emerald-400/[0.06]"
-        : "border-slate-200 bg-white dark:border-white/[0.09] dark:bg-white/[0.02]",
-    )}>
+    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-400/20 dark:bg-emerald-400/[0.06]">
       <div className="flex items-start gap-3">
-        <span className={cn(
-          "grid h-10 w-10 shrink-0 place-items-center rounded-xl",
-          enabled || requested
-            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-            : "bg-brand-500/10 text-brand-600 dark:text-brand-300",
-        )}>
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
           <RefreshCw className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-slate-950 dark:text-white">Автопродление</div>
-          {enabled ? (
-            <p className="mt-1 text-sm leading-5 text-slate-600 dark:text-slate-300">
-              Уже включено для этого тарифа. Следующее списание будет выполнено перед окончанием доступа.
-            </p>
-          ) : supported ? (
-            <Checkbox
-              className="mt-2"
-              checked={requested}
-              onChange={(event) => onChange(event.target.checked)}
-              label={`Продлевать автоматически за ${price}`}
-              description={`Регулярное списание раз в ${durationDays} дней. Отключить можно в любой момент.`}
-            />
-          ) : (
-            <p className="mt-1 text-sm leading-5 text-slate-500 dark:text-slate-400">
-              Доступно при оплате банковской картой через ЮKassa. Выберите этот способ оплаты выше.
-            </p>
-          )}
+          <p className="mt-1 text-sm leading-5 text-slate-600 dark:text-slate-300">
+            Уже включено для этого тарифа. Следующее списание будет выполнено перед окончанием доступа.
+          </p>
         </div>
       </div>
-      {!enabled && requested ? (
-        <p className="mt-3 border-t border-slate-200 pt-3 text-xs leading-5 text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
-          Нажимая «Оплатить», вы соглашаетесь на регулярные списания по условиям
-          {" "}<Link href="/offer" target="_blank" rel="noreferrer" className="font-semibold text-brand-600 hover:underline dark:text-brand-300">оферты</Link>.
-        </p>
-      ) : null}
     </div>
   );
 }
