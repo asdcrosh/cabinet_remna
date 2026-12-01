@@ -1,38 +1,15 @@
-import { prisma } from '@/lib/prisma'
+import type { SubscriptionAccessType, SubscriptionStatus } from '@prisma/client'
 
-export async function listFreeAccess(now: Date = new Date()) {
-  const subscriptions = await prisma.subscription.findMany({
-    where: {
-      accessType: { in: ['FREE', 'TEST'] },
-      status: { in: ['ACTIVE', 'LIMITED'] },
-      expireAt: { gt: now },
-    },
-    orderBy: { expireAt: 'asc' },
-    select: {
-      accessType: true,
-      accessReason: true,
-      accessUntil: true,
-      expireAt: true,
-      user: {
-        select: {
-          id: true,
-          name: true,
-          telegramUsername: true,
-          _count: { select: { devices: true } },
-        },
-      },
-    },
-  })
+export function isAccessOverdue(accessUntil: Date | null, now: Date): boolean {
+  return accessUntil != null && accessUntil.getTime() < now.getTime()
+}
 
-  return subscriptions.map((subscription) => ({
-    userId: subscription.user.id,
-    name: subscription.user.name,
-    telegramUsername: subscription.user.telegramUsername,
-    accessType: subscription.accessType as 'FREE' | 'TEST',
-    accessReason: subscription.accessReason,
-    accessUntil: subscription.accessUntil,
-    overdue: subscription.accessUntil != null && subscription.accessUntil < now,
-    deviceCount: subscription.user._count.devices,
-    expireAt: subscription.expireAt,
-  }))
+export function pickSubscriptionForAccess<
+  T extends { accessType: SubscriptionAccessType; status: SubscriptionStatus; expireAt: Date },
+>(subscriptions: T[], access: SubscriptionAccessType, now: Date): T | null {
+  return subscriptions.find((item) => (
+    item.accessType === access
+    && (item.status === 'ACTIVE' || item.status === 'LIMITED')
+    && item.expireAt.getTime() > now.getTime()
+  )) ?? null
 }

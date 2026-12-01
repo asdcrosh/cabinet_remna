@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, Download, Search, Send, XCircle } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { isAccessOverdue, pickSubscriptionForAccess } from '@/lib/free-access-overview'
 import { prisma } from '@/lib/prisma'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
@@ -228,6 +229,10 @@ export default async function AdminUsersPage({
           const subscription = user.subscriptions.find((item) => (
             ['ACTIVE', 'LIMITED'].includes(item.status) && item.expireAt.getTime() > now.getTime()
           )) ?? user.subscriptions[0]
+          const accessSubscription = access === 'FREE' || access === 'TEST'
+            ? pickSubscriptionForAccess(user.subscriptions, access, now)
+            : null
+          const accessOverdue = accessSubscription ? isAccessOverdue(accessSubscription.accessUntil, now) : false
           const lastPayment = user.payments[0]
           const attemptsCount = attemptsByUser.get(user.id) ?? 0
           return (
@@ -322,18 +327,18 @@ export default async function AdminUsersPage({
                 </div>
               </div>
 
-              {showAccessColumns && subscription ? (
+              {showAccessColumns && accessSubscription ? (
                 <div className="grid gap-2 border-t border-slate-100 px-4 py-3 text-xs sm:grid-cols-3 dark:border-white/10">
                   <div>
                     <span className="text-slate-400">Причина: </span>
-                    <span className="font-medium text-slate-700 dark:text-slate-200">{subscription.accessReason || '—'}</span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{accessSubscription.accessReason || '—'}</span>
                   </div>
                   <div>
                     <span className="text-slate-400">До: </span>
-                    {subscription.accessUntil ? (
-                      <span className={cn('font-medium', subscription.accessUntil.getTime() < now.getTime() ? 'text-rose-600 dark:text-rose-300' : 'text-slate-700 dark:text-slate-200')}>
-                        {subscription.accessUntil.toLocaleDateString('ru-RU')}
-                        {subscription.accessUntil.getTime() < now.getTime() ? ' · просрочено' : ''}
+                    {accessSubscription.accessUntil ? (
+                      <span className={cn('font-medium', accessOverdue ? 'text-rose-600 dark:text-rose-300' : 'text-slate-700 dark:text-slate-200')}>
+                        {accessSubscription.accessUntil.toLocaleDateString('ru-RU')}
+                        {accessOverdue ? ' · просрочено' : ''}
                       </span>
                     ) : (
                       <span className="font-medium text-slate-700 dark:text-slate-200">без срока</span>

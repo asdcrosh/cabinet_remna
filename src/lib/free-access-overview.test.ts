@@ -1,47 +1,32 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { isAccessOverdue, pickSubscriptionForAccess } from './free-access-overview'
 
-const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(),
-}))
+const now = new Date('2026-12-01T00:00:00Z')
+const future = new Date('2027-01-01T00:00:00Z')
+const past = new Date('2026-11-01T00:00:00Z')
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: { subscription: { findMany: mocks.findMany } },
-}))
+describe('isAccessOverdue', () => {
+  it('true только для прошедшего срока', () => {
+    expect(isAccessOverdue(past, now)).toBe(true)
+    expect(isAccessOverdue(future, now)).toBe(false)
+    expect(isAccessOverdue(null, now)).toBe(false)
+  })
+})
 
-import { listFreeAccess } from './free-access-overview'
+describe('pickSubscriptionForAccess', () => {
+  it('выбирает бесплатную, когда первой идёт активная платная', () => {
+    const paid = { id: 'p', accessType: 'PAID' as const, status: 'ACTIVE' as const, expireAt: future }
+    const free = { id: 'f', accessType: 'FREE' as const, status: 'ACTIVE' as const, expireAt: future }
+    expect(pickSubscriptionForAccess([paid, free], 'FREE', now)).toBe(free)
+  })
 
-describe('listFreeAccess', () => {
-  beforeEach(() => vi.clearAllMocks())
+  it('null, если подходящая истекла', () => {
+    const free = { accessType: 'FREE' as const, status: 'ACTIVE' as const, expireAt: past }
+    expect(pickSubscriptionForAccess([free], 'FREE', now)).toBeNull()
+  })
 
-  it('отмечает просроченный срок и считает устройства', async () => {
-    const now = new Date('2026-12-01T00:00:00Z')
-    const expireAt = new Date('2027-01-01T00:00:00Z')
-    mocks.findMany.mockResolvedValue([
-      {
-        accessType: 'FREE',
-        accessReason: 'партнёр',
-        accessUntil: new Date('2026-11-01T00:00:00Z'),
-        expireAt,
-        user: { id: 'u1', name: 'A', telegramUsername: 'a', _count: { devices: 2 } },
-      },
-      {
-        accessType: 'TEST',
-        accessReason: null,
-        accessUntil: null,
-        expireAt,
-        user: { id: 'u2', name: null, telegramUsername: null, _count: { devices: 0 } },
-      },
-    ])
-
-    const result = await listFreeAccess(now)
-
-    expect(result.map((row) => [row.userId, row.accessType, row.overdue, row.deviceCount])).toEqual([
-      ['u1', 'FREE', true, 2],
-      ['u2', 'TEST', false, 0],
-    ])
-    const where = mocks.findMany.mock.calls[0]![0].where
-    expect(where.accessType).toEqual({ in: ['FREE', 'TEST'] })
-    expect(where.status).toEqual({ in: ['ACTIVE', 'LIMITED'] })
-    expect(where.expireAt).toEqual({ gt: now })
+  it('игнорирует отключённую', () => {
+    const free = { accessType: 'FREE' as const, status: 'DISABLED' as const, expireAt: future }
+    expect(pickSubscriptionForAccess([free], 'FREE', now)).toBeNull()
   })
 })
