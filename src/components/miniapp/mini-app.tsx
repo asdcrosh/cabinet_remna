@@ -70,7 +70,6 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [autoRenewal, setAutoRenewal] = useState<AutoRenewalState>(null)
   const [renewalConsent, setRenewalConsent] = useState(false)
   const [oneTimeOnly, setOneTimeOnly] = useState(false)
-  const [renewalKnown, setRenewalKnown] = useState(demo)
   const [bonusData, setBonusData] = useState<BonusBoxOverview | null>(null)
   const [bonusOff, setBonusOff] = useState(false)
   const [bonusReload, setBonusReload] = useState(0)
@@ -120,8 +119,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
             setRequestedPlanId(requestedPlan)
-            if (params.get('renew') === '0') setOneTimeOnly(true)
-            if (params.get('browserCheckout') !== '1' && (result.botCheckout || result.rublePaymentMethods?.length)) setCheckoutPlanId(requestedPlan)
+            if (params.get('browserCheckout') !== '1' && (result.botCheckout || result.rublePaymentMethods?.length)) {
+              if (params.get('renew') === '0') setOneTimeOnly(true)
+              setCheckoutPlanId(requestedPlan)
+            }
             // Ссылка из бота с применённым промокодом: предзаполняем поле, чтобы скидка применилась автоматически.
             if (requestedPromo) setPromoCodes(previous => ({ ...previous, [requestedPlan]: requestedPromo }))
           }
@@ -137,17 +138,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     return () => { cancelled = true }
   }, [demo])
 
-  // Состояние автопродления нужно листу оплаты до показа кнопок: без него согласие не предлагаем.
+  // «Один раз» из бота (renew=0) действует только до закрытия листа оплаты.
   useEffect(() => {
-    if (demo) return
-    if (!checkoutPlanId) { setOneTimeOnly(false); return }
-    let cancelled = false
-    setRenewalKnown(false)
-    request<{ autoRenewal: AutoRenewalState }>('/api/auto-renewal')
-      .then(value => { if (!cancelled) { setAutoRenewal(value.autoRenewal); setRenewalKnown(true) } })
-      .catch(() => { /* состояние неизвестно: остаётся только разовая оплата */ })
-    return () => { cancelled = true }
-  }, [checkoutPlanId, demo])
+    if (!checkoutPlanId) setOneTimeOnly(false)
+  }, [checkoutPlanId])
 
   useEffect(() => {
     if (!data || demo) return
@@ -277,7 +271,8 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     else if (!webApp?.initData) window.open(url.toString(), '_blank', 'noopener,noreferrer')
     else setError('Откройте сайт кабинета в обычном браузере.')
   }
-  async function payInTelegram(plan: MiniAppOverview['plans'][number], method: TelegramRubleMethod, kind: CheckoutActionKind) {
+  async function payInTelegram(plan: MiniAppOverview['plans'][number], method: TelegramRubleMethod, kind: CheckoutActionKind,
+    oneTimeChoice: boolean) {
     if (demo) { setNotice('Это демонстрация. Счёт не создаётся.'); return }
     setBusy(true); setError(''); setNotice('')
     try {
@@ -285,6 +280,8 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         planId: plan.id, purchaseType: 'SUBSCRIPTION', provider: 'YOOKASSA', paymentMethodType: method,
         ...(botCheckoutGrant && data?.botCheckout?.planId === plan.id ? { botCheckoutGrant } : {}),
         ...(kind === 'AUTO_RENEWAL' ? { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION } : {}),
+        // Клиент выбрал «один раз» здесь или в боте: сервер не сохранит карту.
+        ...(kind === 'ONE_TIME' && oneTimeChoice ? { oneTimeChoice: true } : {}),
         deviceLimit: selectedLimits[plan.id] ?? plan.initialDevices, idempotencyKey: crypto.randomUUID(),
         ...(promoCodes[plan.id]?.trim() ? { promoCode: promoCodes[plan.id]!.trim() } : {}),
       })
@@ -356,7 +353,8 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     data?.botCheckout?.planId === planId ? data.botCheckout.methods : data?.rublePaymentMethods ?? []
   const checkoutLimit = checkoutPlan ? selectedLimits[checkoutPlan.id] ?? checkoutPlan.initialDevices : 0
   const checkoutExtraKopecks = checkoutPlan ? Math.max(0, checkoutLimit - checkoutPlan.devices) * checkoutPlan.extraDevicePriceKopecks : 0
-  const checkoutRenewalActive = Boolean(autoRenewal && autoRenewal.status !== 'DISABLED' && checkoutPlan && autoRenewal.plan?.id === checkoutPlan.id)
+  // То же условие, что на сайте: согласие актуально для этого тарифа. Лист оплаты есть только после загрузки data.
+  const checkoutRenewalActive = Boolean(checkoutPlan?.autoRenewalOn)
   const checkoutRenewalTerms = checkoutPlan ? autoRenewalTermsLine(rub.format(calculateRenewalPricing({
     priceKopecks: checkoutPlan.priceKopecks, deviceLimit: checkoutPlan.devices, maxDeviceLimit: checkoutPlan.maxDevices,
     extraDevicePriceKopecks: checkoutPlan.extraDevicePriceKopecks }, checkoutLimit, data?.personalDiscountPercent ?? 0).totalAmountKopecks / 100), checkoutPlan.days) : ''
@@ -563,10 +561,11 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <div className={styles.sheetTotal}><span>Итого{promoCodes[checkoutPlan.id]?.trim() ? ' до скидки' : ''}</span><strong>{rub.format(checkoutTotalKopecks / 100)}</strong></div>
             {methodsForPlan(checkoutPlan.id).map(method => {
               const { actions, hint } = getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: method,
-                unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly: oneTimeOnly || !renewalKnown })
+                unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly })
+              const oneTimeChoice = oneTimeOnly || actions.some(action => action.kind === 'AUTO_RENEWAL')
               return <div key={method}>
                 {actions.map(action => <div key={action.kind}>
-                  <button className={action.primary ? styles.primary : styles.secondary} disabled={busy} onClick={() => void payInTelegram(checkoutPlan, method, action.kind)}>
+                  <button className={action.primary ? styles.primary : styles.secondary} disabled={busy} onClick={() => void payInTelegram(checkoutPlan, method, action.kind, oneTimeChoice)}>
                     <Lock size={18} />{action.label}<ArrowUpRight size={18} />
                   </button>
                   {action.kind === 'AUTO_RENEWAL' && <p className={styles.sheetSecure}>{checkoutRenewalTerms}{' '}

@@ -74,9 +74,14 @@ export async function createPaymentForUser(
     idempotencyKey,
     autoRenewalConsent,
     autoRenewalConsentVersion,
+    oneTimeChoice,
     whitelistAddon,
     deviceKey,
   } = parsed.data
+
+  if (oneTimeChoice && autoRenewalConsent) {
+    return jsonResponse({ error: 'Неверный выбор оплаты' }, { status: 400 })
+  }
 
   if (provider === 'TELEGRAM_STARS' && (!options.telegramBot || !starsEnabled())) {
     return jsonResponse({ error: 'Оплата Stars сейчас недоступна' }, { status: 403 })
@@ -402,7 +407,9 @@ export async function createPaymentForUser(
       throw error
     }
   }
-  if (!promoCode) {
+  // Незавершённый платёж без согласия мог быть создан с сохранением карты по прежнему согласию,
+  // поэтому после выбора «один раз» его не продолжаем, а создаём новый.
+  if (!promoCode && !oneTimeChoice) {
     const pendingPayment = await prisma.payment.findFirst({
       where: {
         userId: user.id,
@@ -881,7 +888,8 @@ export async function createPaymentForUser(
     }
   }
 
-  const savePaymentMethod = isSubscriptionPurchase && options.paymentMethodType !== 'sbp' && (
+  // «Оплатить один раз» не сохраняет карту даже при прежнем согласии (только явное действие клиента).
+  const savePaymentMethod = isSubscriptionPurchase && options.paymentMethodType !== 'sbp' && !oneTimeChoice && (
     autoRenewalConsent || await shouldSavePaymentMethodBestEffort(user.id, plan.id)
   )
   let payment
@@ -898,6 +906,8 @@ export async function createPaymentForUser(
         purchaseType,
         localPaymentId: localPayment.id,
         ...(autoRenewalConsent ? { autoRenewalConsentVersion: autoRenewalConsentVersion! } : {}),
+        // Карту сохраняем по прежнему согласию: если не сохранится, клиент получит уведомление.
+        ...(savePaymentMethod && !autoRenewalConsent ? { autoRenewalSave: 'earlier_consent' } : {}),
         ...(includesBundledWhitelistAddon ? { whitelistAddon: 'true' } : {}),
         deviceLimit: String(pricing.selectedDeviceLimit),
         ...(appliedPromo

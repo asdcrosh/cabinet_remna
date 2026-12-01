@@ -336,9 +336,23 @@ export async function notifyAutoRenewalNotSavedBestEffort(localPaymentId: string
     if (providerPayment.status !== 'succeeded' || providerPayment.payment_method?.saved === true) return
     const payment = await prisma.payment.findUnique({
       where: { id: localPaymentId },
-      select: { autoRenewalConsentAcceptedAt: true, purchaseType: true, userId: true },
+      select: { autoRenewalConsentAcceptedAt: true, purchaseType: true, userId: true, planId: true },
     })
-    if (!payment?.autoRenewalConsentAcceptedAt || payment.purchaseType !== 'SUBSCRIPTION') return
+    if (!payment || payment.purchaseType !== 'SUBSCRIPTION') return
+    if (!payment.autoRenewalConsentAcceptedAt) {
+      // Без согласия в заказе: карту сохраняли по прежнему согласию, а она так и не привязалась.
+      if (providerPayment.metadata?.autoRenewalSave !== 'earlier_consent') return
+      const setting = await prisma.autoRenewal.findUnique({
+        where: { userId: payment.userId },
+        select: { planId: true, status: true, paymentMethodIdEncrypted: true },
+      })
+      if (
+        !setting
+        || setting.planId !== payment.planId
+        || setting.status !== 'AWAITING_PAYMENT_METHOD'
+        || setting.paymentMethodIdEncrypted
+      ) return
+    }
     const title = 'Автопродление не подключилось'
     const body = 'Оплата прошла. Автопродление не подключилось — включить его можно в разделе «Платежи».'
     const billingUrl = `${getAppUrl()}/dashboard/billing`
@@ -359,8 +373,8 @@ export async function notifyAutoRenewalNotSavedBestEffort(localPaymentId: string
       emailHtml: renderActionEmail({
         eyebrow: 'Оплата прошла',
         title,
-        lead: body,
-        body,
+        lead: 'Способ оплаты не сохранился для следующих списаний.',
+        body: 'Включить автопродление можно в разделе «Платежи».',
         ctaLabel: 'Открыть платежи',
         ctaUrl: billingUrl,
         expiry: 'Уведомление отправлено автоматически.',

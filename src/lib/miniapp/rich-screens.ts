@@ -508,7 +508,7 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
-  renewal?: { cardAvailable: boolean; personalDiscountPercent: number; activeForPlan?: boolean }) {
+  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
@@ -529,7 +529,7 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   else checkoutUrl.searchParams.set('browserCheckout', '1')
   const autoRenewal = botCheckoutGrant && renewal?.cardAvailable
     ? getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: 'bank_card', unlimitedDuration: plan.unlimited,
-      autoRenewalActiveForPlan: Boolean(renewal.activeForPlan) }).actions.some(action => action.kind === 'AUTO_RENEWAL')
+      autoRenewalActiveForPlan: plan.autoRenewalOn }).actions.some(action => action.kind === 'AUTO_RENEWAL')
     : false
   if (autoRenewal) {
     const oneTimeUrl = new URL(checkoutUrl)

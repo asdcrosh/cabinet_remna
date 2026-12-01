@@ -333,6 +333,8 @@ export function PlanCard({
                 autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
               }
             : {}),
+          // «Оплатить один раз» рядом с кнопкой автопродления: сервер не сохранит карту.
+          ...(kind === "ONE_TIME" && hasAutoRenewalAction ? { oneTimeChoice: true } : {}),
           ...(appliedPromo ? { promoCode: appliedPromo.code } : {}),
         }),
       });
@@ -414,7 +416,7 @@ export function PlanCard({
             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
           </span>
         </button>
-        {hasAutoRenewalAction && primaryAction.kind === "AUTO_RENEWAL" ? (
+        {primaryAction.kind === "AUTO_RENEWAL" ? (
           <p className="text-center text-xs leading-5 text-slate-500 dark:text-slate-400">
             {autoRenewalTermsLine(renewalTotalPrice, durationDays)}{" "}
             <Link href="/offer" target="_blank" rel="noreferrer" className="font-semibold text-brand-600 hover:underline dark:text-brand-300">
@@ -904,9 +906,7 @@ export function PlanCard({
                   type="button"
                   role="radio"
                   aria-checked={selectedProvider === provider.id}
-                  onClick={() => {
-                    setSelectedProvider(provider.id);
-                                      }}
+                  onClick={() => setSelectedProvider(provider.id)}
                   className={cn(
                     "plan-payment-provider flex min-h-[3.75rem] items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition",
                     selectedProvider === provider.id

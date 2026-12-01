@@ -149,7 +149,7 @@ export default async function AdminAnalyticsPage({
         <div className="space-y-4">
           <Breakdown title="Автопродление" icon={RefreshCw} items={analytics.autoRenewal.map((item) => ({ label: autoRenewalLabels[item.status] ?? item.status, value: item.count }))} empty="Автопродление ещё не настраивали" />
           <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025]">
-            <h2 className="text-base font-semibold text-slate-950 dark:text-white">Автопродление при оплате · 30 дней</h2>
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white">Автопродление при оплате через ЮKassa · 30 дней</h2>
             <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
               {checkoutShare.total > 0
                 ? `С автопродлением: ${checkoutShare.withConsent} из ${checkoutShare.total} (${conversionPercent(checkoutShare.withConsent, checkoutShare.total)}%) · способ сохранён: ${checkoutShare.saved}`

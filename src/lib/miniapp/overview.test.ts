@@ -40,6 +40,16 @@ describe('Mini App overview admin flag', () => {
     expect(overview.admin).toBe(expected)
   })
 
+  it('marks each plan with whether auto-renewal is already on for it, as on the website', async () => {
+    mocks.findUnique.mockResolvedValue(account('USER'))
+    mocks.buildPlanCatalog.mockResolvedValue({ plans: [
+      { id: 'plan-on', autoRenewalEnabled: true },
+      { id: 'plan-off', autoRenewalEnabled: false },
+    ] })
+    const overview = await getMiniAppOverview('user-1')
+    expect(overview.plans.map(plan => [plan.id, plan.autoRenewalOn])).toEqual([['plan-on', true], ['plan-off', false]])
+  })
+
   it('returns the personal discount, defaulting to 0', async () => {
     mocks.findUnique.mockResolvedValue({ ...account('USER'), personalDiscountPercent: 15 })
     expect((await getMiniAppOverview('user-1')).personalDiscountPercent).toBe(15)
