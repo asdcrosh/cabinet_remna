@@ -666,7 +666,7 @@ function UserActions({
           remnawaveShortUuid={user.remnawaveShortUuid}
           remnawaveUsername={user.remnawaveUsername}
           personalDiscountPercent={user.personalDiscountPercent}
-          nextPurchaseDiscountPercent={user.nextPurchaseDiscountPercent}
+          nextPurchaseDiscountPercent={effectiveNextPurchaseDiscountPercent(user)}
           canManageDiscounts={actorRole === 'SUPER_ADMIN'}
           showLabel={showLabels}
         />

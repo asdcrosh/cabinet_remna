@@ -81,6 +81,9 @@ export async function grantNextPurchaseDiscount(
   input: { userId: string; percent: number; expiresAt: Date | null },
   now: Date = new Date()
 ) {
+  if (!Number.isInteger(input.percent) || input.percent < 1 || input.percent > 99) return { applied: false }
+  if (input.expiresAt && input.expiresAt <= now) return { applied: false }
+
   const result = await prisma.user.updateMany({
     where: {
       id: input.userId,

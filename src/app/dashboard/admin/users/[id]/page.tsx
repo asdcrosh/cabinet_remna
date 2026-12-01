@@ -296,7 +296,7 @@ export default async function AdminUserCardPage({
             remnawaveShortUuid={user.remnawaveShortUuid}
             remnawaveUsername={user.remnawaveUsername}
             personalDiscountPercent={user.personalDiscountPercent}
-            nextPurchaseDiscountPercent={user.nextPurchaseDiscountPercent}
+            nextPurchaseDiscountPercent={effectiveNextPurchaseDiscountPercent(user)}
             canManageDiscounts={permissions.canManageDiscounts}
             showLabel
           />

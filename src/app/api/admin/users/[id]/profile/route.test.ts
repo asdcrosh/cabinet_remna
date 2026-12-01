@@ -89,6 +89,38 @@ describe('admin user profile discounts', () => {
     }))
   })
 
+  it('does not touch the expiry when the sent percent is unchanged', async () => {
+    mocks.requireAdmin.mockResolvedValue({ uid: 'actor-1' })
+    mocks.prisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (
+      where.id === 'actor-1' ? { role: 'SUPER_ADMIN' } : { ...target, nextPurchaseDiscountPercent: 20 }
+    ))
+
+    const response = await PATCH(request({ nextPurchaseDiscountPercent: 20 }), {
+      params: Promise.resolve({ id: target.id }),
+    })
+
+    expect(response.status).toBe(200)
+    const data = mocks.userUpdate.mock.calls[0]![0].data
+    expect(data.nextPurchaseDiscountPercent).toBe(20)
+    expect(data).not.toHaveProperty('nextPurchaseDiscountExpiresAt')
+  })
+
+  it('clears the expiry when an expired discount is reset to 0', async () => {
+    mocks.requireAdmin.mockResolvedValue({ uid: 'actor-1' })
+    mocks.prisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (
+      where.id === 'actor-1' ? { role: 'SUPER_ADMIN' } : { ...target, nextPurchaseDiscountPercent: 20 }
+    ))
+
+    await PATCH(request({ nextPurchaseDiscountPercent: 0 }), { params: Promise.resolve({ id: target.id }) })
+
+    expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        nextPurchaseDiscountPercent: 0,
+        nextPurchaseDiscountExpiresAt: null,
+      }),
+    }))
+  })
+
   it('rejects discount changes from a regular admin', async () => {
     mocks.requireAdmin.mockResolvedValue({ uid: 'actor-1' })
     mocks.prisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (

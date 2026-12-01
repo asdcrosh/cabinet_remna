@@ -65,6 +65,17 @@ describe('next-purchase discount expiry', () => {
     })
   })
 
+  it.each([
+    ['a non-integer percent', 10.5, null],
+    ['a zero percent', 0, null],
+    ['a percent above 99', 100, null],
+    ['an already expired grant', 20, new Date('2026-12-01T12:00:00Z')],
+  ])('does not touch the database for %s', async (_name, percent, expiresAt) => {
+    await expect(grantNextPurchaseDiscount({ userId: 'u1', percent, expiresAt }, now))
+      .resolves.toEqual({ applied: false })
+    expect(mocks.updateMany).not.toHaveBeenCalled()
+  })
+
   it('keeps a larger active discount', async () => {
     mocks.updateMany.mockResolvedValue({ count: 0 })
     await expect(grantNextPurchaseDiscount({ userId: 'u1', percent: 10, expiresAt: null }, now))

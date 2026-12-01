@@ -87,6 +87,7 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
                 personalDiscountPercent: parsed.data.personalDiscountPercent ?? target.personalDiscountPercent,
                 nextPurchaseDiscountPercent: parsed.data.nextPurchaseDiscountPercent ?? target.nextPurchaseDiscountPercent,
                 ...(parsed.data.nextPurchaseDiscountPercent !== undefined
+                  && parsed.data.nextPurchaseDiscountPercent !== target.nextPurchaseDiscountPercent
                   ? { nextPurchaseDiscountExpiresAt: null }
                   : {}),
               }
