@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, CheckCircle2, ChevronDown, ExternalLink, XCircle } from 'lucide-react'
 import { prisma } from '@/lib/prisma'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import { formatPrice } from '@/lib/format'
@@ -19,6 +20,7 @@ import { UserSyncButton } from '@/components/admin/user-sync-button'
 import { BonusBoxAttemptsButton } from '@/components/admin/bonus-box-attempts-button'
 import { UserWhitelistAddonButton } from '@/components/admin/user-whitelist-addon-button'
 import { UserProfileEditButton } from '@/components/admin/user-profile-edit-button'
+import { UserAccessTypeButton } from '@/components/admin/user-access-type-button'
 import { UserRoleSelect } from '@/components/admin/user-role-select'
 import { UserSubscriptionDeleteButton } from '@/components/admin/user-subscription-delete-button'
 import {
@@ -67,6 +69,7 @@ export default async function AdminUserCardPage({
       role: true,
       personalDiscountPercent: true,
       nextPurchaseDiscountPercent: true,
+      nextPurchaseDiscountExpiresAt: true,
       telegramId: true,
       telegramUsername: true,
       emailVerifiedAt: true,
@@ -171,8 +174,8 @@ export default async function AdminUserCardPage({
               {user.personalDiscountPercent > 0 ? (
                 <span className="text-xs font-medium text-violet-600 dark:text-violet-300">Персональная скидка {user.personalDiscountPercent}%</span>
               ) : null}
-              {user.nextPurchaseDiscountPercent > 0 ? (
-                <span className="text-xs font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%</span>
+              {effectiveNextPurchaseDiscountPercent(user) > 0 ? (
+                <span className="text-xs font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%{user.nextPurchaseDiscountExpiresAt ? ` до ${user.nextPurchaseDiscountExpiresAt.toLocaleDateString('ru-RU')}` : ''}</span>
               ) : null}
             </div>
 
@@ -201,6 +204,11 @@ export default async function AdminUserCardPage({
                   </span>
                 </div>
                 <div className="mt-1 text-sm text-slate-500">до {formatDate(currentSubscription.expireAt)}</div>
+                {currentSubscription.accessType !== 'PAID' ? (
+                  <div className="mt-1 text-sm font-medium text-amber-700 dark:text-amber-300">
+                    {accessTypeLabel(currentSubscription.accessType, currentSubscription.accessReason)}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="mt-2 text-sm text-slate-400">Подписки нет</div>
@@ -241,10 +249,22 @@ export default async function AdminUserCardPage({
             email={user.email}
             currentPlanId={currentSubscription?.planId ?? null}
             currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
+            currentAccessType={activeSubscription?.accessType ?? 'PAID'}
+            currentAccessReason={activeSubscription?.accessReason ?? null}
+            currentAccessUntil={activeSubscription?.accessUntil?.toISOString() ?? null}
             plans={plans}
             showLabel
             primary
             label="Продлить или сменить тариф"
+          />
+        ) : null}
+        {permissions.canManageUser && activeSubscription ? (
+          <UserAccessTypeButton
+            userId={user.id}
+            email={user.email}
+            currentType={activeSubscription.accessType}
+            currentReason={activeSubscription.accessReason}
+            currentUntil={activeSubscription.accessUntil?.toISOString() ?? null}
           />
         ) : null}
         <UserSyncButton userId={user.id} showLabel />
@@ -280,7 +300,7 @@ export default async function AdminUserCardPage({
             remnawaveShortUuid={user.remnawaveShortUuid}
             remnawaveUsername={user.remnawaveUsername}
             personalDiscountPercent={user.personalDiscountPercent}
-            nextPurchaseDiscountPercent={user.nextPurchaseDiscountPercent}
+            nextPurchaseDiscountPercent={effectiveNextPurchaseDiscountPercent(user)}
             canManageDiscounts={permissions.canManageDiscounts}
             showLabel
           />
@@ -344,6 +364,12 @@ export default async function AdminUserCardPage({
   )
 }
 
+function accessTypeLabel(type: 'PAID' | 'FREE' | 'TEST', reason: string | null) {
+  if (type === 'FREE') return reason ? `Бесплатно: ${reason}` : 'Бесплатно'
+  if (type === 'TEST') return reason ? `Тест: ${reason}` : 'Тест'
+  return 'Платный'
+}
+
 function SubscriptionsPanel({
   subscriptions,
   total,
@@ -352,6 +378,8 @@ function SubscriptionsPanel({
   subscriptions: Array<{
     id: string
     status: string
+    accessType: 'PAID' | 'FREE' | 'TEST'
+    accessReason: string | null
     startAt: Date
     expireAt: Date
     deviceLimit: number | null
@@ -380,6 +408,11 @@ function SubscriptionsPanel({
               <div className="flex min-w-0 items-center gap-2">
                 <SubscriptionBadge status={subscription.status} />
                 <span className="truncate font-semibold">{subscription.plan?.name || 'Без тарифа'}</span>
+                {subscription.accessType !== 'PAID' ? (
+                  <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                    {accessTypeLabel(subscription.accessType, subscription.accessReason)}
+                  </span>
+                ) : null}
               </div>
               <span className="text-xs text-slate-500">Синхронизация: {formatDateTime(subscription.lastSyncedAt)}</span>
             </div>
@@ -414,6 +447,7 @@ async function PaymentsPanel({ userId, email, total }: { userId: string; email: 
       id: true,
       status: true,
       provider: true,
+      providerStatus: true,
       amountKopecks: true,
       paidAt: true,
       createdAt: true,
@@ -444,7 +478,7 @@ async function PaymentsPanel({ userId, email, total }: { userId: string; email: 
             {formatDateTime(payment.createdAt)}
             {payment.paidAt ? <div className="text-xs text-slate-400">оплачен {formatDateTime(payment.paidAt)}</div> : null}
           </div>
-          <div className="text-sm text-slate-500">{paymentProviderLabel(payment.provider)}</div>
+          <div className="text-sm text-slate-500">{paymentProviderLabel(payment.provider, payment.providerStatus)}</div>
           <div className="flex items-center gap-2 md:flex-col md:items-end md:gap-1">
             <span className="font-semibold">{formatPrice(payment.amountKopecks)}</span>
             <PaymentBadge status={payment.status} />

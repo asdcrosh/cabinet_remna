@@ -18,6 +18,7 @@ import {
   captureSavedPaymentMethodBestEffort,
   registerAutoRenewalFailureBestEffort,
 } from '@/lib/auto-renewal'
+import { recordProviderPaymentMethod } from '@/lib/payment-method-record'
 import { restoreNextPurchaseDiscountBestEffort } from '@/lib/user-discounts'
 import { validateYooKassaPayment, YooKassaPaymentMismatchError } from '@/lib/yookassa-payment-validation'
 import { revokeDeviceLimitAddonForPayment } from '@/lib/device-limit-addon'
@@ -143,6 +144,7 @@ export async function POST(req: Request) {
     } catch (error) {
       logError('webhook.capture_saved_payment_method_failed', error, { paymentId: payment.id })
     }
+    await recordProviderPaymentMethod(payment.id, freshPayment)
     await prisma.promoCodeRedemption.updateMany({
       where: { paymentId: payment.id, status: 'PENDING' },
       data: { status: 'SUCCEEDED' },
@@ -155,6 +157,7 @@ export async function POST(req: Request) {
       localPaymentId: payment.id,
       providerPayment: freshPayment,
     })
+    await recordProviderPaymentMethod(payment.id, freshPayment)
     await prisma.payment.update({
       where: { id: payment.id },
       data: {

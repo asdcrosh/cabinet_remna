@@ -25,6 +25,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   ADMIN_PLAN_UPDATED: 'Тариф изменён',
   ADMIN_PLAN_DELETED: 'Тариф удалён',
   ADMIN_PLAN_ASSIGNED: 'Тариф',
+  ADMIN_MANUAL_PAYMENT_RECORDED: 'Ручная оплата',
+  ADMIN_ACCESS_TYPE_CHANGED: 'Тип доступа',
   ADMIN_SUBSCRIPTION_DISABLED: 'Подписка отключена',
   ADMIN_SUBSCRIPTION_DELETED: 'Подписка отключена',
   ADMIN_ROLE_CHANGED: 'Роль',

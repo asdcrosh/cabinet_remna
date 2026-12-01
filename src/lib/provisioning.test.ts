@@ -161,6 +161,54 @@ describe('provisionPaymentSubscription', () => {
     expect(mocks.syncCabinetPaymentToRemnashopBestEffort).toHaveBeenCalledWith('pay-1')
   })
 
+  it('does not reward or notify for an already provisioned manual admin payment', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      id: 'pay-1',
+      purchaseChannel: 'ADMIN',
+      subscriptionProvisionedAt: new Date(),
+      subscription: mocks.subscription,
+      provisioningJob: null,
+    })
+
+    const result = await provisionPaymentSubscription(input)
+
+    expect(result.idempotent).toBe(true)
+    expect(mocks.grantPaymentBonusBoxAttempts).not.toHaveBeenCalled()
+    expect(mocks.grantReferralRewardForPayment).not.toHaveBeenCalled()
+    expect(mocks.grantReferralBonusBoxAttemptsForPayment).not.toHaveBeenCalled()
+    expect(mocks.applyPendingReferralRewardsForUser).not.toHaveBeenCalled()
+    expect(mocks.notifyPaymentSucceeded).not.toHaveBeenCalled()
+    expect(mocks.syncCabinetPaymentToRemnashopBestEffort).toHaveBeenCalledWith('pay-1')
+  })
+
+  it('does not reward or notify when a worker provisions a manual admin payment', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      id: 'pay-1',
+      purchaseChannel: 'ADMIN',
+      subscriptionProvisionedAt: null,
+      subscription: null,
+      provisioningJob: null,
+    })
+    mocks.prisma.provisioningJob.upsert.mockResolvedValue({ id: 'job-1', attempts: 1 })
+    mocks.ensureRemnawaveSubscription.mockResolvedValue({
+      subscription: mocks.subscription,
+      remnawaveUser: null,
+      isNew: false,
+      idempotent: false,
+    })
+
+    const result = await provisionPaymentSubscription(input)
+
+    expect(result.jobStatus).toBe('SUCCEEDED')
+    expect(mocks.ensureRemnawaveSubscription).toHaveBeenCalled()
+    expect(mocks.grantPaymentBonusBoxAttempts).not.toHaveBeenCalled()
+    expect(mocks.grantReferralRewardForPayment).not.toHaveBeenCalled()
+    expect(mocks.grantReferralBonusBoxAttemptsForPayment).not.toHaveBeenCalled()
+    expect(mocks.applyPendingReferralRewardsForUser).not.toHaveBeenCalled()
+    expect(mocks.notifyPaymentSucceeded).not.toHaveBeenCalled()
+    expect(mocks.syncCabinetPaymentToRemnashopBestEffort).toHaveBeenCalledWith('pay-1')
+  })
+
   it('marks job failed and schedules retry when provisioning throws', async () => {
     mocks.prisma.payment.findUnique.mockResolvedValue({
       id: 'pay-1',

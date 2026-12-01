@@ -212,6 +212,14 @@ describe('payment create route', () => {
     expect(mocks.txPaymentCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ addonSnapshot: expect.objectContaining({ channel: 'TELEGRAM_BOT' }), purchaseType: 'WHITELIST_ADDON' }) }))
   })
 
+  it('records the purchase channel on the created payment and leaves it empty by default', async () => {
+    await createPaymentForUser(paymentRequest(), user.id, { channel: 'BOT' })
+    expect(mocks.txPaymentCreate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ purchaseChannel: 'BOT' }) }))
+    await createPaymentForUser(paymentRequest({ idempotencyKey: '7dad4f34-1b9e-4863-9ce1-5db7a29e12f7' }), user.id)
+    const data = mocks.txPaymentCreate.mock.calls.at(-1)?.[0].data
+    expect(data.purchaseChannel ?? null).toBeNull()
+  })
+
   it('allows Mini App card subscriptions and still rejects other bot purchases', async () => {
     for (const body of [
       { purchaseType: 'WHITELIST_ADDON', provider: 'PAYANYWAY' },
@@ -631,6 +639,26 @@ describe('payment create route', () => {
       data: expect.objectContaining({
         amountKopecks: 22500,
         userDiscountType: 'NEXT_PURCHASE',
+      }),
+    })
+  })
+
+  it('ignores and does not consume an expired next-purchase discount', async () => {
+    mocks.txUserFindUnique.mockResolvedValue({
+      personalDiscountPercent: 0,
+      nextPurchaseDiscountPercent: 20,
+      nextPurchaseDiscountExpiresAt: new Date(Date.now() - 60_000),
+    })
+
+    const response = await POST(paymentRequest())
+
+    expect(response.status).toBe(200)
+    expect(mocks.txUserUpdateMany).not.toHaveBeenCalled()
+    expect(mocks.txPaymentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        amountKopecks: 30000,
+        discountKopecks: 0,
+        userDiscountType: undefined,
       }),
     })
   })

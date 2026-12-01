@@ -128,6 +128,13 @@ export interface UserResponse {
   email?: string
   telegramId?: number | string
   description?: string
+  userTraffic?: {
+    usedTrafficBytes?: string
+    lifetimeUsedTrafficBytes?: string
+    onlineAt?: string | null
+    firstConnectedAt?: string | null
+    lastConnectedNodeUuid?: string | null
+  }
 }
 
 export interface CreateUserResponse {
@@ -773,6 +780,14 @@ export const remnawave = {
   },
 
   // CRUD пользователей ----------------------------------------------------
+
+  async listUsers(input: { start: number; size: number }) {
+    const data = await request<{ response: { total: number; users: UserResponse[] } }>(
+      'GET',
+      `/api/users?start=${input.start}&size=${input.size}`
+    )
+    return data.response
+  },
 
   async createUser(input: CreateUserRequest) {
     return request<CreateUserResponse>('POST', '/api/users', input)

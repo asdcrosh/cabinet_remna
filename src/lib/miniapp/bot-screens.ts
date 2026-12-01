@@ -191,7 +191,7 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
   const [input, account, yookassaAvailable] = await Promise.all([
     getBotScreenInput(telegramId, 'plans'),
     prisma.user.findUnique({ where: { telegramId: BigInt(telegramId) },
-      select: { id: true, personalDiscountPercent: true, nextPurchaseDiscountPercent: true } }),
+      select: { id: true, personalDiscountPercent: true, nextPurchaseDiscountPercent: true, nextPurchaseDiscountExpiresAt: true } }),
     hasBotRublePayments ? isYookassaConfigured() : false,
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null

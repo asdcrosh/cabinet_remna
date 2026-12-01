@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { writeAuditLog } from '@/lib/audit-log'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 
 export type AdminMergeUsersInput = {
   sourceUserId: string
@@ -80,10 +81,7 @@ export async function mergeTechnicalTelegramUserIntoEmailUser(input: AdminMergeU
         target.personalDiscountPercent ?? 0,
         source.personalDiscountPercent ?? 0
       ),
-      nextPurchaseDiscountPercent: Math.max(
-        target.nextPurchaseDiscountPercent ?? 0,
-        source.nextPurchaseDiscountPercent ?? 0
-      ),
+      ...pickNextPurchaseDiscount(target, source),
     }
     if (conflicts.length > 0) {
       throw new AdminMergeUsersError(
@@ -124,6 +122,7 @@ export async function mergeTechnicalTelegramUserIntoEmailUser(input: AdminMergeU
         remnawaveUsername: null,
         personalDiscountPercent: 0,
         nextPurchaseDiscountPercent: 0,
+        nextPurchaseDiscountExpiresAt: null,
       },
     })
 
@@ -291,4 +290,24 @@ async function transferAdminNotificationReads(tx: Prisma.TransactionClient, sour
     }
   }
   return count
+}
+
+function pickNextPurchaseDiscount(
+  target: { nextPurchaseDiscountPercent: number | null; nextPurchaseDiscountExpiresAt: Date | null },
+  source: { nextPurchaseDiscountPercent: number | null; nextPurchaseDiscountExpiresAt: Date | null }
+) {
+  const pick = (user: typeof target) => ({
+    percent: effectiveNextPurchaseDiscountPercent({
+      nextPurchaseDiscountPercent: user.nextPurchaseDiscountPercent ?? 0,
+      nextPurchaseDiscountExpiresAt: user.nextPurchaseDiscountExpiresAt,
+    }),
+    expiresAt: user.nextPurchaseDiscountExpiresAt,
+  })
+  const targetDiscount = pick(target)
+  const sourceDiscount = pick(source)
+  const best = sourceDiscount.percent > targetDiscount.percent ? sourceDiscount : targetDiscount
+  return {
+    nextPurchaseDiscountPercent: best.percent,
+    nextPurchaseDiscountExpiresAt: best.percent > 0 ? best.expiresAt : null,
+  }
 }

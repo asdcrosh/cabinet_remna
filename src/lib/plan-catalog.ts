@@ -4,6 +4,7 @@
 
 import { prisma } from '@/lib/prisma'
 import { formatPrice } from '@/lib/format'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { getPlanAudienceContext, isPlanAvailableForUser } from '@/lib/plan-access'
 import { getAvailableUserPromoCodesByPlan } from '@/lib/user-promo-codes'
 import { getAvailablePaymentProviders } from '@/lib/payment-providers'
@@ -49,6 +50,7 @@ export async function buildPlanCatalog(options: PlanCatalogOptions) {
           role: true,
           personalDiscountPercent: true,
           nextPurchaseDiscountPercent: true,
+          nextPurchaseDiscountExpiresAt: true,
           telegramId: true,
           remnashopUserId: true,
           remnashopSyncedAt: true,
@@ -235,7 +237,7 @@ export async function buildPlanCatalog(options: PlanCatalogOptions) {
       ? undefined : initialPromoCode,
     availablePromoCodes: availablePromoCodesByPlan.get(plan.id) ?? [],
     personalDiscountPercent: user?.personalDiscountPercent ?? 0,
-    nextPurchaseDiscountPercent: user?.nextPurchaseDiscountPercent ?? 0,
+    nextPurchaseDiscountPercent: user ? effectiveNextPurchaseDiscountPercent(user) : 0,
     paymentProviders,
   }))
 

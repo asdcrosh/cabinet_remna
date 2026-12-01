@@ -224,6 +224,34 @@ describe('admin user merge', () => {
       action: 'ADMIN_USERS_MERGED',
     }))
   })
+
+  it('keeps the larger active next-purchase discount together with its expiry', async () => {
+    const expiresAt = new Date(Date.now() + 86_400_000)
+    mocks.sourceFindUnique.mockResolvedValueOnce({
+      ...sourceUser,
+      nextPurchaseDiscountPercent: 30,
+      nextPurchaseDiscountExpiresAt: expiresAt,
+    })
+    mocks.targetFindUnique.mockResolvedValueOnce({
+      ...targetUser,
+      nextPurchaseDiscountPercent: 20,
+      nextPurchaseDiscountExpiresAt: null,
+    })
+
+    await mergeTechnicalTelegramUserIntoEmailUser({
+      sourceUserId: sourceUser.id,
+      targetUserId: targetUser.id,
+      actorId: 'admin-user',
+    })
+
+    expect(mocks.userUpdate).toHaveBeenCalledWith({
+      where: { id: targetUser.id },
+      data: expect.objectContaining({
+        nextPurchaseDiscountPercent: 30,
+        nextPurchaseDiscountExpiresAt: expiresAt,
+      }),
+    })
+  })
 })
 
 function createTx() {

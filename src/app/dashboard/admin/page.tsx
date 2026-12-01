@@ -25,6 +25,7 @@ import { logError } from '@/lib/logger'
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { AdminQuickSearch } from '@/components/admin/admin-quick-search'
 import { getFeatureFlags } from '@/lib/feature-flags'
+import { countPayingUsers } from '@/lib/paying-user'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Админка' }
@@ -50,7 +51,7 @@ export default async function AdminDashboardPage() {
     paymentsToday,
     paymentsWeek,
     supportWaiting,
-    payingUsersResult,
+    payingUsers,
     customersTotal,
     dailyPaymentRows,
     dailyUserRows,
@@ -91,12 +92,7 @@ export default async function AdminDashboardPage() {
       _count: true,
     }), { _sum: { amountKopecks: null }, _count: 0 }, failedMetrics),
     loadAdminMetric('Поддержка', prisma.supportTicket.count({ where: { status: 'WAITING_ADMIN' } }), 0, failedMetrics),
-    loadAdminMetric('Платящие пользователи', prisma.$queryRaw<Array<{ count: bigint }>>`
-      SELECT COUNT(DISTINCT p."userId")::bigint AS count
-      FROM "Payment" p
-      INNER JOIN "User" u ON u.id = p."userId"
-      WHERE p.status = 'SUCCEEDED' AND u.role = 'USER'
-    `, [], failedMetrics),
+    loadAdminMetric('Платящие пользователи', countPayingUsers(now), 0, failedMetrics),
     loadAdminMetric('Клиенты', prisma.user.count({ where: { role: 'USER' } }), 0, failedMetrics),
     loadAdminMetric('График оплат', prisma.$queryRaw<Array<{ day: Date; payments: bigint; amount: bigint }>>`
       SELECT
@@ -130,7 +126,6 @@ export default async function AdminDashboardPage() {
     loadAdminMetric('Ошибки синхронизации', prisma.syncEvent.count({ where: { status: 'FAILED' } }), 0, failedMetrics),
     loadAdminMetric('Дубли аккаунтов', findIdentityDuplicateCandidates(20), [], failedMetrics),
   ])
-  const payingUsers = Number(payingUsersResult[0]?.count ?? 0)
   const conversion = customersTotal > 0 ? (payingUsers / customersTotal) * 100 : 0
   const trendDays = buildTrendDays(twoWeeksAgo, now, dailyPaymentRows, dailyUserRows)
   const updatedAt = now.toLocaleString('ru-RU', {

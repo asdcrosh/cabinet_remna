@@ -47,6 +47,8 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
   const isWhitelistAddon = payment.purchaseType === 'WHITELIST_ADDON'
   const isDeviceLimitAddon = payment.purchaseType === 'DEVICE_LIMIT_ADDON'
   const isSubscriptionPurchase = !isWhitelistAddon && !isDeviceLimitAddon
+  // Ручная оплата из админки: без реферальных наград и попыток, клиенту сообщает только сам админ.
+  const isAdminPayment = payment.purchaseChannel === 'ADMIN'
 
   const purchaseSnapshot = readPlanPurchaseSnapshot(payment.planSnapshot)
   const bundledWhitelistAddon = readBundledWhitelistAddonSnapshot(payment.addonSnapshot)
@@ -102,13 +104,13 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
     })
 
     if (isSubscriptionPurchase) {
-      await settleReferralRewards(input.paymentId, input.userId)
+      if (!isAdminPayment) await settleReferralRewards(input.paymentId, input.userId)
       await syncCabinetPaymentToRemnashopBestEffort(input.paymentId)
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     } else if (isDeviceLimitAddon) {
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     }
-    await notifyPaymentSuccessBestEffort(input.paymentId)
+    if (!isAdminPayment) await notifyPaymentSuccessBestEffort(input.paymentId)
     await recordPaymentEvent({
       paymentId: input.paymentId,
       stage: 'PROVISIONING',
@@ -180,13 +182,13 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
       },
     })
     if (isSubscriptionPurchase) {
-      await settleReferralRewards(input.paymentId, input.userId)
+      if (!isAdminPayment) await settleReferralRewards(input.paymentId, input.userId)
       await syncCabinetPaymentToRemnashopBestEffort(input.paymentId)
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     } else if (isDeviceLimitAddon) {
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     }
-    await notifyPaymentSuccessBestEffort(input.paymentId)
+    if (!isAdminPayment) await notifyPaymentSuccessBestEffort(input.paymentId)
     await recordPaymentEvent({
       paymentId: input.paymentId,
       stage: 'PROVISIONING',

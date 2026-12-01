@@ -2270,7 +2270,7 @@ function SupportUserDiagnostics({ user, returnTo }: { user: NonNullable<SupportT
             </span>
           </div>
           <div className="mt-1 text-slate-500">
-            {formatSupportPrice(payment.amountKopecks)} · {paymentProviderLabel(payment.provider)} · {formatDate(payment.paidAt ?? payment.createdAt)}
+            {formatSupportPrice(payment.amountKopecks)} · {paymentProviderLabel(payment.provider, payment.providerStatus)} · {formatDate(payment.paidAt ?? payment.createdAt)}
           </div>
           <div className="mt-1 truncate font-mono text-[10px] text-slate-400" title={paymentSearchId}>{paymentSearchId}</div>
           <div className="mt-2 grid gap-1 text-slate-500">

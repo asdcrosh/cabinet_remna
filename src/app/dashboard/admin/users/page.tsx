@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, Download, Search, Send, XCircle } from 'lucide-react'
+import { cn } from '@/lib/cn'
+import { isAccessOverdue, pickSubscriptionForAccess } from '@/lib/free-access-overview'
 import { prisma } from '@/lib/prisma'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { SubscriptionBadge } from '@/components/admin/admin-badges'
@@ -30,7 +33,7 @@ export const metadata = { title: 'Пользователи — Админка' }
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; limit?: string; role?: string; account?: string; returnTo?: string }>
+  searchParams: Promise<{ q?: string; limit?: string; role?: string; account?: string; access?: string; returnTo?: string }>
 }) {
   const { session, user: actor } = await requireAdminPage()
 
@@ -38,9 +41,21 @@ export default async function AdminUsersPage({
   const q = params.q?.trim() ?? ''
   const role = params.role ?? 'ALL'
   const account = params.account ?? 'ALL'
+  const access = ['PAID', 'FREE', 'TEST'].includes(params.access ?? '') ? (params.access as 'PAID' | 'FREE' | 'TEST') : 'ALL'
+  const showAccessColumns = access === 'FREE' || access === 'TEST'
   const returnTo = sanitizeAdminSupportReturnPath(params.returnTo)
   const limit = parseAdminListLimit(params.limit)
+  const filterNow = new Date()
   const where = {
+    ...(access !== 'ALL' ? {
+      subscriptions: {
+        some: {
+          accessType: access,
+          status: { in: ['ACTIVE', 'LIMITED'] as Array<'ACTIVE' | 'LIMITED'> },
+          expireAt: { gt: filterNow },
+        },
+      },
+    } : {}),
     ...(role !== 'ALL' ? { role: role as any } : {}),
     ...(account === 'LINKED'
       ? { NOT: { remnawaveId: null, remnawaveUuid: null, remnawaveUsername: null } }
@@ -67,6 +82,7 @@ export default async function AdminUsersPage({
         role: true,
         personalDiscountPercent: true,
         nextPurchaseDiscountPercent: true,
+        nextPurchaseDiscountExpiresAt: true,
         telegramId: true,
         telegramUsername: true,
         emailVerifiedAt: true,
@@ -155,9 +171,9 @@ export default async function AdminUsersPage({
       <AdminFilterBar
         action="/dashboard/admin/users"
         resetHref={appendReturnTo('/dashboard/admin/users', returnTo)}
-        resetVisible={Boolean(q || role !== 'ALL' || account !== 'ALL')}
+        resetVisible={Boolean(q || role !== 'ALL' || account !== 'ALL' || access !== 'ALL')}
         count={{ shown: users.length, total }}
-        className="md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_11rem_13rem_auto]"
+        className="md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_11rem_13rem_12rem_auto]"
       >
         <input type="hidden" name="limit" value={ADMIN_LIST_PAGE_SIZE} />
         {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
@@ -189,6 +205,14 @@ export default async function AdminUsersPage({
             <option value="UNLINKED">Без профиля</option>
           </select>
         </AdminFilterField>
+        <AdminFilterField label="Тип доступа">
+          <select name="access" defaultValue={access} className="input">
+            <option value="ALL">Все</option>
+            <option value="PAID">Платный</option>
+            <option value="FREE">Бесплатный</option>
+            <option value="TEST">Тестовый</option>
+          </select>
+        </AdminFilterField>
       </AdminFilterBar>
 
       {users.length === 0 && (
@@ -207,6 +231,10 @@ export default async function AdminUsersPage({
           const subscription = user.subscriptions.find((item) => (
             ['ACTIVE', 'LIMITED'].includes(item.status) && item.expireAt.getTime() > now.getTime()
           )) ?? user.subscriptions[0]
+          const accessSubscription = access === 'FREE' || access === 'TEST'
+            ? pickSubscriptionForAccess(user.subscriptions, access, now)
+            : null
+          const accessOverdue = accessSubscription ? isAccessOverdue(accessSubscription.accessUntil, now) : false
           const lastPayment = user.payments[0]
           const attemptsCount = attemptsByUser.get(user.id) ?? 0
           return (
@@ -242,8 +270,8 @@ export default async function AdminUsersPage({
                     {user.personalDiscountPercent > 0 ? (
                       <span className="font-medium text-violet-600 dark:text-violet-300">Персональная скидка {user.personalDiscountPercent}%</span>
                     ) : null}
-                    {user.nextPurchaseDiscountPercent > 0 ? (
-                      <span className="font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%</span>
+                    {effectiveNextPurchaseDiscountPercent(user) > 0 ? (
+                      <span className="font-medium text-fuchsia-600 dark:text-fuchsia-300">Следующая покупка −{user.nextPurchaseDiscountPercent}%{user.nextPurchaseDiscountExpiresAt ? ` до ${user.nextPurchaseDiscountExpiresAt.toLocaleDateString('ru-RU')}` : ''}</span>
                     ) : null}
                   </div>
                 </div>
@@ -300,6 +328,30 @@ export default async function AdminUsersPage({
                   </AdminActionsMenu>
                 </div>
               </div>
+
+              {showAccessColumns && accessSubscription ? (
+                <div className="grid gap-2 border-t border-slate-100 px-4 py-3 text-xs sm:grid-cols-3 dark:border-white/10">
+                  <div>
+                    <span className="text-slate-400">Причина: </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{accessSubscription.accessReason || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">До: </span>
+                    {accessSubscription.accessUntil ? (
+                      <span className={cn('font-medium', accessOverdue ? 'text-rose-600 dark:text-rose-300' : 'text-slate-700 dark:text-slate-200')}>
+                        {accessSubscription.accessUntil.toLocaleDateString('ru-RU')}
+                        {accessOverdue ? ' · просрочено' : ''}
+                      </span>
+                    ) : (
+                      <span className="font-medium text-slate-700 dark:text-slate-200">без срока</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Устройств: </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{user._count.devices}</span>
+                  </div>
+                </div>
+              ) : null}
 
               <details className="group border-t border-slate-100 dark:border-white/10">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-4 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-50 dark:hover:bg-white/[0.03]">
@@ -529,6 +581,7 @@ function UserActions({
     role: string
     personalDiscountPercent: number
     nextPurchaseDiscountPercent: number
+    nextPurchaseDiscountExpiresAt: Date | null
     emailVerifiedAt: Date | null
     telegramId: bigint | null
     telegramUsername: string | null
@@ -539,7 +592,11 @@ function UserActions({
     remnawaveUsername: string | null
     createdAt: Date
     lastLoginAt: Date | null
-    subscriptions: Parameters<typeof buildUserDetails>[0]['subscriptions']
+    subscriptions: Array<Parameters<typeof buildUserDetails>[0]['subscriptions'][number] & {
+      accessType: 'PAID' | 'FREE' | 'TEST'
+      accessReason: string | null
+      accessUntil: Date | null
+    }>
     payments: Parameters<typeof buildUserDetails>[0]['payments']
     devices: Parameters<typeof buildUserDetails>[0]['devices']
   }
@@ -586,6 +643,9 @@ function UserActions({
           email={user.email}
           currentPlanId={subscriptionPlanId}
           currentDeviceLimit={activeSubscription?.deviceLimit ?? null}
+          currentAccessType={activeSubscription?.accessType ?? 'PAID'}
+          currentAccessReason={activeSubscription?.accessReason ?? null}
+          currentAccessUntil={activeSubscription?.accessUntil?.toISOString() ?? null}
           plans={plans}
           showLabel={showLabels}
         />
@@ -613,7 +673,7 @@ function UserActions({
           remnawaveShortUuid={user.remnawaveShortUuid}
           remnawaveUsername={user.remnawaveUsername}
           personalDiscountPercent={user.personalDiscountPercent}
-          nextPurchaseDiscountPercent={user.nextPurchaseDiscountPercent}
+          nextPurchaseDiscountPercent={effectiveNextPurchaseDiscountPercent(user)}
           canManageDiscounts={actorRole === 'SUPER_ADMIN'}
           showLabel={showLabels}
         />

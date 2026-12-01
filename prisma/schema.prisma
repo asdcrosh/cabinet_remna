@@ -87,6 +87,7 @@ model User {
   role                        UserRole @default(USER)
   personalDiscountPercent     Int      @default(0)
   nextPurchaseDiscountPercent Int      @default(0)
+  nextPurchaseDiscountExpiresAt DateTime?
 
   // Реферальная система: код пользователя и кто его пригласил.
   referralCode             String?          @unique
@@ -109,6 +110,11 @@ model User {
   remnawaveUuid      String? @unique
   remnawaveShortUuid String? @unique
   remnawaveUsername  String? @unique
+
+  // Подключение к VPN по данным Remnawave (синхронизируется воркером).
+  vpnFirstConnectedAt   DateTime?
+  vpnLastOnlineAt       DateTime?
+  vpnConnectionSyncedAt DateTime?
 
   // Согласия: время и редакция документа фиксируются отдельно.
   agreedToTermsAt            DateTime?
@@ -656,6 +662,11 @@ model Subscription {
   graceStartedAt                 DateTime?
   graceExpireAt                  DateTime?
 
+  // Тип доступа: PAID — платная подписка, FREE — бесплатная выдача, TEST — тестовый доступ.
+  accessType   SubscriptionAccessType @default(PAID)
+  accessReason String?
+  accessUntil  DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -671,6 +682,12 @@ model Subscription {
   @@index([whitelistAddonActive, whitelistAddonExpireAt])
   @@index([whitelistAddonRemainingSeconds])
   @@index([graceExpireAt])
+}
+
+enum SubscriptionAccessType {
+  PAID
+  FREE
+  TEST
 }
 
 enum SubscriptionStatus {
@@ -824,6 +841,11 @@ model Payment {
   autoRenewalConsentAcceptedAt DateTime?
   autoRenewalConsentVersion    String?
 
+  // Где оформлен платёж и каким способом реально оплачен (по данным провайдера).
+  purchaseChannel             PurchaseChannel?
+  providerPaymentMethodType   String?
+  providerPaymentMethodSaved  Boolean?
+
   status                    PaymentStatus @default(PENDING)
   paidAt                    DateTime?
   subscriptionProvisionedAt DateTime?
@@ -859,8 +881,17 @@ model Payment {
   @@index([provider, status, createdAt])
   @@index([provider, status, updatedAt])
   @@index([purchaseType, status, createdAt])
+  @@index([purchaseChannel, status, createdAt])
   @@index([promoCodeId])
   @@index([autoRenewalId, createdAt])
+}
+
+enum PurchaseChannel {
+  WEB
+  MOBILE_APP
+  MINIAPP
+  BOT
+  ADMIN
 }
 
 enum UserDiscountType {
@@ -2004,6 +2035,8 @@ enum AuditAction {
   ADMIN_PLAN_UPDATED
   ADMIN_PLAN_DELETED
   ADMIN_PLAN_ASSIGNED
+  ADMIN_MANUAL_PAYMENT_RECORDED
+  ADMIN_ACCESS_TYPE_CHANGED
   ADMIN_SUBSCRIPTION_DISABLED
   ADMIN_SUBSCRIPTION_DELETED
   ADMIN_ROLE_CHANGED

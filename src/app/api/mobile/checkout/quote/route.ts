@@ -56,7 +56,7 @@ export const POST = withAuth(async (req: Request) => {
       : null
     const profile = await prisma.user.findUnique({
       where: { id: session.uid },
-      select: { personalDiscountPercent: true, nextPurchaseDiscountPercent: true },
+      select: { personalDiscountPercent: true, nextPurchaseDiscountPercent: true, nextPurchaseDiscountExpiresAt: true },
     })
     const automatic = profile && !plan.isPromo ? calculateUserDiscount(plan.priceKopecks, profile) : null
     const { userDiscount, promoDiscount } = preferUserDiscount(automatic, promo)

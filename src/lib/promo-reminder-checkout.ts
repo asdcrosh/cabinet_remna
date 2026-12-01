@@ -37,6 +37,7 @@ export async function resolvePromoReminderCheckout(userId: string, promoId: stri
       emailVerifiedAt: true,
       personalDiscountPercent: true,
       nextPurchaseDiscountPercent: true,
+      nextPurchaseDiscountExpiresAt: true,
       remnashopUserId: true,
     },
   })

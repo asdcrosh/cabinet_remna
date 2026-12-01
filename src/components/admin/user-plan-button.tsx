@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api-client'
 import { toast } from '@/components/ui/toaster'
 import { formatPrice } from '@/lib/format'
 import { FormAlert } from '@/components/ui/form-alert'
+import { buildPlanAccessFields, toDateInputValue, type AccessType } from '@/components/admin/access-type-model'
 
 export interface UserPlanOption {
   id: string
@@ -19,11 +20,32 @@ export interface UserPlanOption {
   unlimitedDevices: boolean
 }
 
+const ACCESS_OPTIONS = [
+  { value: 'PAID', label: 'Платный' },
+  { value: 'FREE', label: 'Бесплатный' },
+  { value: 'TEST', label: 'Тестовый' },
+] as const
+
+const PAYMENT_METHODS = [
+  { value: 'TRANSFER', label: 'Перевод' },
+  { value: 'CASH', label: 'Наличные' },
+  { value: 'OTHER', label: 'Другое' },
+] as const
+
+function todayInputValue() {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
 export function UserPlanButton({
   userId,
   email,
   currentPlanId,
   currentDeviceLimit,
+  currentAccessType,
+  currentAccessReason,
+  currentAccessUntil,
   plans,
   showLabel = false,
   label = 'Назначить тариф',
@@ -33,6 +55,9 @@ export function UserPlanButton({
   email: string
   currentPlanId: string | null
   currentDeviceLimit: number | null
+  currentAccessType: AccessType
+  currentAccessReason: string | null
+  currentAccessUntil: string | null
   plans: UserPlanOption[]
   showLabel?: boolean
   label?: string
@@ -47,6 +72,15 @@ export function UserPlanButton({
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
   const [serverError, setServerError] = useState<string | null>(null)
+  const currentAccess = { accessType: currentAccessType, accessReason: currentAccessReason, accessUntil: currentAccessUntil }
+  const [accessType, setAccessType] = useState<AccessType>(currentAccessType)
+  const [accessReason, setAccessReason] = useState(currentAccessReason ?? '')
+  const [accessUntil, setAccessUntil] = useState(() => toDateInputValue(currentAccessUntil))
+  const [recordPayment, setRecordPayment] = useState(false)
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState<'TRANSFER' | 'CASH' | 'OTHER'>('TRANSFER')
+  const [paymentDate, setPaymentDate] = useState(todayInputValue)
+  const [notifyUser, setNotifyUser] = useState(false)
   const selectedPlan = plans.find((plan) => plan.id === planId)
   const defaultDeviceLimit = mode === 'EXTEND' && planId === currentPlanId
     ? currentDeviceLimit ?? selectedPlan?.deviceLimit
@@ -64,6 +98,23 @@ export function UserPlanButton({
       setServerError('Выберите тариф')
       return
     }
+    let payment: { amountKopecks: number; method: string; paidAt: string; notifyUser: boolean } | undefined
+    if (recordPayment) {
+      const amountKopecks = Math.round(Number(paymentAmount.replace(',', '.')) * 100)
+      if (!Number.isFinite(amountKopecks) || amountKopecks < 100) {
+        setServerError('Сумма должна быть не меньше 1 ₽')
+        return
+      }
+      // Полдень по локальному времени, чтобы дата не съезжала при переводе в UTC.
+      // Для сегодняшней даты берём текущий момент: сервер не принимает оплату из будущего.
+      const noon = new Date(`${paymentDate}T12:00:00`)
+      const paidAt = paymentDate === todayInputValue() && noon.getTime() > Date.now() ? new Date() : noon
+      if (Number.isNaN(paidAt.getTime())) {
+        setServerError('Укажите дату оплаты')
+        return
+      }
+      payment = { amountKopecks, method: paymentMethod, paidAt: paidAt.toISOString(), notifyUser }
+    }
     setLoading(true)
     try {
       const { autoRenewalStatus } = await apiFetch<{ autoRenewalStatus: 'ACTIVE' | 'PAUSED' | 'UNCHECKED' | null }>(`/api/admin/users/${userId}/plan`, {
@@ -74,6 +125,14 @@ export function UserPlanButton({
           deviceLimit: !selectedPlan.unlimitedDevices && deviceLimitOverride != null
             ? Number(deviceLimitOverride)
             : undefined,
+          // Тип доступа уходит, только если администратор его изменил: иначе FREE/TEST сохраняются.
+          ...buildPlanAccessFields(currentAccess, {
+            accessType,
+            reason: accessReason,
+            until: accessUntil,
+            recordPayment,
+          }),
+          payment,
         }),
       })
       const message = mode === 'REPLACE' ? 'Тариф назначен, новый период начат' : 'Тариф начислен к текущему сроку'
@@ -96,6 +155,13 @@ export function UserPlanButton({
         onClick={() => {
           setDeviceLimitOverride(null)
           setServerError(null)
+          setAccessType(currentAccessType)
+          setAccessReason(currentAccessReason ?? '')
+          setAccessUntil(toDateInputValue(currentAccessUntil))
+          setRecordPayment(false)
+          setPaymentAmount('')
+          setPaymentDate(todayInputValue())
+          setNotifyUser(false)
           setOpen(true)
         }}
         title={label}
@@ -191,6 +257,120 @@ export function UserPlanButton({
               />
             </label>
           ))}
+
+          <div>
+            <div className="label">Тип доступа</div>
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-1 dark:bg-white/5">
+              {ACCESS_OPTIONS.map((option) => {
+                const selected = (recordPayment ? 'PAID' : accessType) === option.value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={loading || (recordPayment && option.value !== 'PAID')}
+                    className={selected ? 'btn-primary' : 'btn-secondary'}
+                    onClick={() => setAccessType(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {!recordPayment && accessType !== 'PAID' && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">Причина</span>
+                <input
+                  className="input"
+                  maxLength={200}
+                  value={accessReason}
+                  onChange={(event) => setAccessReason(event.target.value)}
+                  disabled={loading}
+                />
+              </label>
+              {accessType === 'FREE' && (
+                <label className="block">
+                  <span className="label">До (необязательно)</span>
+                  <input
+                    type="date"
+                    className="input"
+                    value={accessUntil}
+                    onChange={(event) => setAccessUntil(event.target.value)}
+                    disabled={loading}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-3 rounded-xl border p-3">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={recordPayment}
+                disabled={loading}
+                onChange={(event) => setRecordPayment(event.target.checked)}
+              />
+              Записать оплату
+            </label>
+            {recordPayment && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="block">
+                    <span className="label">Сумма, ₽</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={1}
+                      step="0.01"
+                      required
+                      className="input"
+                      value={paymentAmount}
+                      onChange={(event) => setPaymentAmount(event.target.value)}
+                      disabled={loading}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="label">Способ</span>
+                    <select
+                      className="input"
+                      value={paymentMethod}
+                      onChange={(event) => setPaymentMethod(event.target.value as typeof paymentMethod)}
+                      disabled={loading}
+                    >
+                      {PAYMENT_METHODS.map((method) => (
+                        <option key={method.value} value={method.value}>{method.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="label">Дата оплаты</span>
+                    <input
+                      type="date"
+                      required
+                      max={todayInputValue()}
+                      className="input"
+                      value={paymentDate}
+                      onChange={(event) => setPaymentDate(event.target.value)}
+                      disabled={loading}
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={notifyUser}
+                    disabled={loading}
+                    onChange={(event) => setNotifyUser(event.target.checked)}
+                  />
+                  Сообщить клиенту
+                </label>
+              </>
+            )}
+          </div>
 
           {serverError && (
             <FormAlert>{serverError}</FormAlert>

@@ -56,6 +56,7 @@ export const GET = withAuth(async (req: Request, { params }: { params: Promise<{
             select: {
               id: true,
               provider: true,
+              providerStatus: true,
               status: true,
               externalPaymentId: true,
               yookassaId: true,
