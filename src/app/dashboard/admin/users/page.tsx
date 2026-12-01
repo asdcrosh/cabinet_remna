@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, Download, Search, Send, XCircle } from 'lucide-react'
+import { cn } from '@/lib/cn'
 import { prisma } from '@/lib/prisma'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
@@ -30,7 +31,7 @@ export const metadata = { title: 'Пользователи — Админка' }
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; limit?: string; role?: string; account?: string; returnTo?: string }>
+  searchParams: Promise<{ q?: string; limit?: string; role?: string; account?: string; access?: string; returnTo?: string }>
 }) {
   const { session, user: actor } = await requireAdminPage()
 
@@ -38,9 +39,21 @@ export default async function AdminUsersPage({
   const q = params.q?.trim() ?? ''
   const role = params.role ?? 'ALL'
   const account = params.account ?? 'ALL'
+  const access = ['PAID', 'FREE', 'TEST'].includes(params.access ?? '') ? (params.access as 'PAID' | 'FREE' | 'TEST') : 'ALL'
+  const showAccessColumns = access === 'FREE' || access === 'TEST'
   const returnTo = sanitizeAdminSupportReturnPath(params.returnTo)
   const limit = parseAdminListLimit(params.limit)
+  const filterNow = new Date()
   const where = {
+    ...(access !== 'ALL' ? {
+      subscriptions: {
+        some: {
+          accessType: access,
+          status: { in: ['ACTIVE', 'LIMITED'] as Array<'ACTIVE' | 'LIMITED'> },
+          expireAt: { gt: filterNow },
+        },
+      },
+    } : {}),
     ...(role !== 'ALL' ? { role: role as any } : {}),
     ...(account === 'LINKED'
       ? { NOT: { remnawaveId: null, remnawaveUuid: null, remnawaveUsername: null } }
@@ -155,9 +168,9 @@ export default async function AdminUsersPage({
       <AdminFilterBar
         action="/dashboard/admin/users"
         resetHref={appendReturnTo('/dashboard/admin/users', returnTo)}
-        resetVisible={Boolean(q || role !== 'ALL' || account !== 'ALL')}
+        resetVisible={Boolean(q || role !== 'ALL' || account !== 'ALL' || access !== 'ALL')}
         count={{ shown: users.length, total }}
-        className="md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_11rem_13rem_auto]"
+        className="md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_11rem_13rem_12rem_auto]"
       >
         <input type="hidden" name="limit" value={ADMIN_LIST_PAGE_SIZE} />
         {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
@@ -187,6 +200,14 @@ export default async function AdminUsersPage({
             <option value="ALL">Любой VPN-профиль</option>
             <option value="LINKED">Профиль создан</option>
             <option value="UNLINKED">Без профиля</option>
+          </select>
+        </AdminFilterField>
+        <AdminFilterField label="Тип доступа">
+          <select name="access" defaultValue={access} className="input">
+            <option value="ALL">Все</option>
+            <option value="PAID">Платный</option>
+            <option value="FREE">Бесплатный</option>
+            <option value="TEST">Тестовый</option>
           </select>
         </AdminFilterField>
       </AdminFilterBar>
@@ -300,6 +321,30 @@ export default async function AdminUsersPage({
                   </AdminActionsMenu>
                 </div>
               </div>
+
+              {showAccessColumns && subscription ? (
+                <div className="grid gap-2 border-t border-slate-100 px-4 py-3 text-xs sm:grid-cols-3 dark:border-white/10">
+                  <div>
+                    <span className="text-slate-400">Причина: </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{subscription.accessReason || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">До: </span>
+                    {subscription.accessUntil ? (
+                      <span className={cn('font-medium', subscription.accessUntil.getTime() < now.getTime() ? 'text-rose-600 dark:text-rose-300' : 'text-slate-700 dark:text-slate-200')}>
+                        {subscription.accessUntil.toLocaleDateString('ru-RU')}
+                        {subscription.accessUntil.getTime() < now.getTime() ? ' · просрочено' : ''}
+                      </span>
+                    ) : (
+                      <span className="font-medium text-slate-700 dark:text-slate-200">без срока</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Устройств: </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{user._count.devices}</span>
+                  </div>
+                </div>
+              ) : null}
 
               <details className="group border-t border-slate-100 dark:border-white/10">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-4 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-50 dark:hover:bg-white/[0.03]">
