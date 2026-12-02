@@ -39,6 +39,8 @@ async function parseWelcomeBonusInput(body: any):
           bonusAttempts: number
           promoCodeEnabled: boolean
           promoCodeId: string | null
+          trialEndDiscountPercent?: number
+          trialEndDiscountHours?: number
         }
       }
     | { error: string }
@@ -69,6 +71,12 @@ async function parseWelcomeBonusInput(body: any):
     return { error: 'Укажите количество прокруток' }
   }
 
+  // Скидка после пробного не зависит от включения бонуса; без поля значение не меняем.
+  const trialEndDiscountPercent = parseOptionalInt(body?.trialEndDiscountPercent, 0, 90)
+  if (trialEndDiscountPercent === 'invalid') return { error: 'Скидка после пробного: от 0 до 90%' }
+  const trialEndDiscountHours = parseOptionalInt(body?.trialEndDiscountHours, 1, 720)
+  if (trialEndDiscountHours === 'invalid') return { error: 'Срок скидки: от 1 до 720 часов' }
+
   if (trialPlanId) {
     const plan = await prisma.plan.findFirst({
       where: { id: trialPlanId, isActive: true, isPromo: true },
@@ -97,8 +105,17 @@ async function parseWelcomeBonusInput(body: any):
         : 0,
       promoCodeEnabled: enabled && promoCodeEnabled,
       promoCodeId: enabled && promoCodeEnabled ? promoCodeId : null,
+      ...(trialEndDiscountPercent === undefined ? {} : { trialEndDiscountPercent }),
+      ...(trialEndDiscountHours === undefined ? {} : { trialEndDiscountHours }),
     },
   }
+}
+
+function parseOptionalInt(value: unknown, min: number, max: number): number | undefined | 'invalid' {
+  if (value === undefined) return undefined
+  const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  if (!Number.isInteger(number) || number < min || number > max) return 'invalid'
+  return number
 }
 
 function normalizeNullableText(value: unknown, max: number) {
