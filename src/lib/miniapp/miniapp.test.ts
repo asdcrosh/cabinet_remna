@@ -5,6 +5,8 @@ import { miniAppDemo } from './model'
 import { isMiniAppOwnedUpdate, isPaymentUpdate, isUnsupportedPaymentUpdate, isUnsupportedCallback, telegramUpdateSchema, validWebhookSecret } from './bot'
 import { starsForKopecks } from './stars'
 import { quoteBotPayment } from './bot-screens'
+import { autoRenewalTermsLine } from '@/lib/checkout-actions'
+import { formatPrice } from '@/lib/format'
 
 describe('Telegram Mini App boundaries', () => {
   it('requires the webhook secret and never acknowledges legacy payments', () => {
@@ -84,6 +86,34 @@ describe('Telegram Mini App boundaries', () => {
     const rublesOnly = buildRichPaymentScreen({ ...input, overview: { ...overview, starsEnabled: false } }, 'demo', null)
     expect(rublesOnly).toContain('400 ₽')
     expect(rublesOnly).not.toContain('avp:buy:demo')
+  })
+  it('offers two payment buttons with auto-renewal terms when a card is available', () => {
+    const overview = { ...miniAppDemo, plans: [{ ...miniAppDemo.plans[0]!, priceKopecks: 40_000,
+      initialDevices: 7, maxDevices: 10, extraDevicePriceKopecks: 7500, deviceAddonEnabled: true }] }
+    const input = { screen: 'plans' as const, overview, appUrl: 'https://cabinet.example.test/miniapp' }
+    const html = buildRichPaymentScreen(input, 'demo', 'signed-grant', null, null, { cardAvailable: true, personalDiscountPercent: 10 })
+    expect(html).toContain('style="success" url="https://cabinet.example.test/miniapp?tab=plans&amp;plan=demo&amp;botCheckout=signed-grant">🔁 Оплатить с автопродлением')
+    expect(html).toContain('renew=0')
+    expect(html).toContain('💳 Оплатить один раз')
+    expect(html.match(/style="success"/g)).toHaveLength(1)
+    // 400 ₽ + 2 доп. устройства по 75 ₽ − 10% от тарифа = 510 ₽
+    expect(html).toContain(autoRenewalTermsLine(formatPrice(51_000), 30))
+    const oneTime = html.match(/<tg-button type="web_app" url="([^"]+)">💳 Оплатить один раз/)
+    expect(oneTime?.[1]).toContain('renew=0')
+  })
+  it('keeps a single payment button without a card, grant, or for unlimited plans', () => {
+    const input = { screen: 'plans' as const, overview: miniAppDemo, appUrl: 'https://cabinet.example.test/miniapp' }
+    const renewal = { cardAvailable: true, personalDiscountPercent: 0 }
+    for (const html of [
+      buildRichPaymentScreen(input, 'demo', 'signed-grant', null, null, { ...renewal, cardAvailable: false }),
+      buildRichPaymentScreen(input, 'demo', null, null, null, renewal),
+      buildRichPaymentScreen({ ...input, overview: { ...miniAppDemo, plans: [{ ...miniAppDemo.plans[0]!, unlimited: true }] } },
+        'demo', 'signed-grant', null, null, renewal),
+      buildRichPaymentScreen(input, 'demo', 'signed-grant'),
+    ]) {
+      expect(html).not.toContain('автопродлением')
+      expect(html).not.toContain('renew=0')
+    }
   })
   it('quotes the default devices and best available discount in both currencies', () => {
     const overview = { ...miniAppDemo, plans: [{ ...miniAppDemo.plans[0]!, priceKopecks: 40_000,

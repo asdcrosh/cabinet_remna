@@ -189,3 +189,50 @@ export async function getProductAnalytics(periodDays = 30) {
 export function conversionPercent(value: number, total: number) {
   return total > 0 ? Math.round((value / total) * 1000) / 10 : 0
 }
+
+type AutoRenewalShareRow = { key: string; total: number; withConsent: number; saved: number }
+
+export async function getAutoRenewalCheckoutShare(since: Date) {
+  const payments = await prisma.payment.findMany({
+    where: {
+      status: 'SUCCEEDED',
+      origin: 'MANUAL',
+      purchaseType: 'SUBSCRIPTION',
+      provider: 'YOOKASSA',
+      amountKopecks: { gt: 0 },
+      paidAt: { gte: since },
+    },
+    select: {
+      providerPaymentMethodType: true,
+      purchaseChannel: true,
+      autoRenewalConsentAcceptedAt: true,
+      providerPaymentMethodSaved: true,
+    },
+  })
+
+  const byMethod = new Map<string, AutoRenewalShareRow>()
+  const byChannel = new Map<string, AutoRenewalShareRow>()
+  let withConsent = 0
+  let saved = 0
+
+  const add = (rows: Map<string, AutoRenewalShareRow>, key: string, hasConsent: boolean, isSaved: boolean) => {
+    const row = rows.get(key) ?? { key, total: 0, withConsent: 0, saved: 0 }
+    row.total += 1
+    if (hasConsent) row.withConsent += 1
+    if (isSaved) row.saved += 1
+    rows.set(key, row)
+  }
+
+  for (const payment of payments) {
+    const hasConsent = payment.autoRenewalConsentAcceptedAt != null
+    const isSaved = payment.providerPaymentMethodSaved === true
+    if (hasConsent) withConsent += 1
+    if (isSaved) saved += 1
+    add(byMethod, payment.providerPaymentMethodType ?? 'unknown', hasConsent, isSaved)
+    add(byChannel, payment.purchaseChannel ?? 'unknown', hasConsent, isSaved)
+  }
+
+  const sorted = (rows: Map<string, AutoRenewalShareRow>) => [...rows.values()].sort((a, b) => b.total - a.total)
+
+  return { total: payments.length, withConsent, saved, byMethod: sorted(byMethod), byChannel: sorted(byChannel) }
+}

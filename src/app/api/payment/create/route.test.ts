@@ -775,6 +775,51 @@ describe('payment create route', () => {
     expect(mocks.createPayment.mock.calls[0]?.[0]).not.toHaveProperty('paymentMethodType')
   })
 
+  it('accepts auto-renewal consent from Telegram only for a bank card subscription', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+    const consent = { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION }
+    const response = await createPaymentForUser(
+      paymentRequest(consent), user.id,
+      { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' }
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.txPaymentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        autoRenewalConsentAcceptedAt: expect.any(Date),
+        autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+      }),
+    })
+    expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
+      savePaymentMethod: true,
+      paymentMethodType: 'bank_card',
+    }))
+
+    mocks.createPayment.mockClear()
+    const addon = await createPaymentForUser(
+      paymentRequest({ ...consent, whitelistAddon: true, idempotencyKey: '7dad4f34-1b9e-4863-9ce1-5db7a29e12f7' }),
+      user.id, { telegramBot: true, paymentMethodType: 'bank_card' }
+    )
+    expect(addon.status).toBe(400)
+    expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects auto-renewal consent with SBP in every channel before any payment is created', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+    const consent = { autoRenewalConsent: true, autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION }
+    for (const options of [
+      { telegramBot: true, paymentMethodType: 'sbp' as const },
+      { paymentMethodType: 'sbp' as const },
+    ]) {
+      const response = await createPaymentForUser(paymentRequest(consent), user.id, options)
+      expect(response.status).toBe(422)
+      expect((await response.json()).error).toBe('Автопродление доступно при оплате картой или SberPay')
+    }
+    expect(mocks.prisma.plan.findUnique).not.toHaveBeenCalled()
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+    expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
   it('does not accept auto-renewal consent for providers without recurring payments', async () => {
     const response = await POST(paymentRequest({
       provider: 'PLATEGA',
@@ -787,6 +832,154 @@ describe('payment create route', () => {
     expect(body.error).toContain('ЮKassa')
     expect(mocks.prisma.plan.findUnique).not.toHaveBeenCalled()
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  describe('выбор «Оплатить один раз» и старое согласие', () => {
+    const awaitingSetting = {
+      planId: plan.id,
+      status: 'AWAITING_PAYMENT_METHOD',
+      paymentMethodIdEncrypted: null,
+      consentAcceptedAt: new Date('2026-11-01T00:00:00.000Z'),
+      consentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+    }
+
+    beforeEach(() => {
+      mocks.prisma.autoRenewal.findUnique.mockResolvedValue(awaitingSetting)
+    })
+
+    it('never asks YooKassa to save the card after an explicit one-time choice', async () => {
+      const web = await POST(paymentRequest({ oneTimeChoice: true }))
+      expect(web.status).toBe(200)
+      expect(mocks.createPayment).toHaveBeenLastCalledWith(expect.objectContaining({ savePaymentMethod: false }))
+
+      mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+      const telegram = await createPaymentForUser(
+        paymentRequest({ oneTimeChoice: true, idempotencyKey: '8dad4f34-1b9e-4863-9ce1-5db7a29e12f7' }), user.id,
+        { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' }
+      )
+      expect(telegram.status).toBe(200)
+      expect(mocks.createPayment).toHaveBeenLastCalledWith(expect.objectContaining({
+        savePaymentMethod: false,
+        paymentMethodType: 'bank_card',
+      }))
+      expect(mocks.txPaymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ autoRenewalConsentAcceptedAt: null }),
+      })
+    })
+
+    it('does not resume a pending checkout that may save the card after a one-time choice', async () => {
+      mocks.prisma.payment.findFirst.mockResolvedValue({
+        id: 'payment-pending',
+        userId: user.id,
+        planId: plan.id,
+        purchaseType: 'SUBSCRIPTION',
+        provider: 'YOOKASSA',
+        status: 'PENDING',
+        deviceLimit: plan.deviceLimit,
+        confirmationUrl: 'https://pay.example/continue',
+        externalPaymentId: 'yoo-pending',
+        yookassaId: 'yoo-pending',
+        addonSnapshot: null,
+        autoRenewalConsentAcceptedAt: null,
+      })
+
+      const response = await POST(paymentRequest({ oneTimeChoice: true }))
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body.resumed).toBeUndefined()
+      expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({ savePaymentMethod: false }))
+    })
+
+    it('keeps saving the card on the earlier consent when the single «Оплатить» button is used', async () => {
+      const response = await POST(paymentRequest())
+      expect(response.status).toBe(200)
+      expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
+        savePaymentMethod: true,
+        metadata: expect.objectContaining({ autoRenewalSave: 'earlier_consent' }),
+      }))
+    })
+
+    it('marks only the save on the earlier consent, not a one-time choice or a checkout consent', async () => {
+      await POST(paymentRequest({ oneTimeChoice: true }))
+      await POST(paymentRequest({
+        autoRenewalConsent: true,
+        autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+        idempotencyKey: 'adad4f34-1b9e-4863-9ce1-5db7a29e12f7',
+      }))
+      expect(mocks.createPayment).toHaveBeenCalledTimes(2)
+      for (const [input] of mocks.createPayment.mock.calls) {
+        expect(input.metadata).not.toHaveProperty('autoRenewalSave')
+      }
+    })
+
+    it('rejects a request that is both a one-time choice and an auto-renewal consent', async () => {
+      const response = await POST(paymentRequest({
+        oneTimeChoice: true,
+        autoRenewalConsent: true,
+        autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+      }))
+
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toBe('Неверный выбор оплаты')
+      expect(mocks.prisma.plan.findUnique).not.toHaveBeenCalled()
+      expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+      expect(mocks.createPayment).not.toHaveBeenCalled()
+    })
+  })
+
+  it('creates a one-time payment after a consented attempt failed at YooKassa', async () => {
+    type StoredPayment = Record<string, unknown> & { id: string; checkoutKey?: string; status: string }
+    const stored: StoredPayment[] = []
+    mocks.txPaymentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+      const payment = { ...data, id: `payment-${stored.length + 1}` } as StoredPayment
+      stored.push(payment)
+      return payment
+    })
+    mocks.prisma.payment.update.mockImplementation(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      const payment = stored.find(item => item.id === where.id)
+      if (payment) Object.assign(payment, data)
+      return payment ?? {}
+    })
+    mocks.prisma.payment.findUnique.mockImplementation(async ({ where }: {
+      where: { id?: string; userId_checkoutKey?: { checkoutKey: string } }
+    }) => stored.find(item => (where.userId_checkoutKey
+      ? item.checkoutKey === where.userId_checkoutKey.checkoutKey
+      : item.id === where.id)) ?? null)
+    mocks.prisma.payment.findFirst.mockImplementation(async () => stored.find(item => item.status === 'PENDING') ?? null)
+    mocks.createPayment
+      .mockRejectedValueOnce(Object.assign(new Error('provider rejected request'), {
+        status: 403,
+        providerCode: 'forbidden',
+        providerDescription: 'Insufficient permission',
+      }))
+      .mockResolvedValueOnce({
+        id: 'yoo-2',
+        status: 'pending',
+        confirmation: { confirmation_url: 'https://pay.example/one-time' },
+      })
+
+    const consented = await POST(paymentRequest({
+      autoRenewalConsent: true,
+      autoRenewalConsentVersion: AUTO_RENEWAL_CONSENT_VERSION,
+    }))
+    expect(consented.status).toBe(502)
+    expect((await consented.json()).code).toBe('YOOKASSA_AUTOPAYMENTS_UNAVAILABLE')
+    expect(stored[0]?.status).toBe('CANCELED')
+
+    // Сайт сбрасывает ключ после этой ошибки, а у «один раз» свой отпечаток — новый ключ.
+    const oneTime = await POST(paymentRequest({
+      oneTimeChoice: true,
+      idempotencyKey: '9dad4f34-1b9e-4863-9ce1-5db7a29e12f7',
+    }))
+    const body = await oneTime.json()
+
+    expect(oneTime.status).toBe(200)
+    expect(body.code).not.toBe('PAYMENT_IDEMPOTENCY_CONFLICT')
+    expect(body.confirmationUrl).toBe('https://pay.example/one-time')
+    expect(stored).toHaveLength(2)
+    expect(stored[1]).toMatchObject({ autoRenewalConsentAcceptedAt: null, status: 'PENDING' })
+    expect(mocks.createPayment).toHaveBeenLastCalledWith(expect.objectContaining({ savePaymentMethod: false }))
   })
 
   it('does not create payments before email verification', async () => {

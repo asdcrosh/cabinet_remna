@@ -8,6 +8,7 @@ import type { PaymentStatus as YooKassaPaymentStatus } from './yookassa'
 import { paymentErrorDetails, recordPaymentEvent } from './payment-events'
 import {
   captureSavedPaymentMethodBestEffort,
+  notifyAutoRenewalNotSavedBestEffort,
   registerAutoRenewalFailureBestEffort,
 } from './auto-renewal'
 import { recordProviderPaymentMethod } from './payment-method-record'
@@ -320,7 +321,8 @@ export async function syncPaymentProvisioning(input: {
       data: { status: 'SUCCEEDED' },
     }),
   ])
-  await captureSavedPaymentMethodBestEffort({ localPaymentId: payment.id, providerPayment: yooPayment })
+  const saved = await captureSavedPaymentMethodBestEffort({ localPaymentId: payment.id, providerPayment: yooPayment })
+  if (!saved) await notifyAutoRenewalNotSavedBestEffort(payment.id, yooPayment)
   await recordProviderPaymentMethod(payment.id, yooPayment)
   if (payment.purchaseType !== 'WHITELIST_ADDON' && payment.purchaseType !== 'DEVICE_LIMIT_ADDON') {
     await cancelOtherPendingPaymentsForUser(payment.userId, payment.id)

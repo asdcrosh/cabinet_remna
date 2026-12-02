@@ -1,6 +1,8 @@
 import { escapeTelegramHtml as escape } from '@/lib/telegram-format'
 import type { MiniAppOverview } from './model'
 import { formatPrice } from '@/lib/format'
+import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions'
+import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 
 export type BotScreen = 'home' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
 export const botScreens: BotScreen[] = ['home', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
@@ -505,7 +507,8 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 }
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
-  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null) {
+  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
+  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
@@ -524,7 +527,22 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   ]
   if (botCheckoutGrant) checkoutUrl.searchParams.set('botCheckout', botCheckoutGrant)
   else checkoutUrl.searchParams.set('browserCheckout', '1')
-  parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
+  const autoRenewal = botCheckoutGrant && renewal?.cardAvailable
+    ? getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: 'bank_card', unlimitedDuration: plan.unlimited,
+      autoRenewalActiveForPlan: plan.autoRenewalOn }).actions.some(action => action.kind === 'AUTO_RENEWAL')
+    : false
+  if (autoRenewal) {
+    const oneTimeUrl = new URL(checkoutUrl)
+    oneTimeUrl.searchParams.set('renew', '0')
+    const nextPrice = calculateRenewalPricing({ priceKopecks: plan.priceKopecks, deviceLimit: plan.devices,
+      maxDeviceLimit: plan.maxDevices, extraDevicePriceKopecks: plan.extraDevicePriceKopecks },
+      plan.initialDevices, renewal!.personalDiscountPercent).totalAmountKopecks
+    parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">🔁 Оплатить с автопродлением</tg-button>`),
+      row(`<tg-button type="web_app" url="${escape(oneTimeUrl.toString())}">💳 Оплатить один раз</tg-button>`),
+      `<p>${escape(autoRenewalTermsLine(formatPrice(nextPrice), plan.days))} <a href="${escape(new URL('/offer', input.appUrl).toString())}">Условия автоплатежа</a></p>`)
+  } else {
+    parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
+  }
   if (input.overview?.starsEnabled && input.overview.starsRateKopecks) {
     const label = quote?.starsAmount == null ? '⭐ Оплатить в Stars'
       : `⭐ Оплатить ${quote.starsAmount.toLocaleString('ru-RU')} Stars`

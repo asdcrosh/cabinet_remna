@@ -102,6 +102,8 @@ export const createPaymentSchema = z.object({
   idempotencyKey: z.string().uuid(),
   autoRenewalConsent: z.boolean().optional().default(false),
   autoRenewalConsentVersion: z.string().max(100).optional(),
+  // Клиент нажал «Оплатить один раз», когда рядом была кнопка с автопродлением: карту не сохраняем.
+  oneTimeChoice: z.boolean().optional().default(false),
   whitelistAddon: z.boolean().optional().default(false),
   // Только приложение StealthNet: ключ телефона для пробного периода (см. mobile-trial.ts).
   deviceKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),

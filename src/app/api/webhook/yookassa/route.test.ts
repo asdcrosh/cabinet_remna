@@ -43,6 +43,8 @@ const mocks = vi.hoisted(() => {
     terminateUserSubscription: vi.fn(),
     restoreNextPurchaseDiscountBestEffort: vi.fn(),
     revokeDeviceLimitAddonForPayment: vi.fn(),
+    captureSavedPaymentMethodBestEffort: vi.fn(),
+    notifyAutoRenewalNotSavedBestEffort: vi.fn(),
   }
 })
 
@@ -69,6 +71,11 @@ vi.mock('@/lib/subscription-termination', () => ({
 }))
 vi.mock('@/lib/user-discounts', () => ({
   restoreNextPurchaseDiscountBestEffort: mocks.restoreNextPurchaseDiscountBestEffort,
+}))
+vi.mock('@/lib/auto-renewal', () => ({
+  captureSavedPaymentMethodBestEffort: mocks.captureSavedPaymentMethodBestEffort,
+  notifyAutoRenewalNotSavedBestEffort: mocks.notifyAutoRenewalNotSavedBestEffort,
+  registerAutoRenewalFailureBestEffort: vi.fn(),
 }))
 vi.mock('@/lib/device-limit-addon', () => ({
   revokeDeviceLimitAddonForPayment: mocks.revokeDeviceLimitAddonForPayment,
@@ -121,6 +128,7 @@ describe('YooKassa webhook route', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getPayment.mockReset()
+    mocks.captureSavedPaymentMethodBestEffort.mockResolvedValue(true)
     mocks.assertYookassaWebhookSource.mockReturnValue({ ok: true })
     mocks.prisma.payment.update.mockResolvedValue({})
     mocks.prisma.promoCodeRedemption.updateMany.mockResolvedValue({ count: 0 })
@@ -247,6 +255,25 @@ describe('YooKassa webhook route', () => {
       where: { paymentId: 'pay-1', status: 'PENDING' },
       data: { status: 'SUCCEEDED' },
     })
+  })
+
+  it('notifies the user when the paid card was not saved for auto-renewal', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(mocks.payment)
+    mocks.getPayment.mockResolvedValue(providerPayment('succeeded'))
+    mocks.captureSavedPaymentMethodBestEffort.mockResolvedValue(false)
+
+    await POST(webhookRequest('succeeded'))
+
+    expect(mocks.notifyAutoRenewalNotSavedBestEffort).toHaveBeenCalledWith('pay-1', expect.objectContaining({ id: 'yoo-1' }))
+  })
+
+  it('does not notify when the payment method was saved', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(mocks.payment)
+    mocks.getPayment.mockResolvedValue(providerPayment('succeeded'))
+
+    await POST(webhookRequest('succeeded'))
+
+    expect(mocks.notifyAutoRenewalNotSavedBestEffort).not.toHaveBeenCalled()
   })
 
   it('marks payment canceled and cancels pending promo redemption', async () => {

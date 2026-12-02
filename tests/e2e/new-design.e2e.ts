@@ -307,7 +307,11 @@ test.describe('новый дизайн: этап 2 админки', () => {
 
     if (!isMobile(page.viewportSize()?.width)) {
       // Шестерёнка рядом со списком шаблонов в окне ответа.
-      await page.goto(`/dashboard/admin/support?ticket=${ticketId}`)
+      // После сохранения страница делает router.refresh(). Если оно ещё идёт, Next превращает его
+      // в полную перезагрузку, и та прерывает page.goto (WebKit, Firefox) — тогда переходим ещё раз.
+      await expect(async () => {
+        await page.goto(`/dashboard/admin/support?ticket=${ticketId}`)
+      }).toPass({ timeout: 30_000 })
       await page.getByRole('button', { name: 'Открыть шаблоны ответов' }).click()
       await expect(page.getByRole('button', { name: template })).toBeVisible()
       await page.getByRole('button', { name: 'Настроить шаблоны и SLA' }).click()

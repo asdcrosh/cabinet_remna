@@ -6,6 +6,8 @@ import { createPayment, type YooPayment } from './yookassa'
 import { logError, logInfo } from './logger'
 import { notifyUser } from './notifications'
 import { getAppUrl } from './app-url'
+import { getBrandName } from './branding'
+import { renderActionEmail } from './email-template'
 import { AUTO_RENEWAL_CONSENT_VERSION } from './auto-renewal-consent'
 import {
   buildPlanPurchaseSnapshot,
@@ -326,6 +328,61 @@ export async function captureSavedPaymentMethodBestEffort(input: {
   } catch (error) {
     logError('auto_renewal.payment_method_capture_failed', error, { paymentId: input.localPaymentId })
     return false
+  }
+}
+
+export async function notifyAutoRenewalNotSavedBestEffort(localPaymentId: string, providerPayment: YooPayment) {
+  try {
+    if (providerPayment.status !== 'succeeded' || providerPayment.payment_method?.saved === true) return
+    const payment = await prisma.payment.findUnique({
+      where: { id: localPaymentId },
+      select: { autoRenewalConsentAcceptedAt: true, purchaseType: true, userId: true, planId: true },
+    })
+    if (!payment || payment.purchaseType !== 'SUBSCRIPTION') return
+    if (!payment.autoRenewalConsentAcceptedAt) {
+      // Без согласия в заказе: карту сохраняли по прежнему согласию, а она так и не привязалась.
+      if (providerPayment.metadata?.autoRenewalSave !== 'earlier_consent') return
+      const setting = await prisma.autoRenewal.findUnique({
+        where: { userId: payment.userId },
+        select: { planId: true, status: true, paymentMethodIdEncrypted: true },
+      })
+      if (
+        !setting
+        || setting.planId !== payment.planId
+        || setting.status !== 'AWAITING_PAYMENT_METHOD'
+        || setting.paymentMethodIdEncrypted
+      ) return
+    }
+    const title = 'Автопродление не подключилось'
+    const body = 'Оплата прошла. Автопродление не подключилось — включить его можно в разделе «Платежи».'
+    const billingUrl = `${getAppUrl()}/dashboard/billing`
+    await notifyUser({
+      userId: payment.userId,
+      type: 'PAYMENT_SUCCESS',
+      dedupeKey: `auto-renewal-not-saved:${localPaymentId}`,
+      title,
+      body,
+      actionHref: '/dashboard/billing',
+      actionLabel: 'Открыть платежи',
+      telegramText: `<b>${title}</b>\n\n${body}`,
+      telegramActionUrl: billingUrl,
+      telegramActionLabel: 'Открыть платежи',
+      telegramActionOpenInTelegram: true,
+      emailSubject: `${title} в ${getBrandName()}`,
+      emailText: body,
+      emailHtml: renderActionEmail({
+        eyebrow: 'Оплата прошла',
+        title,
+        lead: 'Способ оплаты не сохранился для следующих списаний.',
+        body: 'Включить автопродление можно в разделе «Платежи».',
+        ctaLabel: 'Открыть платежи',
+        ctaUrl: billingUrl,
+        expiry: 'Уведомление отправлено автоматически.',
+        securityNote: 'Если вопрос уже решён, дополнительных действий не требуется.',
+      }),
+    })
+  } catch (error) {
+    logError('auto_renewal.not_saved_notification_failed', error, { paymentId: localPaymentId })
   }
 }
 

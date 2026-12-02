@@ -40,6 +40,7 @@ export async function getMiniAppOverview(userId: string): Promise<MiniAppOvervie
     // Раздел «Управление» открывает статистику и панель только для ADMIN/SUPER_ADMIN, как requireAdmin.
     admin: isAdminRole(user.role),
     starsEnabled: starsEnabled(), starsRateKopecks: starsEnabled() ? starsRateKopecks() : null, warning,
+    personalDiscountPercent: user.personalDiscountPercent ?? 0,
     plans: catalog.plans.map(plan => ({ id: plan.id, name: plan.name, description: plan.description,
         days: plan.durationDays, unlimited: plan.unlimitedDuration, trafficLimitGb: plan.trafficLimitGb,
         devices: plan.deviceLimit, unlimitedDevices: plan.unlimitedDevices,
@@ -47,6 +48,6 @@ export async function getMiniAppOverview(userId: string): Promise<MiniAppOvervie
         initialDevices: plan.initialDeviceLimit, deviceAddonEnabled: plan.deviceAddonEnabled,
         extraDevicePriceKopecks: plan.extraDevicePriceKopecks, priceKopecks: plan.priceKopecks,
         isPromo: plan.isPromo, current: plan.current, isPlanSwitch: plan.isPlanSwitch,
-        currentPlanName: plan.currentPlanName })),
+        currentPlanName: plan.currentPlanName, autoRenewalOn: plan.autoRenewalEnabled })),
   }
 }
