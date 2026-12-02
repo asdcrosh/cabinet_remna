@@ -7,10 +7,13 @@ import { buildPlanCatalog } from '@/lib/plan-catalog'
 import { prisma } from '@/lib/prisma'
 import { escapeTelegramHtml } from '@/lib/telegram-format'
 import { effectiveNextPurchaseDiscountPercent, grantNextPurchaseDiscount } from '@/lib/user-discounts'
+import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
-const CANDIDATE_MAX_AGE_MS = 7 * DAY_MS
+// Кандидатов ищем за срок пробного + 2 дня (окно скидки после конца), но не меньше 7 дней.
+const MIN_CANDIDATE_LOOKBACK_DAYS = 7
+const CANDIDATE_LOOKBACK_MARGIN_DAYS = 2
 const SUBSCRIPTION_PATH = '/dashboard/subscription'
 const PLANS_PATH = '/dashboard/plans'
 
@@ -23,6 +26,26 @@ const CONNECT_REMINDERS = [
 const TRIAL_ENDING_WINDOW_MS = DAY_MS
 const TRIAL_DISCOUNT_WINDOW_MS = 6 * HOUR_MS
 const DEFAULT_DISCOUNT_SETTINGS = { percent: 20, hours: 48 }
+
+type OnboardingSettings = { percent: number; hours: number; lookbackMs: number }
+
+// Настройки приветственного бонуса читаем один раз за проход.
+async function loadOnboardingSettings(): Promise<OnboardingSettings> {
+  const row = await prisma.welcomeBonusSetting.findUnique({
+    where: { id: 'default' },
+    select: {
+      trialEndDiscountPercent: true,
+      trialEndDiscountHours: true,
+      trialPlan: { select: { durationDays: true } },
+    },
+  })
+  const trialDays = row?.trialPlan?.durationDays ?? 0
+  const lookbackDays = Math.max(MIN_CANDIDATE_LOOKBACK_DAYS, trialDays + CANDIDATE_LOOKBACK_MARGIN_DAYS)
+  return {
+    ...(row ? { percent: row.trialEndDiscountPercent, hours: row.trialEndDiscountHours } : DEFAULT_DISCOUNT_SETTINGS),
+    lookbackMs: lookbackDays * DAY_MS,
+  }
+}
 
 const TRIAL_ENDING_TITLE = 'Пробный период заканчивается завтра'
 const TRIAL_ENDING_TYPE: NotificationType = 'SUBSCRIPTION_EXPIRING'
@@ -57,14 +80,14 @@ function delivered(result: NotifyOutcome | undefined) {
 }
 
 async function loadOnboardingCandidates(
-  now: Date,
+  since: Date,
   batchSize: number,
   shouldStop: () => boolean
 ): Promise<OnboardingCandidate[]> {
   const candidates: OnboardingCandidate[] = []
   let cursor: string | undefined
   while (!shouldStop()) {
-    const page = await loadCandidatePage(now, batchSize, cursor)
+    const page = await loadCandidatePage(since, batchSize, cursor)
     candidates.push(...page.candidates)
     if (page.size < batchSize || !page.lastId) break
     cursor = page.lastId
@@ -72,10 +95,10 @@ async function loadOnboardingCandidates(
   return candidates
 }
 
-async function loadCandidatePage(now: Date, batchSize: number, cursor: string | undefined) {
+async function loadCandidatePage(since: Date, batchSize: number, cursor: string | undefined) {
   const redemptions = await prisma.trialPlanRedemption.findMany({
     where: {
-      createdAt: { gte: new Date(now.getTime() - CANDIDATE_MAX_AGE_MS) },
+      createdAt: { gte: since },
       payment: { subscriptionProvisionedAt: { not: null } },
       ...(cursor ? { id: { gt: cursor } } : {}),
     },
@@ -131,6 +154,27 @@ async function alreadyNotified(userId: string, type: NotificationType, dedupeKey
   return Boolean(inApp || delivery)
 }
 
+// Синхронизатор подключений ходит в панель раз в несколько часов: перед первой
+// отправкой в окне спрашиваем панель об этом пользователе, чтобы не напоминать подключившемуся.
+type FreshConnection = () => Promise<Date | null>
+
+function freshConnection(candidate: OnboardingCandidate): FreshConnection {
+  let result: Promise<Date | null> | null = null
+  return () => {
+    result ??= (async () => {
+      if (candidate.vpnFirstConnectedAt) return candidate.vpnFirstConnectedAt
+      const { updated } = await refreshUserVpnConnection(candidate.userId)
+      if (!updated) return null
+      const user = await prisma.user.findUnique({
+        where: { id: candidate.userId },
+        select: { vpnFirstConnectedAt: true },
+      })
+      return user?.vpnFirstConnectedAt ?? null
+    })()
+    return result
+  }
+}
+
 async function hasPaidPurchase(userId: string) {
   const paid = await prisma.payment.count({
     where: { userId, status: 'SUCCEEDED', amountKopecks: { gt: 0 } },
@@ -144,8 +188,8 @@ async function sendConnectReminder(candidate: OnboardingCandidate, key: string) 
   const ctaUrl = `${getAppUrl()}${SUBSCRIPTION_PATH}`
   return notifyUser({
     userId: candidate.userId,
-    type: 'BONUS_GRANTED',
-    dedupeKey: `onboarding:${key}:${candidate.redemptionId}`,
+    type: CONNECT_REMINDER_TYPE,
+    dedupeKey: connectReminderKey(candidate, key),
     title,
     body,
     actionHref: SUBSCRIPTION_PATH,
@@ -170,12 +214,20 @@ async function sendConnectReminder(candidate: OnboardingCandidate, key: string) 
   })
 }
 
-async function processConnectReminder(candidate: OnboardingCandidate, now: Date) {
+const CONNECT_REMINDER_TYPE: NotificationType = 'BONUS_GRANTED'
+
+function connectReminderKey(candidate: OnboardingCandidate, key: string) {
+  return `onboarding:${key}:${candidate.redemptionId}`
+}
+
+async function processConnectReminder(candidate: OnboardingCandidate, now: Date, connection: FreshConnection) {
   if (candidate.vpnFirstConnectedAt) return false
   if (!candidate.subscriptionExpireAt || candidate.subscriptionExpireAt <= now) return false
   const ageMs = now.getTime() - candidate.issuedAt.getTime()
   const reminder = CONNECT_REMINDERS.find((item) => ageMs >= item.fromMs && ageMs < item.toMs)
   if (!reminder) return false
+  if (await alreadyNotified(candidate.userId, CONNECT_REMINDER_TYPE, connectReminderKey(candidate, reminder.key))) return false
+  if (await connection()) return false
   return delivered(await sendConnectReminder(candidate, reminder.key))
 }
 
@@ -267,14 +319,23 @@ async function sendTrialEnding(candidate: OnboardingCandidate, dedupeKey: string
   })
 }
 
-async function processTrialEnding(candidate: OnboardingCandidate, now: Date) {
+async function processTrialEnding(candidate: OnboardingCandidate, now: Date, connection: FreshConnection) {
   if (!candidate.subscriptionExpireAt) return false
   const leftMs = candidate.subscriptionExpireAt.getTime() - now.getTime()
   if (leftMs <= 0 || leftMs > TRIAL_ENDING_WINDOW_MS) return false
   const dedupeKey = `onboarding:trial-ending:${candidate.redemptionId}`
   if (await alreadyNotified(candidate.userId, TRIAL_ENDING_TYPE, dedupeKey)) return false
   if (await hasPaidPurchase(candidate.userId)) return false
-  return delivered(await sendTrialEnding(candidate, dedupeKey))
+  const vpnFirstConnectedAt = await connection()
+  return delivered(await sendTrialEnding({ ...candidate, vpnFirstConnectedAt }, dedupeKey))
+}
+
+// Платёж после конца пробного (ожидает или прошёл): человек уже покупает.
+async function hasPaymentSince(userId: string, since: Date) {
+  const payments = await prisma.payment.count({
+    where: { userId, createdAt: { gt: since }, status: { in: ['PENDING', 'SUCCEEDED'] } },
+  })
+  return payments > 0
 }
 
 async function sendTrialDiscount(userId: string, dedupeKey: string, percent: number, expiresAt: Date | null) {
@@ -307,30 +368,33 @@ async function sendTrialDiscount(userId: string, dedupeKey: string, percent: num
   })
 }
 
-async function processTrialDiscount(
-  candidate: OnboardingCandidate,
-  now: Date,
-  loadSettings: () => Promise<{ percent: number; hours: number }>
-) {
+async function loadUserDiscount(userId: string) {
+  return prisma.user.findUnique({
+    where: { id: userId },
+    select: { nextPurchaseDiscountPercent: true, nextPurchaseDiscountExpiresAt: true },
+  })
+}
+
+async function processTrialDiscount(candidate: OnboardingCandidate, now: Date, settings: OnboardingSettings) {
   if (!candidate.subscriptionExpireAt) return false
   const sinceEndMs = now.getTime() - candidate.subscriptionExpireAt.getTime()
   if (sinceEndMs < 0 || sinceEndMs >= TRIAL_DISCOUNT_WINDOW_MS) return false
-  const settings = await loadSettings()
   if (settings.percent <= 0) return false
   const dedupeKey = `onboarding:trial-discount:${candidate.redemptionId}`
   if (await alreadyNotified(candidate.userId, TRIAL_DISCOUNT_TYPE, dedupeKey)) return false
   if (await hasPaidPurchase(candidate.userId)) return false
+  if (await hasPaymentSince(candidate.userId, candidate.subscriptionExpireAt)) return false
 
-  await grantNextPurchaseDiscount({
-    userId: candidate.userId,
-    percent: settings.percent,
-    expiresAt: new Date(candidate.subscriptionExpireAt.getTime() + settings.hours * HOUR_MS),
-  }, now)
+  // Выдача идемпотентна по сроку скидки: оплата обнуляет процент, но срок оставляет,
+  // поэтому совпавший срок значит «эту скидку уже выдавали» — повторно не выдаём.
+  const expiresAt = new Date(candidate.subscriptionExpireAt.getTime() + settings.hours * HOUR_MS)
+  const current = await loadUserDiscount(candidate.userId)
+  const alreadyGranted = current?.nextPurchaseDiscountExpiresAt?.getTime() === expiresAt.getTime()
+  if (!alreadyGranted) {
+    await grantNextPurchaseDiscount({ userId: candidate.userId, percent: settings.percent, expiresAt }, now)
+  }
   // Бо́льшая действующая скидка остаётся — в сообщении её настоящие процент и срок.
-  const user = await prisma.user.findUnique({
-    where: { id: candidate.userId },
-    select: { nextPurchaseDiscountPercent: true, nextPurchaseDiscountExpiresAt: true },
-  })
+  const user = alreadyGranted ? current : await loadUserDiscount(candidate.userId)
   const percent = user ? effectiveNextPurchaseDiscountPercent(user, now) : 0
   if (percent <= 0) return false
   return delivered(await sendTrialDiscount(candidate.userId, dedupeKey, percent, user?.nextPurchaseDiscountExpiresAt ?? null))
@@ -345,19 +409,8 @@ export async function reconcileOnboardingNotifications(options?: {
   const batchSize = options?.batchSize ?? 100
   const shouldStop = options?.shouldStop ?? (() => false)
 
-  const candidates = await loadOnboardingCandidates(now, batchSize, shouldStop)
-
-  // Настройки скидки читаем один раз и только если кто-то попал в окно скидки.
-  let settings: Promise<{ percent: number; hours: number }> | null = null
-  const loadSettings = () => {
-    settings ??= prisma.welcomeBonusSetting.findUnique({
-      where: { id: 'default' },
-      select: { trialEndDiscountPercent: true, trialEndDiscountHours: true },
-    }).then((row) => row
-      ? { percent: row.trialEndDiscountPercent, hours: row.trialEndDiscountHours }
-      : DEFAULT_DISCOUNT_SETTINGS)
-    return settings
-  }
+  const settings = await loadOnboardingSettings()
+  const candidates = await loadOnboardingCandidates(new Date(now.getTime() - settings.lookbackMs), batchSize, shouldStop)
 
   // Счётчики — только реальные доставки (см. delivered), не каждый тик.
   let connectReminders = 0
@@ -366,9 +419,10 @@ export async function reconcileOnboardingNotifications(options?: {
   for (const candidate of candidates) {
     if (shouldStop()) break
     try {
-      if (await processConnectReminder(candidate, now)) connectReminders += 1
-      if (await processTrialEnding(candidate, now)) trialEnding += 1
-      if (await processTrialDiscount(candidate, now, loadSettings)) trialDiscounts += 1
+      const connection = freshConnection(candidate)
+      if (await processConnectReminder(candidate, now, connection)) connectReminders += 1
+      if (await processTrialEnding(candidate, now, connection)) trialEnding += 1
+      if (await processTrialDiscount(candidate, now, settings)) trialDiscounts += 1
     } catch (error) {
       logWarn('onboarding.candidate_failed', {
         redemptionId: candidate.redemptionId,

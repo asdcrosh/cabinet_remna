@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   buildPlanCatalog: vi.fn(),
   grantNextPurchaseDiscount: vi.fn(),
   logWarn: vi.fn(),
+  refreshUserVpnConnection: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -29,6 +30,7 @@ vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('@/lib/app-url', () => ({ getAppUrl: () => 'https://app.test' }))
 vi.mock('@/lib/plan-catalog', () => ({ buildPlanCatalog: mocks.buildPlanCatalog }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn, logInfo: vi.fn(), logError: vi.fn() }))
+vi.mock('@/lib/vpn-connection-sync', () => ({ refreshUserVpnConnection: mocks.refreshUserVpnConnection }))
 vi.mock('@/lib/user-discounts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/user-discounts')>()),
   grantNextPurchaseDiscount: mocks.grantNextPurchaseDiscount,
@@ -69,6 +71,7 @@ function resetMocks() {
   mocks.grantNextPurchaseDiscount.mockResolvedValue({ applied: true })
   mocks.userFindUnique.mockResolvedValue({ nextPurchaseDiscountPercent: 0, nextPurchaseDiscountExpiresAt: null })
   mocks.buildPlanCatalog.mockResolvedValue({ plans: [] })
+  mocks.refreshUserVpnConnection.mockResolvedValue({ updated: false })
 }
 
 describe('onboarding connect reminders', () => {
@@ -313,10 +316,9 @@ describe('onboarding trial end', () => {
     trialExpireAt = new Date('2026-12-02T15:00:00.000Z')
     const discountExpiresAt = new Date('2026-12-04T15:00:00.000Z')
     mocks.redemptions.mockResolvedValue([redemption(0, { at: new Date('2026-11-29T15:00:00.000Z') })])
-    mocks.userFindUnique.mockResolvedValue({
-      nextPurchaseDiscountPercent: 20,
-      nextPurchaseDiscountExpiresAt: discountExpiresAt,
-    })
+    mocks.userFindUnique
+      .mockResolvedValueOnce({ nextPurchaseDiscountPercent: 0, nextPurchaseDiscountExpiresAt: null })
+      .mockResolvedValueOnce({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: discountExpiresAt })
 
     const result = await reconcileOnboardingNotifications({ now: discountNow })
 
@@ -369,5 +371,105 @@ describe('onboarding trial end', () => {
     expect(result.trialDiscounts).toBe(0)
     expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
     expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('does not re-grant a discount the checkout already used (percent 0, same expiry)', async () => {
+    const discountNow = new Date('2026-12-02T16:00:00.000Z')
+    trialExpireAt = new Date('2026-12-02T15:00:00.000Z')
+    mocks.redemptions.mockResolvedValue([redemption(0, { at: new Date('2026-11-29T15:00:00.000Z') })])
+    mocks.userFindUnique.mockResolvedValue({
+      nextPurchaseDiscountPercent: 0,
+      nextPurchaseDiscountExpiresAt: new Date('2026-12-04T15:00:00.000Z'),
+    })
+
+    const result = await reconcileOnboardingNotifications({ now: discountNow })
+
+    expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+    expect(result.trialDiscounts).toBe(0)
+  })
+
+  it('does not grant the discount when a payment was started after the trial ended', async () => {
+    trialExpireAt = hoursAgo(1)
+    mocks.redemptions.mockResolvedValue([redemption(73)])
+    mocks.paymentCount.mockImplementation(async ({ where }: { where: { status: unknown } }) =>
+      typeof where.status === 'object' ? 1 : 0)
+
+    const result = await reconcileOnboardingNotifications({ now })
+
+    expect(mocks.paymentCount).toHaveBeenCalledWith({
+      where: { userId: 'user-1', createdAt: { gt: trialExpireAt }, status: { in: ['PENDING', 'SUCCEEDED'] } },
+    })
+    expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+    expect(result.trialDiscounts).toBe(0)
+  })
+})
+
+describe('onboarding candidate lookback', () => {
+  beforeEach(() => {
+    resetMocks()
+    mocks.redemptions.mockResolvedValue([])
+  })
+
+  it('keeps the 7-day minimum for short trials', async () => {
+    mocks.welcomeBonusSetting.mockResolvedValue({
+      trialEndDiscountPercent: 20, trialEndDiscountHours: 48, trialPlan: { durationDays: 3 },
+    })
+    await reconcileOnboardingNotifications({ now })
+    expect(mocks.redemptions.mock.calls[0]?.[0].where.createdAt).toEqual({ gte: new Date(now.getTime() - 7 * 86400_000) })
+  })
+
+  it('looks back the trial length plus two days for long trials, reading the setting once', async () => {
+    mocks.welcomeBonusSetting.mockResolvedValue({
+      trialEndDiscountPercent: 20, trialEndDiscountHours: 48, trialPlan: { durationDays: 10 },
+    })
+    await reconcileOnboardingNotifications({ now })
+    expect(mocks.redemptions.mock.calls[0]?.[0].where.createdAt).toEqual({ gte: new Date(now.getTime() - 12 * 86400_000) })
+    expect(mocks.welcomeBonusSetting).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('onboarding fresh connection check', () => {
+  beforeEach(() => {
+    resetMocks()
+  })
+
+  it('refreshes the connection before a reminder and skips it when the user has connected', async () => {
+    mocks.redemptions.mockResolvedValue([redemption(1.5)])
+    mocks.refreshUserVpnConnection.mockResolvedValue({ updated: true })
+    mocks.userFindUnique.mockResolvedValue({ vpnFirstConnectedAt: hoursAgo(0.5) })
+
+    const result = await reconcileOnboardingNotifications({ now })
+
+    expect(mocks.refreshUserVpnConnection).toHaveBeenCalledWith('user-1')
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+    expect(result.connectReminders).toBe(0)
+  })
+
+  it('does not refresh when the reminder was already sent', async () => {
+    mocks.redemptions.mockResolvedValue([redemption(1.5)])
+    mocks.userNotificationFindFirst.mockResolvedValue({ id: 'n-1' })
+
+    await reconcileOnboardingNotifications({ now })
+
+    expect(mocks.refreshUserVpnConnection).not.toHaveBeenCalled()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('switches the trial-ending message to the offer when the refresh finds a connection', async () => {
+    trialExpireAt = new Date(now.getTime() + 20 * 3600_000)
+    mocks.redemptions.mockResolvedValue([redemption(52)])
+    mocks.refreshUserVpnConnection.mockResolvedValue({ updated: true })
+    mocks.userFindUnique.mockResolvedValue({ vpnFirstConnectedAt: hoursAgo(2) })
+    mocks.buildPlanCatalog.mockResolvedValue({
+      plans: [catalogPlan({ id: 'month', name: 'Месяц', priceKopecks: 29900, durationDays: 30 })],
+    })
+
+    const result = await reconcileOnboardingNotifications({ now })
+
+    expect(mocks.refreshUserVpnConnection).toHaveBeenCalledTimes(1)
+    expect(result.trialEnding).toBe(1)
+    expect(mocks.notifyUser.mock.calls[0]?.[0]).toMatchObject({ actionHref: '/dashboard/plans' })
   })
 })
