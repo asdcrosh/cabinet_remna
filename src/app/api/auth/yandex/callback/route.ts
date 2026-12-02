@@ -22,7 +22,7 @@ import {
 import { createAdminNotification } from '@/lib/admin-notifications'
 import { PERSONAL_DATA_CONSENT_VERSION, TERMS_VERSION } from '@/lib/legal'
 import { grantReferralRewardForRegistration } from '@/lib/referral-rewards'
-import { AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS, grantWelcomeTrial, notifyWelcomeTrialReady } from '@/lib/welcome-trial'
+import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 
 export const runtime = 'nodejs'
 
@@ -73,7 +73,8 @@ export async function GET(req: Request) {
       remnawaveUsername: user.remnawaveUsername,
     })
 
-    const trialGranted = created && await grantYandexWelcomeTrial(user.id)
+    // Новый пользователь Яндекса уже с подтверждённым email: выдаём пробный сразу.
+    const trialGranted = created && await grantWelcomeTrialOnLogin(user.id, 'auth.yandex.welcome_trial_failed')
     const response = NextResponse.redirect(
       trialGranted && next === '/dashboard' ? new URL('/dashboard/subscription', baseUrl) : successUrl
     )
@@ -177,28 +178,6 @@ async function findOrCreateYandexUser(
   assertCanCreateYandexUser(allowCreate)
   const newUser = await createYandexUser(profile, { createOAuthAccount: true, referralCode })
   return { user: newUser, created: true }
-}
-
-// Новый пользователь Яндекса уже с подтверждённым email: выдаём пробный сразу.
-// Сбой выдачи не должен мешать входу.
-async function grantYandexWelcomeTrial(userId: string) {
-  let granted = false
-  try {
-    const trial = await grantWelcomeTrial({
-      userId,
-      channel: 'WEB',
-      maxAccountAgeDays: AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
-    })
-    if (trial.status === 'ineligible') return false
-    granted = true
-    await notifyWelcomeTrialReady(userId, trial)
-  } catch (error) {
-    logWarn('auth.yandex.welcome_trial_failed', {
-      userId,
-      message: error instanceof Error ? error.message : 'unknown error',
-    })
-  }
-  return granted
 }
 
 function assertCanCreateYandexUser(allowCreate: boolean) {

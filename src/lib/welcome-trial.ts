@@ -1,5 +1,6 @@
 import { Prisma, type PurchaseChannel, type WelcomeBonusSetting, type WelcomeBonusType } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
+import { logWarn } from '@/lib/logger'
 import { renderActionEmail } from '@/lib/email-template'
 import { notifyUser } from '@/lib/notifications'
 import { buildPlanPurchaseSnapshot, calculatePlanPurchase } from '@/lib/plan-purchase'
@@ -110,7 +111,9 @@ export async function grantWelcomeTrial(
 
   // Один пробный на Telegram-аккаунт: клиент старого бота Remnashop пробный не получает.
   // Отметку ставим только после успешной проверки, чтобы при сбое следующий вход проверил снова.
-  if (user.telegramId && !user.remnashopSyncedAt) {
+  // Без настроенного Remnashop проверять негде: выдаём, но отметку не ставим,
+  // чтобы проверить этих людей, когда Remnashop подключат.
+  if (user.telegramId && !user.remnashopSyncedAt && process.env.REMNASHOP_DATABASE_URL) {
     try {
       if (await findRemnashopUserByTelegramId(user.telegramId)) return ineligible('existing_customer')
     } catch {
@@ -174,7 +177,12 @@ export async function grantWelcomeTrial(
     )
     paymentId = payment.id
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    // P2002 — повтор по уникальному ключу, P2034 — конфликт Serializable-транзакций
+    // при одновременном входе: оба означают, что пробный уже выдан другим вызовом.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      (error.code === 'P2002' || error.code === 'P2034')
+    ) {
       return ineligible('already_used')
     }
     throw error
@@ -263,4 +271,26 @@ export async function notifyWelcomeTrialReady(
       securityNote: 'Если вы не регистрировались, просто проигнорируйте это письмо.',
     }),
   })
+}
+
+// Автовыдача при входе на сайт (подтверждение email, новый пользователь Яндекса).
+// Возвращает true, если пробный выдан. Сбой выдачи или уведомления не ломает вход.
+export async function grantWelcomeTrialOnLogin(userId: string, logEvent: string) {
+  let granted = false
+  try {
+    const trial = await grantWelcomeTrial({
+      userId,
+      channel: 'WEB',
+      maxAccountAgeDays: AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
+    })
+    if (trial.status === 'ineligible') return false
+    granted = true
+    await notifyWelcomeTrialReady(userId, trial)
+  } catch (error) {
+    logWarn(logEvent, {
+      userId,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+  }
+  return granted
 }
