@@ -309,7 +309,7 @@ async function sendTrialEnding(candidate: OnboardingCandidate, dedupeKey: string
     emailHtml: renderActionEmail({
       eyebrow: 'Пробный период',
       title,
-      lead: 'Пробный период закончится в течение суток. Продолжить можно на любом тарифе.',
+      lead: 'Продолжить можно на любом тарифе — VPN будет работать без перерыва.',
       body,
       ctaLabel: 'Выбрать тариф',
       ctaUrl,
@@ -359,7 +359,8 @@ async function sendTrialDiscount(userId: string, dedupeKey: string, percent: num
       eyebrow: 'Пробный период закончился',
       title,
       lead: 'Пробный период закончился. Продолжить можно со скидкой.',
-      body,
+      // Срок скидки — в блоке срока ниже, телом его не повторяем.
+      body: 'Применится сама при оплате любого тарифа.',
       ctaLabel: 'Выбрать тариф',
       ctaUrl,
       expiry: expiresAt ? `Скидка действует до ${formatMoscowDateTime(expiresAt)} (МСК).` : 'Скидка применится к следующей оплате.',

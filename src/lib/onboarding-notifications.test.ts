@@ -260,6 +260,8 @@ describe('onboarding trial end', () => {
       '<b>Пробный период заканчивается завтра</b>\n\nМесяц — 299 ₽/мес\nГод &lt;VIP&gt; — 246 ₽/мес — выгоднее всего'
     )
     expect(input?.emailHtml).toContain('https://app.test/dashboard/plans')
+    // «Закончится в течение суток» — один раз, в блоке срока, а не ещё и во вводной.
+    expect(input?.emailHtml.split('закончится в течение суток').length - 1).toBe(1)
     expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
   })
 
@@ -337,6 +339,8 @@ describe('onboarding trial end', () => {
       actionHref: '/dashboard/plans',
       telegramBotButtons: [{ label: '💎 Выбрать тариф', data: 'avp:plans' }],
     })
+    // Срок скидки в письме — один раз, в блоке срока.
+    expect(input?.emailHtml.split('4 декабря, 18:00').length - 1).toBe(1)
   })
 
   it('keeps a larger active discount and reports it', async () => {

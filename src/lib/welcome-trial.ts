@@ -279,7 +279,7 @@ export async function notifyWelcomeTrialReady(
       eyebrow: 'Пробный период',
       title,
       lead: body,
-      body,
+      body: 'Откройте кабинет, установите приложение и добавьте подписку — инструкция внутри.',
       ctaLabel: 'Подключить',
       ctaUrl,
       expiry: `Пробный период — ${pluralDays(durationDays)}.`,

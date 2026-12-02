@@ -324,6 +324,15 @@ describe('notifyWelcomeTrialReady', () => {
     expect(mocks.prisma.payment.findUnique).not.toHaveBeenCalled()
   })
 
+  it('does not repeat the lead sentence as the e-mail body', async () => {
+    await notifyWelcomeTrialReady('user-1', { status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 })
+
+    const html: string = mocks.notifyUser.mock.calls[0]?.[0].emailHtml
+    // Вводная — в скрытом превью и под заголовком, но не третий раз телом письма.
+    expect(html.split('Подключите за минуту').length - 1).toBe(2)
+    expect(html).toContain('Откройте кабинет, установите приложение и добавьте подписку — инструкция внутри.')
+  })
+
   it('reads the trial length from the payment while provisioning is pending', async () => {
     mocks.prisma.payment.findUnique.mockResolvedValue({ plan: { durationDays: 5 } })
 

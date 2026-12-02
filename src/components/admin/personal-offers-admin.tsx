@@ -197,6 +197,9 @@ export function PersonalOffersAdmin({
                   <option key={plan.id} value={plan.id}>{plan.name} · {plan.durationDays} дн.</option>
                 ))}
               </select>
+              <p className="mt-2 text-xs leading-4 text-slate-500 dark:text-slate-400">
+                Новым пользователям пробный выдаётся сам при первом входе. Другие приветственные бонусы им тогда недоступны.
+              </p>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <Field label="Скидка после пробного, %">
                   <input
