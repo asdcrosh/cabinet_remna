@@ -235,17 +235,21 @@ export function welcomeTrialReadyText(durationDays: number): { title: string; bo
   }
 }
 
+type IssuedWelcomeTrial = Extract<WelcomeTrialResult, { status: 'granted' | 'provisioning' }>
+
+// Срок выданного пробного; при отложенной выдаче — из тарифа платежа.
+export async function welcomeTrialDurationDays(result: IssuedWelcomeTrial) {
+  if (result.status === 'granted') return result.durationDays
+  const payment = await prisma.payment.findUnique({
+    where: { id: result.paymentId },
+    select: { plan: { select: { durationDays: true } } },
+  })
+  return payment?.plan?.durationDays ?? null
+}
+
 // Сообщение на сайте и в письме после автоматической выдачи пробного.
-export async function notifyWelcomeTrialReady(
-  userId: string,
-  result: Extract<WelcomeTrialResult, { status: 'granted' | 'provisioning' }>
-) {
-  const durationDays = result.status === 'granted'
-    ? result.durationDays
-    : (await prisma.payment.findUnique({
-        where: { id: result.paymentId },
-        select: { plan: { select: { durationDays: true } } },
-      }))?.plan?.durationDays
+export async function notifyWelcomeTrialReady(userId: string, result: IssuedWelcomeTrial) {
+  const durationDays = await welcomeTrialDurationDays(result)
   if (!durationDays) return
 
   const { title, body } = welcomeTrialReadyText(durationDays)

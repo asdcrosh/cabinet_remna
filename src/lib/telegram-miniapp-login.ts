@@ -18,6 +18,7 @@ import { createAdminNotification } from '@/lib/admin-notifications'
 import { resolveTelegramIdentity } from '@/lib/identity-resolver'
 import { writeAuditLog } from '@/lib/audit-log'
 import { recordIdentityConflict } from '@/lib/identity-conflicts'
+import { grantTelegramWelcomeTrial } from '@/lib/telegram-welcome-trial'
 
 export async function authenticateTelegramMiniApp(req: Request, options: { botToken?: string; isolatedBot?: boolean } = {}) {
   try {
@@ -59,6 +60,66 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
     })
   }
 
+  const user = await upsertTelegramUser(telegram, {
+    isolatedBot: Boolean(options.isolatedBot),
+    referralCode: body.referralCode,
+    request: req,
+  })
+
+  try {
+    await syncLinkedTelegramUser({ localUserId: user.id, telegramId: telegram.id })
+  } catch (error) {
+    logWarn('auth.telegram_miniapp.background_sync_failed', {
+      userId: user.id,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+  }
+
+  const sessionUser = await findCanonicalTelegramSessionUser({
+    telegramId: telegram.id,
+    fallbackUserId: user.id,
+  })
+  if (!sessionUser) {
+    logError('auth.telegram_miniapp.session_user_missing', new Error('Telegram user disappeared during sync'), {
+      userId: user.id,
+      telegramId: telegram.id,
+    })
+    return jsonResponse(
+      { error: 'Не удалось завершить вход. Откройте кабинет заново.' },
+      { status: 409 }
+    )
+  }
+
+  // Пробный выдаёт только мини-приложение нашего бота, не вход через кабинет старого бота.
+  const trial = options.isolatedBot
+    ? await grantTelegramWelcomeTrial(sessionUser.id, 'MINIAPP', 'auth.telegram_miniapp.welcome_trial_failed')
+    : null
+  const response = jsonResponse({
+    ok: true,
+    emailConfigured: Boolean(sessionUser.emailVerifiedAt),
+    trialGranted: Boolean(trial),
+    ...(trial?.notice ? { trialNotice: trial.notice } : {}),
+  })
+  logInfo('auth.telegram_miniapp.session_set', {
+    userId: sessionUser.id,
+    initialUserId: user.id,
+    emailConfigured: Boolean(sessionUser.emailVerifiedAt),
+  })
+  return setSessionCookieOnResponse(response, {
+    uid: sessionUser.id,
+    email: sessionUser.email,
+    role: sessionUser.role,
+    stage: 'FULL',
+    telegramMiniApp: true,
+  })
+}
+
+// Поиск или создание пользователя по Telegram: связь с Remnashop, реферал, уведомление админу, аудит.
+// Общий для входа в мини-приложение и первого /start в боте.
+export async function upsertTelegramUser(
+  telegram: { id: bigint; username: string | null; name: string | null },
+  options: { isolatedBot: boolean; referralCode?: unknown; request?: Request }
+): Promise<User> {
   let remnashopUser = await findTelegramRemnashopUser(telegram.id)
   const remnashopEmail = remnashopUser?.email?.trim().toLowerCase() || null
   let user: User | null | undefined
@@ -97,7 +158,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
               remnashopUserId: remnashopUser?.id ?? null,
               reason: identity.action,
             },
-            request: req,
+            request: options.request,
           })
           user = await prisma.user.findUnique({ where: { id: identity.target.id } })
         } catch (error) {
@@ -107,7 +168,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
             sourceUserId: identity.source.id,
             telegramId: telegram.id,
             code: error.code,
-            request: req,
+            request: options.request,
           })
           logWarn('auth.telegram_miniapp.merge_deferred', {
             targetUserId: identity.target.id,
@@ -148,7 +209,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
         },
       })
       if (options.isolatedBot) {
-        await captureChannelReferral(user.id, telegram.id, body.referralCode).catch(() => {
+        await captureChannelReferral(user.id, telegram.id, options.referralCode).catch(() => {
           logWarn('auth.telegram_miniapp.referral_capture_failed', { telegramId: telegram.id.toString() })
         })
       }
@@ -176,7 +237,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
           remnashopUserId: remnashopUser?.id ?? null,
           email: user.email,
         },
-        request: req,
+        request: options.request,
       })
     } else {
       user = await prisma.user.update({
@@ -207,46 +268,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
     throw error
   }
 
-  try {
-    await syncLinkedTelegramUser({ localUserId: user.id, telegramId: telegram.id })
-  } catch (error) {
-    logWarn('auth.telegram_miniapp.background_sync_failed', {
-      userId: user.id,
-      message: error instanceof Error ? error.message : 'unknown error',
-    })
-  }
-
-  const sessionUser = await findCanonicalTelegramSessionUser({
-    telegramId: telegram.id,
-    fallbackUserId: user.id,
-  })
-  if (!sessionUser) {
-    logError('auth.telegram_miniapp.session_user_missing', new Error('Telegram user disappeared during sync'), {
-      userId: user.id,
-      telegramId: telegram.id,
-    })
-    return jsonResponse(
-      { error: 'Не удалось завершить вход. Откройте кабинет заново.' },
-      { status: 409 }
-    )
-  }
-
-  const response = jsonResponse({
-    ok: true,
-    emailConfigured: Boolean(sessionUser.emailVerifiedAt),
-  })
-  logInfo('auth.telegram_miniapp.session_set', {
-    userId: sessionUser.id,
-    initialUserId: user.id,
-    emailConfigured: Boolean(sessionUser.emailVerifiedAt),
-  })
-  return setSessionCookieOnResponse(response, {
-    uid: sessionUser.id,
-    email: sessionUser.email,
-    role: sessionUser.role,
-    stage: 'FULL',
-    telegramMiniApp: true,
-  })
+  return user
 }
 
 async function findTelegramRemnashopUser(telegramId: bigint) {

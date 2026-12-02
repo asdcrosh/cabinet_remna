@@ -24,8 +24,12 @@ import { supportReplyTemplates } from './support-templates'
 import { supportCategories } from '@/lib/support'
 import { buildSupportAttachment, SUPPORT_ATTACHMENT_MAX_SIZE, SupportAttachmentError } from '@/lib/support-attachments'
 import { disableAutoRenewal } from '@/lib/auto-renewal'
+import { logWarn } from '@/lib/logger'
+import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
+import { grantTelegramWelcomeTrial } from '@/lib/telegram-welcome-trial'
 
-const user = z.object({ id: z.number().int().positive().safe() })
+const user = z.object({ id: z.number().int().positive().safe(), username: z.string().max(64).optional(),
+  first_name: z.string().max(256).optional(), last_name: z.string().max(256).optional() })
 export const telegramUpdateSchema = z.object({
   update_id: z.number().int().nonnegative(),
   pre_checkout_query: z.object({ id: z.string().max(128), from: user, currency: z.string(),
@@ -779,7 +783,13 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       return
     }
   }
-  const content = welcomeMessage(section, referral)
+  // Первый /start создаёт аккаунт и выдаёт пробный — вместо запрошенного экрана открывается «Подключение».
+  const trial = command === '/start' && startPayload !== 'update' && !startPayload?.startsWith('admt_')
+    ? await grantTrialOnBotStart(message.from, referral)
+    : null
+  const screen = trial ? 'connect' : section
+  const content = welcomeMessage(screen, referral)
+  if (trial?.notice) content.text = `${trial.notice}\n\n${content.text}`
   if (process.env.TELEGRAM_RICH_MESSAGES_ENABLED === 'true') {
     // Команда убирается, экран открывается в едином окне бота.
     // Пока экран собирается — анимация «печатает…».
@@ -788,7 +798,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
     // Переход по ссылке из анонса в канале встречаем экраном новых возможностей.
     const html = command === '/start' && startPayload === 'update'
       ? buildWhatsNewScreen(await getBotScreenInput(message.from.id, 'home'))
-      : await getBotScreen(message.from.id, section as BotScreen, undefined, referral)
+      : await getBotScreen(message.from.id, screen, trial?.notice, referral)
     await showBotScreen(message.chat.id, html, message.message_id)
     return
   }
@@ -800,6 +810,26 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
     } catch { /* Older Bot API installations retain a usable standard message. */ }
   }
   await miniAppBotCall('sendMessage', { chat_id: message.chat.id, ...content })
+}
+
+// Аккаунт ищем по Telegram, новому создаём как при входе в мини-приложение.
+// Сбой не мешает боту ответить обычным экраном.
+async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: string) {
+  try {
+    const account = await prisma.user.findUnique({ where: { telegramId: BigInt(from.id) }, select: { id: true } })
+      ?? await upsertTelegramUser({
+        id: BigInt(from.id),
+        username: from.username?.trim() || null,
+        name: [from.first_name, from.last_name].filter(Boolean).join(' ').trim() || from.username || null,
+      }, { isolatedBot: true, referralCode })
+    return await grantTelegramWelcomeTrial(account.id, 'BOT', 'bot.start.welcome_trial_failed')
+  } catch (error) {
+    logWarn('bot.start.welcome_trial_failed', {
+      telegramId: from.id,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+    return null
+  }
 }
 
 function checkoutUuid(callbackId: string) {
