@@ -247,5 +247,13 @@ it('skips the discount when the setting is zero or the window has passed', async
 ### После выката (делает владелец)
 
 - [ ] Проверить в админке «Предложения», что приветственный бонус включён с пробным «Старт 3 дн.», скидка после пробного 20% / 48 ч.
-- [ ] На сервере: `npm run onboarding:backfill-trials` — посмотреть список (на 2026-12-01 ожидалось ~15 человек), затем `npm run onboarding:backfill-trials -- --apply`.
+- [ ] На сервере, внутри контейнера приложения (сервис `app`, рабочая папка `/app`, бандл скрипта — `/app/ops/onboarding-backfill-trials.js`, см. `Dockerfile`):
+  ```bash
+  cd /opt/remnawave-cabinet
+  # Просмотр списка (на 2026-12-01 ожидалось ~15 человек), ничего не выдаёт:
+  docker compose --env-file .env -f docker-compose.yml exec app node ops/onboarding-backfill-trials.js
+  # Выдача:
+  docker compose --env-file .env -f docker-compose.yml exec app node ops/onboarding-backfill-trials.js --apply
+  ```
+  Без compose то же самое: `docker exec remnawave-cabinet-app node ops/onboarding-backfill-trials.js [--apply]`. `npm run onboarding:backfill-trials` в рабочем образе не сработает: исходников `scripts/` и `tsx` там нет, только собранный бандл в `ops/`.
 - [ ] Через неделю посмотреть блок «Новые пользователи» в аналитике.
