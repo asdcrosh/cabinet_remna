@@ -236,3 +236,33 @@ export async function getAutoRenewalCheckoutShare(since: Date) {
 
   return { total: payments.length, withConsent, saved, byMethod: sorted(byMethod), byChannel: sorted(byChannel) }
 }
+
+const moscowDayKey = new Intl.DateTimeFormat('en-CA', {
+  year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Moscow',
+})
+
+export type OnboardingFunnelRow = { day: string; registered: number; trial: number; connected: number; paid: number }
+
+export async function getOnboardingFunnel(since: Date, now = new Date()): Promise<OnboardingFunnelRow[]> {
+  const users = await prisma.user.findMany({
+    where: { role: 'USER', createdAt: { gte: since, lte: now } },
+    select: {
+      createdAt: true,
+      vpnFirstConnectedAt: true,
+      trialPlanRedemptions: { take: 1, select: { id: true } },
+      payments: { where: { status: 'SUCCEEDED', amountKopecks: { gt: 0 } }, take: 1, select: { id: true } },
+    },
+  })
+
+  const byDay = new Map<string, OnboardingFunnelRow>()
+  for (const user of users) {
+    const day = moscowDayKey.format(user.createdAt)
+    const row = byDay.get(day) ?? { day, registered: 0, trial: 0, connected: 0, paid: 0 }
+    row.registered += 1
+    if (user.trialPlanRedemptions.length > 0) row.trial += 1
+    if (user.vpnFirstConnectedAt) row.connected += 1
+    if (user.payments.length > 0) row.paid += 1
+    byDay.set(day, row)
+  }
+  return [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day))
+}
