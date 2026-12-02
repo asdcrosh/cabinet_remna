@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { prisma } from '../src/lib/prisma'
 import { notifyTrafficLimit } from '../src/lib/notifications'
 import { reconcileSubscriptionExpiryNotifications } from '../src/lib/subscription-expiry-notifications'
+import { reconcileOnboardingNotifications } from '../src/lib/onboarding-notifications'
 import { reconcilePromoExpiryReminders } from '../src/lib/promo-expiry-reminders'
 import { syncPaymentProvisioning } from '../src/lib/payment-sync'
 import { provisionPaymentSubscription } from '../src/lib/provisioning'
@@ -161,6 +162,10 @@ async function runOnce() {
     batchSize: notificationBatchSize,
     shouldStop: () => stopped,
   }))
+  await runTask('onboarding.batch_failed', async () => {
+    const result = await reconcileOnboardingNotifications({ batchSize: notificationBatchSize, shouldStop: () => stopped })
+    if (result.connectReminders + result.trialEnding + result.trialDiscounts > 0) logInfo('onboarding.batch_finished', result)
+  })
   if (!stopped && !promoReminderRun && promoExpiryRemindersEnabled) {
     promoReminderRun = runTask('promo_expiry.batch_failed', async () => {
       const result = await reconcilePromoExpiryReminders({ batchSize: notificationBatchSize, shouldStop: () => stopped })
