@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   rateLimit: vi.fn(),
   grantWelcomeTrial: vi.fn(),
+  notifyWelcomeTrialReady: vi.fn(),
   prisma: {
     welcomeBonusSetting: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
@@ -20,7 +21,7 @@ vi.mock('@/lib/bonus-box', () => ({ getBonusBoxConfig: () => ({ attemptTtlDays: 
 vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: vi.fn(async () => true) }))
 vi.mock('@/lib/welcome-trial', async () => {
   const actual = await vi.importActual<typeof import('@/lib/welcome-trial')>('@/lib/welcome-trial')
-  return { ...actual, grantWelcomeTrial: mocks.grantWelcomeTrial }
+  return { ...actual, grantWelcomeTrial: mocks.grantWelcomeTrial, notifyWelcomeTrialReady: mocks.notifyWelcomeTrialReady }
 })
 
 import { POST } from './route'
@@ -66,6 +67,7 @@ describe('POST /api/offers/welcome/claim trial', () => {
     mocks.rateLimit.mockResolvedValue({ ok: true })
     mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValue(setting)
     mocks.prisma.user.findUnique.mockResolvedValue(user)
+    mocks.notifyWelcomeTrialReady.mockResolvedValue(undefined)
   })
 
   it('grants the trial through the shared grant on the web channel', async () => {
@@ -80,6 +82,19 @@ describe('POST /api/offers/welcome/claim trial', () => {
       message: 'Пробный период активирован',
     })
     expect(mocks.grantWelcomeTrial).toHaveBeenCalledWith({ userId: 'user-1', channel: 'WEB' })
+    // Общее «Пробный тариф активирован» для welcome_trial не шлётся — сообщает «VPN готов».
+    expect(mocks.notifyWelcomeTrialReady).toHaveBeenCalledWith('user-1', {
+      status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3,
+    })
+  })
+
+  it('answers even when the «VPN готов» notice fails', async () => {
+    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 })
+    mocks.notifyWelcomeTrialReady.mockRejectedValue(new Error('mail down'))
+
+    const response = await claim()
+
+    expect(response.status).toBe(200)
   })
 
   it('reports pending provisioning as accepted', async () => {
@@ -89,6 +104,7 @@ describe('POST /api/offers/welcome/claim trial', () => {
 
     expect(response.status).toBe(202)
     expect(await response.json()).toMatchObject({ redirectUrl: '/dashboard/billing?paid=1&payment=payment-1' })
+    expect(mocks.notifyWelcomeTrialReady).toHaveBeenCalledWith('user-1', { status: 'provisioning', paymentId: 'payment-1' })
   })
 
   it('keeps the previous refusal texts', async () => {

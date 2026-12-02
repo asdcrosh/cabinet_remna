@@ -3,6 +3,32 @@ import { prisma } from './prisma'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+type ExpiryCandidate = { id: string; userId: string; planId: string | null }
+
+// Неоплаченный пробный: у пользователя есть выдача пробного на тариф этой подписки
+// и ни одной успешной платной оплаты. Эти моменты ведёт онбординг (п. 10.5),
+// общие «истекает» и «истекла» таким подпискам не шлём. Два запроса на всю пачку.
+async function findUnpaidTrialSubscriptionIds(subscriptions: ExpiryCandidate[]) {
+  const userIds = [...new Set(subscriptions.map((item) => item.userId))]
+  if (userIds.length === 0) return new Set<string>()
+  const [redemptions, payers] = await Promise.all([
+    prisma.trialPlanRedemption.findMany({
+      where: { userId: { in: userIds } },
+      select: { userId: true, planId: true },
+    }),
+    prisma.payment.findMany({
+      where: { userId: { in: userIds }, status: 'SUCCEEDED', amountKopecks: { gt: 0 } },
+      distinct: ['userId'],
+      select: { userId: true },
+    }),
+  ])
+  const trialKeys = new Set(redemptions.map((item) => `${item.userId}:${item.planId}`))
+  const paidUsers = new Set(payers.map((item) => item.userId))
+  return new Set(subscriptions
+    .filter((item) => item.planId && trialKeys.has(`${item.userId}:${item.planId}`) && !paidUsers.has(item.userId))
+    .map((item) => item.id))
+}
+
 export async function reconcileSubscriptionExpiryNotifications(options?: {
   now?: Date
   batchSize?: number
@@ -15,6 +41,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
   const select = {
     id: true,
     userId: true,
+    planId: true,
     expireAt: true,
     plan: { select: { name: true } },
   } as const
@@ -64,9 +91,12 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
     }),
   ])
 
+  const unpaidTrials = await findUnpaidTrialSubscriptionIds([...upcoming, ...expired])
+
   let sent = 0
   for (const subscription of upcoming) {
     if (shouldStop()) break
+    if (unpaidTrials.has(subscription.id)) continue
     const leftMs = subscription.expireAt.getTime() - nowMs
     await notifySubscriptionExpiring({
       userId: subscription.userId,
@@ -93,6 +123,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
 
   for (const subscription of expired) {
     if (shouldStop()) break
+    if (unpaidTrials.has(subscription.id)) continue
     await notifySubscriptionExpiring({
       userId: subscription.userId,
       subscriptionId: subscription.id,

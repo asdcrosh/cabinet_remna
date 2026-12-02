@@ -5,7 +5,13 @@ import { prisma } from '@/lib/prisma'
 import { rateLimit } from '@/lib/rate-limit'
 import { getBonusBoxConfig } from '@/lib/bonus-box'
 import { isFeatureEnabled } from '@/lib/feature-flags'
-import { getAvailableWelcomeBonusTypes, grantWelcomeTrial, type WelcomeTrialResult } from '@/lib/welcome-trial'
+import { logWarn } from '@/lib/logger'
+import {
+  getAvailableWelcomeBonusTypes,
+  grantWelcomeTrial,
+  notifyWelcomeTrialReady,
+  type WelcomeTrialResult,
+} from '@/lib/welcome-trial'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -113,6 +119,13 @@ async function claimTrialPlan(userId: string) {
     const refusal = TRIAL_REFUSALS[result.reason]
     return jsonResponse({ error: refusal.error }, { status: refusal.status })
   }
+  // Общее «Пробный тариф активирован» для этой выдачи не шлётся — сообщаем «VPN готов».
+  await notifyWelcomeTrialReady(userId, result).catch((error) => {
+    logWarn('offers.welcome_claim.trial_notice_failed', {
+      userId,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+  })
   if (result.status === 'provisioning') {
     return jsonResponse(
       {

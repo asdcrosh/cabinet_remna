@@ -351,7 +351,10 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     ? null
     : purchaseSnapshot?.durationDays ?? payment.plan?.durationDays ?? null
   const trafficLimitGb = purchaseSnapshot?.trafficLimitGb ?? payment.plan?.trafficLimitGb ?? null
-  const subscriptionUrl = await getSubscriptionUrl(payment.user.remnawaveUsername)
+  // Автовыдачу пробного пользователю сообщает «VPN готов на N дней» (welcome-trial),
+  // общее «… активирован» не шлём; админу — как обычно.
+  const welcomeTrial = isWelcomeTrialSnapshot(payment.promoCodeSnapshot)
+  const subscriptionUrl = welcomeTrial ? null : await getSubscriptionUrl(payment.user.remnawaveUsername)
   const dashboardSubscriptionUrl = `${appUrl}${SUBSCRIPTION_PATH}`
   const qrUrl = subscriptionUrl ? `${appUrl}/api/qr?text=${encodeURIComponent(subscriptionUrl)}` : null
   const isPaid = payment.amountKopecks > 0
@@ -393,7 +396,7 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     isRenewal,
   })
 
-  await notifyUser({
+  if (!welcomeTrial) await notifyUser({
     userId: payment.user.id,
     type: 'PAYMENT_SUCCESS',
     dedupeKey: `payment-success:${payment.id}`,
@@ -1193,6 +1196,15 @@ function buildPaymentSuccessEmailText(input: {
     `Устройства: ${input.appUrl}/dashboard/devices`,
     `Помощь с подключением: ${input.appUrl}/dashboard/support`,
   ].filter((line): line is string => line !== null).join('\n')
+}
+
+function isWelcomeTrialSnapshot(snapshot: unknown) {
+  return Boolean(
+    snapshot
+    && typeof snapshot === 'object'
+    && !Array.isArray(snapshot)
+    && (snapshot as { type?: unknown }).type === 'welcome_trial'
+  )
 }
 
 async function getSubscriptionUrl(remnawaveUsername: string | null) {
