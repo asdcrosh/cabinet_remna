@@ -1,12 +1,11 @@
 import { jsonResponse } from '@/lib/json-response'
-import { Prisma, WelcomeBonusType, type Plan, type PromoCode, type WelcomeBonusSetting } from '@prisma/client'
+import { Prisma, WelcomeBonusType, type PromoCode, type WelcomeBonusSetting } from '@prisma/client'
 import { requireAuth, withAuth } from '@/lib/auth/guard'
 import { prisma } from '@/lib/prisma'
 import { rateLimit } from '@/lib/rate-limit'
-import { provisionPaymentSubscription } from '@/lib/provisioning'
 import { getBonusBoxConfig } from '@/lib/bonus-box'
 import { isFeatureEnabled } from '@/lib/feature-flags'
-import { buildPlanPurchaseSnapshot, calculatePlanPurchase } from '@/lib/plan-purchase'
+import { getAvailableWelcomeBonusTypes, grantWelcomeTrial, type WelcomeTrialResult } from '@/lib/welcome-trial'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -25,7 +24,7 @@ export const POST = withAuth(async (req: Request) => {
 
   const setting = await prisma.welcomeBonusSetting.findUnique({
     where: { id: 'default' },
-    include: { trialPlan: true, promoCode: true },
+    include: { promoCode: true },
   })
   if (!setting?.enabled) {
     return jsonResponse({ error: 'Приветственный бонус сейчас недоступен' }, { status: 404 })
@@ -78,7 +77,7 @@ export const POST = withAuth(async (req: Request) => {
   }
 
   if (selectedType === 'TRIAL_PLAN') {
-    return claimTrialPlan({ userId: user.id, email: user.email, setting })
+    return claimTrialPlan(user.id)
   }
 
   if (selectedType === 'PROMO_CODE') {
@@ -94,127 +93,36 @@ function normalizeWelcomeBonusType(value: unknown): WelcomeBonusType | null {
     : null
 }
 
-function getAvailableWelcomeBonusTypes(
-  setting: WelcomeBonusSetting,
-  state: { trialUsed: boolean }
-): WelcomeBonusType[] {
-  const types: WelcomeBonusType[] = []
-  const hasExplicitChoices = setting.trialEnabled || setting.promoCodeEnabled || setting.bonusAttemptsEnabled
-  if (hasExplicitChoices) {
-    if (setting.trialEnabled && setting.trialPlanId && !state.trialUsed) types.push('TRIAL_PLAN')
-    if (setting.promoCodeEnabled && setting.promoCodeId) types.push('PROMO_CODE')
-    if (setting.bonusAttemptsEnabled && setting.bonusAttempts > 0) types.push('BONUS_BOX_ATTEMPTS')
-    return types
-  }
-  if (setting.type === 'TRIAL_PLAN' && setting.trialPlanId && !state.trialUsed) types.push('TRIAL_PLAN')
-  if (setting.type === 'PROMO_CODE' && setting.promoCodeId) types.push('PROMO_CODE')
-  if (setting.type === 'BONUS_BOX_ATTEMPTS' && setting.bonusAttempts > 0) types.push('BONUS_BOX_ATTEMPTS')
-  return types
+const TRIAL_REFUSALS: Record<
+  Extract<WelcomeTrialResult, { status: 'ineligible' }>['reason'],
+  { error: string; status: number }
+> = {
+  disabled: { error: 'Приветственный бонус сейчас недоступен', status: 404 },
+  not_configured: { error: 'Пробный тариф для бонуса не настроен', status: 409 },
+  untrusted: { error: 'Подтвердите email или войдите через Telegram, чтобы получить приветственный бонус', status: 403 },
+  existing_customer: { error: 'Приветственный бонус доступен только новым пользователям', status: 409 },
+  already_used: { error: 'Вы уже получили пробный период', status: 409 },
+  check_failed: { error: 'Не удалось проверить подписку в Telegram. Попробуйте позже.', status: 503 },
+  not_found: { error: 'Пользователь не найден', status: 404 },
+  too_old: { error: 'Приветственный бонус доступен только новым пользователям', status: 409 },
 }
 
-async function claimTrialPlan({
-  userId,
-  email,
-  setting,
-}: {
-  userId: string
-  email: string
-  setting: WelcomeBonusSetting & { trialPlan: Plan | null }
-}) {
-  const plan = setting.trialPlan
-  if (!plan || !plan.isActive || !plan.isPromo) {
-    return jsonResponse({ error: 'Пробный тариф для бонуса не настроен' }, { status: 409 })
+async function claimTrialPlan(userId: string) {
+  const result = await grantWelcomeTrial({ userId, channel: 'WEB' })
+  if (result.status === 'ineligible') {
+    const refusal = TRIAL_REFUSALS[result.reason]
+    return jsonResponse({ error: refusal.error }, { status: refusal.status })
   }
-
-  let paymentId: string
-  const pricing = calculatePlanPurchase(plan, plan.deviceLimit)
-  const planSnapshot = buildPlanPurchaseSnapshot(plan, pricing)
-  try {
-    const payment = await prisma.$transaction(
-      async (tx) => {
-        const createdPayment = await tx.payment.create({
-          data: {
-            userId,
-            planId: plan.id,
-            amountKopecks: 0,
-            originalAmountKopecks: plan.priceKopecks,
-            discountKopecks: plan.priceKopecks,
-            deviceLimit: plan.deviceLimit,
-            planSnapshot: planSnapshot as unknown as Prisma.InputJsonValue,
-            provider: 'LOCAL',
-            providerStatus: 'succeeded',
-            status: 'SUCCEEDED',
-            paidAt: new Date(),
-            promoCodeSnapshot: {
-              type: 'welcome_trial',
-              offerId: setting.id,
-              planId: plan.id,
-            },
-          },
-        })
-
-        await tx.trialPlanRedemption.create({
-          data: {
-            userId,
-            planId: plan.id,
-            paymentId: createdPayment.id,
-          },
-        })
-
-        await tx.welcomeBonusRedemption.create({
-          data: {
-            userId,
-            type: 'TRIAL_PLAN',
-            settingId: setting.id,
-            paymentId: createdPayment.id,
-            metadata: { planId: plan.id },
-          },
-        })
-
-        return createdPayment
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
-    )
-    paymentId = payment.id
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return jsonResponse({ error: 'Вы уже получили пробный период' }, { status: 409 })
-    }
-    throw error
-  }
-
-  try {
-    await provisionPaymentSubscription({
-      userId,
-      email,
-      paymentId,
-      plan: {
-        id: plan.id,
-        name: plan.name,
-        durationDays: plan.durationDays,
-        unlimitedDuration: plan.unlimitedDuration,
-        trafficLimitGb: plan.trafficLimitGb,
-        deviceLimit: plan.deviceLimit,
-        unlimitedDevices: plan.unlimitedDevices,
-        activeInternalSquads: plan.activeInternalSquads,
-      },
-    })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'welcome trial provisioning failed'
-    await prisma.payment.update({
-      where: { id: paymentId },
-      data: { provisioningError: message.slice(0, 1000) },
-    })
+  if (result.status === 'provisioning') {
     return jsonResponse(
       {
         type: 'TRIAL_PLAN',
-        redirectUrl: `/dashboard/billing?paid=1&payment=${paymentId}`,
+        redirectUrl: `/dashboard/billing?paid=1&payment=${result.paymentId}`,
         message: 'Пробный период принят, подписка выдаётся',
       },
       { status: 202 }
     )
   }
-
   return jsonResponse({
     type: 'TRIAL_PLAN',
     redirectUrl: '/dashboard/subscription?activated=1',

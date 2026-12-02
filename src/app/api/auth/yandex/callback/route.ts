@@ -22,6 +22,7 @@ import {
 import { createAdminNotification } from '@/lib/admin-notifications'
 import { PERSONAL_DATA_CONSENT_VERSION, TERMS_VERSION } from '@/lib/legal'
 import { grantReferralRewardForRegistration } from '@/lib/referral-rewards'
+import { AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS, grantWelcomeTrial, notifyWelcomeTrialReady } from '@/lib/welcome-trial'
 
 export const runtime = 'nodejs'
 
@@ -58,7 +59,7 @@ export async function GET(req: Request) {
       ? normalizeReferralCode(cookieStore.get(YANDEX_OAUTH_REF_COOKIE)?.value)
       : null
     const allowCreate = cookieStore.get(YANDEX_OAUTH_LEGAL_COOKIE)?.value === '1'
-    const user = await findOrCreateYandexUser(profile, referralCode, allowCreate)
+    const { user, created } = await findOrCreateYandexUser(profile, referralCode, allowCreate)
 
     await prisma.user.update({
       where: { id: user.id },
@@ -72,7 +73,10 @@ export async function GET(req: Request) {
       remnawaveUsername: user.remnawaveUsername,
     })
 
-    const response = NextResponse.redirect(successUrl)
+    const trialGranted = created && await grantYandexWelcomeTrial(user.id)
+    const response = NextResponse.redirect(
+      trialGranted && next === '/dashboard' ? new URL('/dashboard/subscription', baseUrl) : successUrl
+    )
     await setSessionCookieOnResponse(response, {
       uid: user.id,
       email: user.email,
@@ -127,13 +131,14 @@ async function findOrCreateYandexUser(
     })
 
     if (emailMatches) {
-      return prisma.user.update({
+      const updated = await prisma.user.update({
         where: { id: user.id },
         data: {
           emailVerifiedAt: user.emailVerifiedAt ?? (profile.emailVerified ? new Date() : undefined),
           name: user.name ?? profile.name,
         },
       })
+      return { user: updated, created: false }
     }
 
     await notifyYandexEmailConflict({
@@ -141,7 +146,7 @@ async function findOrCreateYandexUser(
       localEmail: user.email,
       providerEmail: profile.email,
     })
-    return user
+    return { user, created: false }
   }
 
   const existingUser = await prisma.user.findUnique({ where: { email: profile.email } })
@@ -149,7 +154,7 @@ async function findOrCreateYandexUser(
     if (!canLinkYandexToExistingEmailUser(existingUser, profile)) {
       throw new Error('yandex_existing_email_requires_step_up')
     }
-    return prisma.user.update({
+    const linked = await prisma.user.update({
       where: { id: existingUser.id },
       data: {
         emailVerifiedAt: existingUser.emailVerifiedAt ?? new Date(),
@@ -166,10 +171,34 @@ async function findOrCreateYandexUser(
         },
       },
     })
+    return { user: linked, created: false }
   }
 
   assertCanCreateYandexUser(allowCreate)
-  return createYandexUser(profile, { createOAuthAccount: true, referralCode })
+  const newUser = await createYandexUser(profile, { createOAuthAccount: true, referralCode })
+  return { user: newUser, created: true }
+}
+
+// Новый пользователь Яндекса уже с подтверждённым email: выдаём пробный сразу.
+// Сбой выдачи не должен мешать входу.
+async function grantYandexWelcomeTrial(userId: string) {
+  let granted = false
+  try {
+    const trial = await grantWelcomeTrial({
+      userId,
+      channel: 'WEB',
+      maxAccountAgeDays: AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
+    })
+    if (trial.status === 'ineligible') return false
+    granted = true
+    await notifyWelcomeTrialReady(userId, trial)
+  } catch (error) {
+    logWarn('auth.yandex.welcome_trial_failed', {
+      userId,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+  }
+  return granted
 }
 
 function assertCanCreateYandexUser(allowCreate: boolean) {

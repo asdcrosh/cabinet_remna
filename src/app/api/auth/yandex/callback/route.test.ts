@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   createAdminNotification: vi.fn(),
   generateUniqueReferralCode: vi.fn(),
   grantReferralRewardForRegistration: vi.fn(),
+  grantWelcomeTrial: vi.fn(),
+  notifyWelcomeTrialReady: vi.fn(),
+  logWarn: vi.fn(),
   prisma: {
     oAuthAccount: {
       findUnique: vi.fn(),
@@ -44,6 +47,12 @@ vi.mock('@/lib/referrals', () => ({
 vi.mock('@/lib/referral-rewards', () => ({
   grantReferralRewardForRegistration: mocks.grantReferralRewardForRegistration,
 }))
+vi.mock('@/lib/welcome-trial', () => ({
+  AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS: 7,
+  grantWelcomeTrial: mocks.grantWelcomeTrial,
+  notifyWelcomeTrialReady: mocks.notifyWelcomeTrialReady,
+}))
+vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn }))
 vi.mock('@/lib/yandex-oauth', async () => {
   const actual = await vi.importActual<typeof import('@/lib/yandex-oauth')>('@/lib/yandex-oauth')
   return {
@@ -54,6 +63,7 @@ vi.mock('@/lib/yandex-oauth', async () => {
 })
 
 import {
+  YANDEX_OAUTH_LEGAL_COOKIE,
   YANDEX_OAUTH_NEXT_COOKIE,
   YANDEX_OAUTH_STATE_COOKIE,
 } from '@/lib/yandex-oauth'
@@ -97,6 +107,7 @@ describe('Yandex OAuth callback', () => {
     }))
     mocks.generateUniqueReferralCode.mockResolvedValue('REF123')
     mocks.grantReferralRewardForRegistration.mockResolvedValue({ granted: true })
+    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'ineligible', reason: 'existing_customer' })
   })
 
   it('rejects callbacks with invalid state before token exchange', async () => {
@@ -201,7 +212,51 @@ describe('Yandex OAuth callback', () => {
     expect(mocks.prisma.user.create).not.toHaveBeenCalled()
     expect(mocks.setSessionCookieOnResponse).not.toHaveBeenCalled()
   })
+
+  it('grants a welcome trial to a new Yandex user and opens the subscription page', async () => {
+    const trial = { status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 }
+    mockNewYandexUser()
+    mocks.cookieValues.delete(YANDEX_OAUTH_NEXT_COOKIE)
+    mocks.grantWelcomeTrial.mockResolvedValue(trial)
+
+    const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(locationPath(response)).toBe('/dashboard/subscription')
+    expect(mocks.grantWelcomeTrial).toHaveBeenCalledWith({ userId: 'new-user', channel: 'WEB', maxAccountAgeDays: 7 })
+    expect(mocks.notifyWelcomeTrialReady).toHaveBeenCalledWith('new-user', trial)
+    expect(mocks.setSessionCookieOnResponse).toHaveBeenCalled()
+  })
+
+  it('keeps the requested page and the login when the trial grant fails', async () => {
+    mockNewYandexUser()
+    mocks.grantWelcomeTrial.mockRejectedValue(new Error('database unavailable'))
+
+    const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(locationPath(response)).toBe('/dashboard/settings')
+    expect(mocks.setSessionCookieOnResponse).toHaveBeenCalled()
+    expect(mocks.logWarn).toHaveBeenCalledWith('auth.yandex.welcome_trial_failed', {
+      userId: 'new-user',
+      message: 'database unavailable',
+    })
+  })
+
+  it('does not grant a trial when linking Yandex to an existing account', async () => {
+    await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(mocks.grantWelcomeTrial).not.toHaveBeenCalled()
+  })
 })
+
+function mockNewYandexUser() {
+  mocks.cookieValues.set(YANDEX_OAUTH_LEGAL_COOKIE, '1')
+  mocks.prisma.user.findUnique.mockResolvedValue(null)
+  mocks.prisma.user.create.mockResolvedValue({
+    ...existingUser,
+    id: 'new-user',
+    emailVerifiedAt: new Date('2026-12-02T00:00:00.000Z'),
+  })
+}
 
 function locationPath(response: Response) {
   const location = response.headers.get('location')

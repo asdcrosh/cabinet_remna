@@ -1,0 +1,315 @@
+import { Prisma } from '@prisma/client'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  provisionPaymentSubscription: vi.fn(),
+  findRemnashopUserByTelegramId: vi.fn(),
+  notifyUser: vi.fn(),
+  tx: {
+    payment: { create: vi.fn() },
+    trialPlanRedemption: { create: vi.fn() },
+    welcomeBonusRedemption: { create: vi.fn() },
+  },
+  prisma: {
+    welcomeBonusSetting: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn() },
+    payment: { update: vi.fn(), findUnique: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}))
+
+vi.mock('@/lib/prisma', () => ({ prisma: mocks.prisma }))
+vi.mock('@/lib/provisioning', () => ({ provisionPaymentSubscription: mocks.provisionPaymentSubscription }))
+vi.mock('@/lib/telegram-link-sync', () => ({ findRemnashopUserByTelegramId: mocks.findRemnashopUserByTelegramId }))
+vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
+
+import {
+  AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
+  grantWelcomeTrial,
+  notifyWelcomeTrialReady,
+  pluralDays,
+  welcomeTrialReadyText,
+} from './welcome-trial'
+
+const now = new Date('2026-12-02T12:00:00.000Z')
+
+const trialPlan = {
+  id: 'plan-trial',
+  name: 'Пробный',
+  priceKopecks: 0,
+  durationDays: 3,
+  unlimitedDuration: false,
+  trafficLimitGb: 50,
+  deviceLimit: 1,
+  maxDeviceLimit: 1,
+  unlimitedDevices: false,
+  deviceAddonEnabled: false,
+  extraDevicePriceKopecks: 0,
+  activeInternalSquads: ['squad-1'],
+  externalSquadUuid: null,
+  whitelistAddonEnabled: false,
+  whitelistAddonPriceKopecks: 0,
+  whitelistAddonInternalSquads: [],
+  isActive: true,
+  isPromo: true,
+}
+
+const setting = {
+  id: 'default',
+  enabled: true,
+  type: 'NONE',
+  trialEnabled: true,
+  trialPlanId: trialPlan.id,
+  bonusAttemptsEnabled: false,
+  bonusAttempts: 0,
+  promoCodeEnabled: false,
+  promoCodeId: null,
+  trialPlan,
+}
+
+const newTelegramUser = {
+  id: 'user-1',
+  email: 'tg_1@pending.invalid',
+  emailVerifiedAt: null,
+  telegramId: BigInt(1001),
+  role: 'USER',
+  createdAt: new Date('2026-12-02T11:00:00.000Z'),
+  remnashopUserId: null,
+  remnashopSyncedAt: new Date('2026-12-02T11:00:00.000Z'),
+  remnawaveId: null,
+  remnawaveUuid: null,
+  remnawaveUsername: null,
+  subscriptions: [],
+  payments: [],
+  trialPlanRedemptions: [],
+  welcomeBonusRedemptions: [],
+}
+
+describe('grantWelcomeTrial', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValue(setting)
+    mocks.prisma.user.findUnique.mockResolvedValue(newTelegramUser)
+    mocks.prisma.$transaction.mockImplementation(async (callback: (tx: typeof mocks.tx) => unknown) => callback(mocks.tx))
+    mocks.tx.payment.create.mockResolvedValue({ id: 'payment-1' })
+    mocks.tx.trialPlanRedemption.create.mockResolvedValue({ id: 'trial-1' })
+    mocks.tx.welcomeBonusRedemption.create.mockResolvedValue({ id: 'welcome-1' })
+    mocks.provisionPaymentSubscription.mockResolvedValue({})
+    mocks.findRemnashopUserByTelegramId.mockResolvedValue(null)
+  })
+
+  it('grants a trial to a new verified Telegram user', async () => {
+    const result = await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)
+
+    expect(result).toEqual({ status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 })
+    expect(mocks.tx.payment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        planId: trialPlan.id,
+        amountKopecks: 0,
+        provider: 'LOCAL',
+        status: 'SUCCEEDED',
+        purchaseChannel: 'BOT',
+        paidAt: now,
+        promoCodeSnapshot: { type: 'welcome_trial', offerId: 'default', planId: trialPlan.id },
+      }),
+    })
+    expect(mocks.tx.trialPlanRedemption.create).toHaveBeenCalledWith({
+      data: { userId: 'user-1', planId: trialPlan.id, paymentId: 'payment-1' },
+    })
+    expect(mocks.tx.welcomeBonusRedemption.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 'user-1', type: 'TRIAL_PLAN', settingId: 'default', paymentId: 'payment-1' }),
+    })
+    expect(mocks.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    })
+    expect(mocks.provisionPaymentSubscription).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user-1',
+      paymentId: 'payment-1',
+      plan: expect.objectContaining({ id: trialPlan.id, durationDays: 3 }),
+    }))
+    expect(mocks.findRemnashopUserByTelegramId).not.toHaveBeenCalled()
+  })
+
+  it('refuses when welcome bonus is off or has no trial', async () => {
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce({ ...setting, enabled: false })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'disabled' })
+
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce(null)
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'disabled' })
+
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce({
+      ...setting,
+      trialEnabled: false,
+      promoCodeEnabled: true,
+      promoCodeId: 'promo-1',
+      type: 'PROMO_CODE',
+    })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'disabled' })
+
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce({ ...setting, trialPlan: { ...trialPlan, isPromo: false } })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'not_configured' })
+
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('refuses users with any subscription, payment, trial, welcome bonus or panel link', async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ subscriptions: [{ id: 'sub-1' }] }, 'existing_customer'],
+      [{ payments: [{ id: 'pay-1' }] }, 'existing_customer'],
+      [{ remnashopUserId: 7 }, 'existing_customer'],
+      [{ remnawaveId: 7 }, 'existing_customer'],
+      [{ remnawaveUuid: 'uuid-1' }, 'existing_customer'],
+      [{ remnawaveUsername: 'user_1' }, 'existing_customer'],
+      [{ role: 'ADMIN' }, 'existing_customer'],
+      [{ trialPlanRedemptions: [{ id: 'trial-1' }] }, 'already_used'],
+      [{ welcomeBonusRedemptions: [{ id: 'welcome-1' }] }, 'already_used'],
+    ]
+
+    for (const [patch, reason] of cases) {
+      mocks.prisma.user.findUnique.mockResolvedValueOnce({ ...newTelegramUser, ...patch })
+      expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason })
+    }
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce(null)
+    expect(await grantWelcomeTrial({ userId: 'missing', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'not_found' })
+
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('refuses unverified email and pending Telegram e-mails', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValueOnce({
+      ...newTelegramUser,
+      telegramId: null,
+      email: 'person@example.com',
+      emailVerifiedAt: null,
+    })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'untrusted' })
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce({
+      ...newTelegramUser,
+      telegramId: null,
+      email: 'tg_1@pending.invalid',
+      emailVerifiedAt: now,
+    })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'untrusted' })
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce({
+      ...newTelegramUser,
+      telegramId: null,
+      email: 'person@example.com',
+      emailVerifiedAt: now,
+    })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toMatchObject({ status: 'granted' })
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks Remnashop for Telegram users and retries after a failed check', async () => {
+    const unchecked = { ...newTelegramUser, remnashopSyncedAt: null }
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce(unchecked)
+    mocks.findRemnashopUserByTelegramId.mockResolvedValueOnce({ id: 5, telegram_id: '1001' })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toEqual({ status: 'ineligible', reason: 'existing_customer' })
+    expect(mocks.findRemnashopUserByTelegramId).toHaveBeenLastCalledWith(BigInt(1001))
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce(unchecked)
+    mocks.findRemnashopUserByTelegramId.mockRejectedValueOnce(new Error('remnashop down'))
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toEqual({ status: 'ineligible', reason: 'check_failed' })
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled()
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+
+    mocks.prisma.user.findUnique.mockResolvedValueOnce(unchecked)
+    mocks.findRemnashopUserByTelegramId.mockResolvedValueOnce(null)
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ status: 'granted' })
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { remnashopSyncedAt: now },
+    })
+  })
+
+  it('treats a concurrent duplicate as already used', async () => {
+    mocks.prisma.$transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' })
+    )
+
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'MINIAPP' }, now)).toEqual({ status: 'ineligible', reason: 'already_used' })
+    expect(mocks.provisionPaymentSubscription).not.toHaveBeenCalled()
+  })
+
+  it('skips accounts older than maxAccountAgeDays', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...newTelegramUser,
+      createdAt: new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000),
+    })
+
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT', maxAccountAgeDays: AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS }, now))
+      .toEqual({ status: 'ineligible', reason: 'too_old' })
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'ADMIN' }, now)).toMatchObject({ status: 'granted' })
+  })
+
+  it('marks provisioning failures and reports provisioning', async () => {
+    mocks.provisionPaymentSubscription.mockRejectedValueOnce(new Error('remnawave unavailable'))
+
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'provisioning', paymentId: 'payment-1' })
+    expect(mocks.prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: 'payment-1' },
+      data: { provisioningError: 'remnawave unavailable' },
+    })
+  })
+})
+
+describe('welcome trial texts', () => {
+  it('pluralizes days', () => {
+    expect([1, 2, 3, 5, 11, 21, 22].map(pluralDays)).toEqual(['1 день', '2 дня', '3 дня', '5 дней', '11 дней', '21 день', '22 дня'])
+    expect([12, 14, 111, 112].map(pluralDays)).toEqual(['12 дней', '14 дней', '111 дней', '112 дней'])
+  })
+
+  it('builds the ready message', () => {
+    expect(welcomeTrialReadyText(3)).toEqual({
+      title: 'VPN готов на 3 дня',
+      body: 'Подключите за минуту: установите приложение, добавьте подписку и включите VPN.',
+    })
+  })
+})
+
+describe('notifyWelcomeTrialReady', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
+  })
+
+  it('sends an in-app and e-mail message about the granted trial', async () => {
+    await notifyWelcomeTrialReady('user-1', { status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 })
+
+    expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user-1',
+      type: 'BONUS_GRANTED',
+      dedupeKey: 'onboarding:trial-ready:payment-1',
+      title: 'VPN готов на 3 дня',
+      body: 'Подключите за минуту: установите приложение, добавьте подписку и включите VPN.',
+      actionHref: '/dashboard/subscription',
+      actionLabel: 'Подключить',
+      emailSubject: 'VPN готов на 3 дня',
+      emailText: expect.stringContaining('/dashboard/subscription'),
+      emailHtml: expect.stringContaining('/dashboard/subscription'),
+    }))
+    expect(mocks.prisma.payment.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('reads the trial length from the payment while provisioning is pending', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({ plan: { durationDays: 5 } })
+
+    await notifyWelcomeTrialReady('user-1', { status: 'provisioning', paymentId: 'payment-2' })
+
+    expect(mocks.prisma.payment.findUnique).toHaveBeenCalledWith({
+      where: { id: 'payment-2' },
+      select: { plan: { select: { durationDays: true } } },
+    })
+    expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
+      dedupeKey: 'onboarding:trial-ready:payment-2',
+      title: 'VPN готов на 5 дней',
+    }))
+  })
+})
