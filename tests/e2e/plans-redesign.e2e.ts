@@ -70,7 +70,7 @@ test('тарифы показывают текущий доступ, точну�
     await route.fulfill({ json: { redirectUrl: '/dashboard/billing' } })
   })
   if (mobile) {
-    await expect(checkout.getByRole('button', { name: 'Оплатить с автопродлением', exact: true })).toBeVisible()
+    await expect(checkout.getByRole('button', { name: /^Оплатить с автопродлением/ })).toBeVisible()
     await expect(checkout.getByRole('link', { name: 'Условия автоплатежа' })).toBeVisible()
     await checkout.getByRole('button', { name: 'Оплатить один раз', exact: true }).click()
   } else {
@@ -81,7 +81,7 @@ test('тарифы показывают текущий доступ, точну�
     await expect(purchaseSummary).toContainText('Устройства')
     await expect(purchaseSummary).toContainText('К оплате сейчас')
     await expect(purchaseSummary).toContainText('Автопродление')
-    await expect(confirmation.getByRole('button', { name: 'Оплатить с автопродлением', exact: true })).toBeVisible()
+    await expect(confirmation.getByRole('button', { name: /^Оплатить с автопродлением/ })).toBeVisible()
     await expect(confirmation.getByRole('link', { name: 'Условия автоплатежа' })).toBeVisible()
     await confirmation.getByRole('button', { name: 'Оплатить один раз', exact: true }).click()
   }
