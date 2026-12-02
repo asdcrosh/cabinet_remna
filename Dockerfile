@@ -40,6 +40,7 @@ RUN ./node_modules/.bin/esbuild \
   scripts/node-provisioning-worker.ts \
   scripts/verify-node-provisioning-traffic.ts \
   scripts/cleanup-retention.ts \
+  scripts/onboarding-backfill-trials.ts \
   scripts/bootstrap-superuser.ts \
   prisma/seed.ts \
   --bundle \

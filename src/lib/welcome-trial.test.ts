@@ -340,6 +340,35 @@ describe('notifyWelcomeTrialReady', () => {
   })
 })
 
+describe('notifyWelcomeTrialReady with Telegram', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.notifyUser.mockResolvedValue({ telegram: 'sent', email: 'sent' })
+  })
+
+  it('adds a Telegram message with a connect button on request', async () => {
+    await notifyWelcomeTrialReady(
+      'user-1',
+      { status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 },
+      { telegram: true }
+    )
+
+    expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
+      dedupeKey: 'onboarding:trial-ready:payment-1',
+      telegramText: 'VPN готов на 3 дня\n\nПодключите за минуту: установите приложение, добавьте подписку и включите VPN.',
+      telegramBotButtons: [{ label: '🔌 Подключить', data: 'avp:connect' }],
+    }))
+  })
+
+  it('stays without Telegram by default', async () => {
+    await notifyWelcomeTrialReady('user-1', { status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 3 })
+
+    const input = mocks.notifyUser.mock.calls.at(-1)![0]
+    expect(input.telegramText).toBeUndefined()
+    expect(input.telegramBotButtons).toBeUndefined()
+  })
+})
+
 describe('grantWelcomeTrialOnLogin', () => {
   beforeEach(() => {
     vi.clearAllMocks()

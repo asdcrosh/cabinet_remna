@@ -248,7 +248,12 @@ export async function welcomeTrialDurationDays(result: IssuedWelcomeTrial) {
 }
 
 // Сообщение на сайте и в письме после автоматической выдачи пробного.
-export async function notifyWelcomeTrialReady(userId: string, result: IssuedWelcomeTrial) {
+// С { telegram: true } дублируется в Telegram с кнопкой «Подключить».
+export async function notifyWelcomeTrialReady(
+  userId: string,
+  result: IssuedWelcomeTrial,
+  options: { telegram?: boolean } = {}
+) {
   const durationDays = await welcomeTrialDurationDays(result)
   if (!durationDays) return
 
@@ -262,6 +267,12 @@ export async function notifyWelcomeTrialReady(userId: string, result: IssuedWelc
     body,
     actionHref: SUBSCRIPTION_PATH,
     actionLabel: 'Подключить',
+    ...(options.telegram
+      ? {
+          telegramText: `${title}\n\n${body}`,
+          telegramBotButtons: [{ label: '🔌 Подключить', data: 'avp:connect' }],
+        }
+      : {}),
     emailSubject: title,
     emailText: `${body}\n\nПодключить: ${ctaUrl}`,
     emailHtml: renderActionEmail({
