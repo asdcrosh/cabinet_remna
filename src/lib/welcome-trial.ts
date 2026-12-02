@@ -277,18 +277,29 @@ export async function notifyWelcomeTrialReady(userId: string, result: IssuedWelc
   })
 }
 
-// Автовыдача при входе на сайт (подтверждение email, новый пользователь Яндекса).
-// Возвращает true, если пробный выдан. Сбой выдачи или уведомления не ломает вход.
-export async function grantWelcomeTrialOnLogin(userId: string, logEvent: string) {
-  let granted = false
+// Автовыдача при входе: сайт (подтверждение email, новый пользователь Яндекса),
+// /start в боте и мини-приложение. null — пробный не выдан; иначе notice —
+// текст «VPN готов» для экрана, где человек окажется после входа.
+// Сбой выдачи или уведомления не ломает вход.
+export async function grantWelcomeTrialOnLogin(
+  userId: string,
+  channel: PurchaseChannel,
+  logEvent: string
+): Promise<{ notice?: string } | null> {
+  let issued: { notice?: string } | null = null
   try {
     const trial = await grantWelcomeTrial({
       userId,
-      channel: 'WEB',
+      channel,
       maxAccountAgeDays: AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
     })
-    if (trial.status === 'ineligible') return false
-    granted = true
+    if (trial.status === 'ineligible') return null
+    issued = {}
+    const durationDays = await welcomeTrialDurationDays(trial)
+    if (durationDays) {
+      const { title, body } = welcomeTrialReadyText(durationDays)
+      issued.notice = `${title}. ${body}`
+    }
     await notifyWelcomeTrialReady(userId, trial)
   } catch (error) {
     logWarn(logEvent, {
@@ -296,5 +307,5 @@ export async function grantWelcomeTrialOnLogin(userId: string, logEvent: string)
       message: error instanceof Error ? error.message : 'unknown error',
     })
   }
-  return granted
+  return issued
 }

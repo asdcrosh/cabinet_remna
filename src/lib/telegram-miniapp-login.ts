@@ -1,6 +1,6 @@
 import { captureChannelReferral } from '@/lib/miniapp/channel-referrals'
 import { jsonResponse } from '@/lib/json-response'
-import type { User } from '@prisma/client'
+import { Prisma, type User } from '@prisma/client'
 import { randomBytes } from 'node:crypto'
 import { hash } from 'bcryptjs'
 import { prisma } from '@/lib/prisma'
@@ -18,7 +18,7 @@ import { createAdminNotification } from '@/lib/admin-notifications'
 import { resolveTelegramIdentity } from '@/lib/identity-resolver'
 import { writeAuditLog } from '@/lib/audit-log'
 import { recordIdentityConflict } from '@/lib/identity-conflicts'
-import { grantTelegramWelcomeTrial } from '@/lib/telegram-welcome-trial'
+import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 
 export async function authenticateTelegramMiniApp(req: Request, options: { botToken?: string; isolatedBot?: boolean } = {}) {
   try {
@@ -92,7 +92,7 @@ export async function authenticateTelegramMiniApp(req: Request, options: { botTo
 
   // Пробный выдаёт только мини-приложение нашего бота, не вход через кабинет старого бота.
   const trial = options.isolatedBot
-    ? await grantTelegramWelcomeTrial(sessionUser.id, 'MINIAPP', 'auth.telegram_miniapp.welcome_trial_failed')
+    ? await grantWelcomeTrialOnLogin(sessionUser.id, 'MINIAPP', 'auth.telegram_miniapp.welcome_trial_failed')
     : null
   const response = jsonResponse({
     ok: true,
@@ -185,29 +185,63 @@ export async function upsertTelegramUser(
     if (!user && identity.action === 'use_existing') {
       user = await prisma.user.findUnique({ where: { id: identity.user.id } })
     }
+    const updateExisting = async (existing: User) => {
+      const updated = await prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          telegramId: telegram.id,
+          telegramUsername: telegram.username,
+          telegramLinkedAt: existing.telegramId === telegram.id ? existing.telegramLinkedAt ?? new Date() : new Date(),
+          name: existing.name ?? telegram.name,
+          lastLoginAt: new Date(),
+          remnashopUserId: existing.remnashopUserId ?? remnashopUser?.id,
+          remnashopSyncedAt: remnashopUser ? new Date() : existing.remnashopSyncedAt,
+          emailVerifiedAt: existing.emailVerifiedAt ?? (remnashopUser?.is_email_verified ? new Date() : null),
+          ...(remnashopUser?.user_remna_id && !existing.remnawaveUuid
+            ? { remnawaveUuid: remnashopUser.user_remna_id }
+            : {}),
+        },
+      })
+      logInfo('auth.telegram_miniapp.user_updated', {
+        userId: updated.id,
+        telegramId: telegram.id,
+      })
+      return updated
+    }
     if (!user) {
       const pendingEmail = `telegram-${telegram.id.toString()}@pending.invalid`
       const remnashopEmailAvailable = remnashopEmail
         ? !(await prisma.user.findUnique({ where: { email: remnashopEmail }, select: { id: true } }))
         : false
       const emailForNewUser = remnashopEmailAvailable && remnashopEmail ? remnashopEmail : pendingEmail
-      user = await prisma.user.create({
-        data: {
-          email: emailForNewUser,
-          passwordHash: await hash(randomBytes(48).toString('base64url'), 12),
-          name: telegram.name,
-          role: 'USER',
-          referralCode: await generateUniqueReferralCode(),
-          telegramId: telegram.id,
-          telegramUsername: telegram.username,
-          telegramLinkedAt: new Date(),
-          lastLoginAt: new Date(),
-          remnashopUserId: remnashopUser?.id,
-          remnashopSyncedAt: remnashopUser ? new Date() : null,
-          emailVerifiedAt: remnashopEmailAvailable && remnashopUser?.is_email_verified ? new Date() : null,
-          ...(remnashopUser?.user_remna_id ? { remnawaveUuid: remnashopUser.user_remna_id } : {}),
-        },
-      })
+      try {
+        user = await prisma.user.create({
+          data: {
+            email: emailForNewUser,
+            passwordHash: await hash(randomBytes(48).toString('base64url'), 12),
+            name: telegram.name,
+            role: 'USER',
+            referralCode: await generateUniqueReferralCode(),
+            telegramId: telegram.id,
+            telegramUsername: telegram.username,
+            telegramLinkedAt: new Date(),
+            lastLoginAt: new Date(),
+            remnashopUserId: remnashopUser?.id,
+            remnashopSyncedAt: remnashopUser ? new Date() : null,
+            emailVerifiedAt: remnashopEmailAvailable && remnashopUser?.is_email_verified ? new Date() : null,
+            ...(remnashopUser?.user_remna_id ? { remnawaveUuid: remnashopUser.user_remna_id } : {}),
+          },
+        })
+      } catch (error) {
+        // Первый /start в боте и открытие мини-приложения могут создавать аккаунт одновременно:
+        // проигравший берёт уже созданного пользователя и обновляет его.
+        const raced = isTelegramIdConflict(error)
+          ? await prisma.user.findUnique({ where: { telegramId: telegram.id } })
+          : null
+        if (!raced) throw error
+        logInfo('auth.telegram_miniapp.user_create_raced', { userId: raced.id, telegramId: telegram.id })
+        return await updateExisting(raced)
+      }
       if (options.isolatedBot) {
         await captureChannelReferral(user.id, telegram.id, options.referralCode).catch(() => {
           logWarn('auth.telegram_miniapp.referral_capture_failed', { telegramId: telegram.id.toString() })
@@ -240,26 +274,7 @@ export async function upsertTelegramUser(
         request: options.request,
       })
     } else {
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          telegramId: telegram.id,
-          telegramUsername: telegram.username,
-          telegramLinkedAt: user.telegramId === telegram.id ? user.telegramLinkedAt ?? new Date() : new Date(),
-          name: user.name ?? telegram.name,
-          lastLoginAt: new Date(),
-          remnashopUserId: user.remnashopUserId ?? remnashopUser?.id,
-          remnashopSyncedAt: remnashopUser ? new Date() : user.remnashopSyncedAt,
-          emailVerifiedAt: user.emailVerifiedAt ?? (remnashopUser?.is_email_verified ? new Date() : null),
-          ...(remnashopUser?.user_remna_id && !user.remnawaveUuid
-            ? { remnawaveUuid: remnashopUser.user_remna_id }
-            : {}),
-        },
-      })
-      logInfo('auth.telegram_miniapp.user_updated', {
-        userId: user.id,
-        telegramId: telegram.id,
-      })
+      user = await updateExisting(user)
     }
   } catch (error) {
     logError('auth.telegram_miniapp.user_upsert_failed', error, {
@@ -281,6 +296,11 @@ async function findTelegramRemnashopUser(telegramId: bigint) {
     })
     return null
   }
+}
+
+function isTelegramIdConflict(error: unknown) {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false
+  return Array.isArray(error.meta?.target) && error.meta.target.map(String).includes('telegramId')
 }
 
 function isMiniAppAutoMergeEnabled() {

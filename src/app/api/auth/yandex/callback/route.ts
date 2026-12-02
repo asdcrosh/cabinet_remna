@@ -74,7 +74,7 @@ export async function GET(req: Request) {
     })
 
     // Новый пользователь Яндекса уже с подтверждённым email: выдаём пробный сразу.
-    const trialGranted = created && await grantWelcomeTrialOnLogin(user.id, 'auth.yandex.welcome_trial_failed')
+    const trialGranted = created && Boolean(await grantWelcomeTrialOnLogin(user.id, 'WEB', 'auth.yandex.welcome_trial_failed'))
     const response = NextResponse.redirect(
       trialGranted && next === '/dashboard' ? new URL('/dashboard/subscription', baseUrl) : successUrl
     )

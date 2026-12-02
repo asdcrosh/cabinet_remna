@@ -39,7 +39,7 @@ export async function GET(req: Request) {
     })
   }
 
-  const trialGranted = await grantWelcomeTrialOnLogin(result.userId, 'auth.verify_email.welcome_trial_failed')
+  const trialGranted = Boolean(await grantWelcomeTrialOnLogin(result.userId, 'WEB', 'auth.verify_email.welcome_trial_failed'))
 
   const loginUrl = new URL('/login', appUrl)
   loginUrl.searchParams.set('verified', '1')

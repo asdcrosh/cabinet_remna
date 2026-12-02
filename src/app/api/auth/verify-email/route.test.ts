@@ -31,16 +31,16 @@ describe('GET /api/auth/verify-email', () => {
   })
 
   it('grants a welcome trial to a new account and sends it to the subscription page', async () => {
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(true)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
 
     const response = await verify()
 
-    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('user-1', 'auth.verify_email.welcome_trial_failed')
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('user-1', 'WEB', 'auth.verify_email.welcome_trial_failed')
     expect(locationPath(response)).toBe('/login?verified=1&next=%2Fdashboard%2Fsubscription')
   })
 
   it('keeps an explicit next path after granting a trial', async () => {
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(true)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
 
     const response = await verify('token=token-1&next=%2Fdashboard%2Fplans')
 
@@ -48,7 +48,7 @@ describe('GET /api/auth/verify-email', () => {
   })
 
   it('logs in normally when no trial was granted', async () => {
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(false)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
 
     const response = await verify()
 

@@ -26,7 +26,7 @@ import { buildSupportAttachment, SUPPORT_ATTACHMENT_MAX_SIZE, SupportAttachmentE
 import { disableAutoRenewal } from '@/lib/auto-renewal'
 import { logWarn } from '@/lib/logger'
 import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
-import { grantTelegramWelcomeTrial } from '@/lib/telegram-welcome-trial'
+import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 
 const user = z.object({ id: z.number().int().positive().safe(), username: z.string().max(64).optional(),
   first_name: z.string().max(256).optional(), last_name: z.string().max(256).optional() })
@@ -822,7 +822,7 @@ async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: s
         username: from.username?.trim() || null,
         name: [from.first_name, from.last_name].filter(Boolean).join(' ').trim() || from.username || null,
       }, { isolatedBot: true, referralCode })
-    return await grantTelegramWelcomeTrial(account.id, 'BOT', 'bot.start.welcome_trial_failed')
+    return await grantWelcomeTrialOnLogin(account.id, 'BOT', 'bot.start.welcome_trial_failed')
   } catch (error) {
     logWarn('bot.start.welcome_trial_failed', {
       telegramId: from.id,

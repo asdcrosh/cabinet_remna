@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -5,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   verifyInitData: vi.fn(), findRemnashopUser: vi.fn(), syncLinked: vi.fn(),
   resolveIdentity: vi.fn(), findSessionUser: vi.fn(), captureReferral: vi.fn(),
   adminNotify: vi.fn(), audit: vi.fn(), logWarn: vi.fn(),
-  grantWelcomeTrial: vi.fn(), notifyWelcomeTrialReady: vi.fn(),
+  grantWelcomeTrialOnLogin: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: {
@@ -31,11 +32,7 @@ vi.mock('@/lib/audit-log', () => ({ writeAuditLog: mocks.audit }))
 vi.mock('@/lib/identity-conflicts', () => ({ recordIdentityConflict: vi.fn() }))
 vi.mock('@/lib/miniapp/channel-referrals', () => ({ captureChannelReferral: mocks.captureReferral }))
 vi.mock('bcryptjs', () => ({ hash: vi.fn(async () => 'hashed') }))
-vi.mock('@/lib/welcome-trial', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/welcome-trial')>(),
-  grantWelcomeTrial: mocks.grantWelcomeTrial,
-  notifyWelcomeTrialReady: mocks.notifyWelcomeTrialReady,
-}))
+vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 
 import { authenticateTelegramMiniApp, upsertTelegramUser } from './telegram-miniapp-login'
 
@@ -61,8 +58,7 @@ beforeEach(() => {
   mocks.verifyInitData.mockReturnValue(telegram)
   mocks.syncLinked.mockResolvedValue(undefined)
   mocks.findSessionUser.mockResolvedValue(createdUser)
-  mocks.grantWelcomeTrial.mockResolvedValue({ status: 'ineligible', reason: 'existing_customer' })
-  mocks.notifyWelcomeTrialReady.mockResolvedValue(undefined)
+  mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
 })
 
 describe('upsertTelegramUser', () => {
@@ -92,20 +88,40 @@ describe('upsertTelegramUser', () => {
     expect(mocks.updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'user-1' } }))
     expect(user.id).toBe('user-1')
   })
+
+  it('при одновременном создании из бота и мини-приложения берёт уже созданного пользователя', async () => {
+    mocks.createUser.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique constraint failed',
+      { code: 'P2002', clientVersion: 'test', meta: { target: ['telegramId'] } }))
+    mocks.findUser.mockImplementation(async ({ where }) => where.telegramId === 777n ? createdUser : null)
+
+    const user = await upsertTelegramUser(telegram, { isolatedBot: true, referralCode: 'ABC123' })
+
+    expect(mocks.findUser).toHaveBeenCalledWith({ where: { telegramId: 777n } })
+    expect(mocks.updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'user-1' } }))
+    expect(mocks.captureReferral).not.toHaveBeenCalled()
+    expect(mocks.adminNotify).not.toHaveBeenCalled()
+    expect(user.id).toBe('user-1')
+  })
+
+  it('другие ошибки создания не скрываются', async () => {
+    mocks.createUser.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique constraint failed',
+      { code: 'P2002', clientVersion: 'test', meta: { target: ['referralCode'] } }))
+
+    await expect(upsertTelegramUser(telegram, { isolatedBot: true })).rejects.toThrow('Unique constraint failed')
+    expect(mocks.updateUser).not.toHaveBeenCalled()
+  })
 })
 
 describe('вход в мини-приложение', () => {
   it('выдаёт пробный новому пользователю и сообщает об этом в ответе', async () => {
-    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'granted', paymentId: 'pay-1', planName: 'Пробный', durationDays: 3 })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов на 3 дня. Подключите за минуту.' })
 
     const response = await authenticateTelegramMiniApp(loginRequest(), { botToken: 'token', isolatedBot: true })
     const body = await response.json()
 
-    expect(mocks.grantWelcomeTrial).toHaveBeenCalledWith({ userId: 'user-1', channel: 'MINIAPP', maxAccountAgeDays: 7 })
-    expect(mocks.notifyWelcomeTrialReady).toHaveBeenCalledWith('user-1',
-      { status: 'granted', paymentId: 'pay-1', planName: 'Пробный', durationDays: 3 })
-    expect(body).toEqual(expect.objectContaining({ ok: true, trialGranted: true }))
-    expect(body.trialNotice).toContain('VPN готов на 3 дня')
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('user-1', 'MINIAPP', 'auth.telegram_miniapp.welcome_trial_failed')
+    expect(body).toEqual(expect.objectContaining({ ok: true, trialGranted: true,
+      trialNotice: 'VPN готов на 3 дня. Подключите за минуту.' }))
   })
 
   it('без пробного вход проходит как раньше', async () => {
@@ -114,26 +130,13 @@ describe('вход в мини-приложение', () => {
 
     expect(body).toEqual(expect.objectContaining({ ok: true, trialGranted: false }))
     expect(body.trialNotice).toBeUndefined()
-    expect(mocks.notifyWelcomeTrialReady).not.toHaveBeenCalled()
-  })
-
-  it('сбой выдачи не ломает вход', async () => {
-    mocks.grantWelcomeTrial.mockRejectedValue(new Error('db down'))
-
-    const response = await authenticateTelegramMiniApp(loginRequest(), { botToken: 'token', isolatedBot: true })
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(body).toEqual(expect.objectContaining({ ok: true, trialGranted: false }))
-    expect(mocks.logWarn).toHaveBeenCalledWith('auth.telegram_miniapp.welcome_trial_failed',
-      expect.objectContaining({ userId: 'user-1', message: 'db down' }))
   })
 
   it('вход через кабинет старого бота пробный не выдаёт', async () => {
     const response = await authenticateTelegramMiniApp(loginRequest())
     const body = await response.json()
 
-    expect(mocks.grantWelcomeTrial).not.toHaveBeenCalled()
+    expect(mocks.grantWelcomeTrialOnLogin).not.toHaveBeenCalled()
     expect(body).toEqual(expect.objectContaining({ ok: true, trialGranted: false }))
   })
 })

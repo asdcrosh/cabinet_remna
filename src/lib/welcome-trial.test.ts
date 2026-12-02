@@ -358,7 +358,9 @@ describe('grantWelcomeTrialOnLogin', () => {
   })
 
   it('grants on the web channel for new accounts and sends the ready notice', async () => {
-    expect(await grantWelcomeTrialOnLogin('user-1', 'auth.test.welcome_trial_failed')).toBe(true)
+    expect(await grantWelcomeTrialOnLogin('user-1', 'WEB', 'auth.test.welcome_trial_failed')).toEqual({
+      notice: 'VPN готов на 3 дня. Подключите за минуту: установите приложение, добавьте подписку и включите VPN.',
+    })
 
     expect(mocks.tx.payment.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ purchaseChannel: 'WEB' }),
@@ -375,7 +377,7 @@ describe('grantWelcomeTrialOnLogin', () => {
       createdAt: new Date(Date.now() - (AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS + 1) * 24 * 60 * 60 * 1000),
     })
 
-    expect(await grantWelcomeTrialOnLogin('user-1', 'auth.test.welcome_trial_failed')).toBe(false)
+    expect(await grantWelcomeTrialOnLogin('user-1', 'WEB', 'auth.test.welcome_trial_failed')).toBeNull()
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
     expect(mocks.notifyUser).not.toHaveBeenCalled()
   })
@@ -383,7 +385,7 @@ describe('grantWelcomeTrialOnLogin', () => {
   it('logs a failed grant under the given event and does not throw', async () => {
     mocks.prisma.welcomeBonusSetting.findUnique.mockRejectedValue(new Error('database unavailable'))
 
-    expect(await grantWelcomeTrialOnLogin('user-1', 'auth.test.welcome_trial_failed')).toBe(false)
+    expect(await grantWelcomeTrialOnLogin('user-1', 'WEB', 'auth.test.welcome_trial_failed')).toBeNull()
     expect(mocks.logWarn).toHaveBeenCalledWith('auth.test.welcome_trial_failed', {
       userId: 'user-1',
       message: 'database unavailable',
@@ -393,10 +395,25 @@ describe('grantWelcomeTrialOnLogin', () => {
   it('still reports the trial as granted when the notice fails', async () => {
     mocks.notifyUser.mockRejectedValue(new Error('mail down'))
 
-    expect(await grantWelcomeTrialOnLogin('user-1', 'auth.test.welcome_trial_failed')).toBe(true)
+    expect(await grantWelcomeTrialOnLogin('user-1', 'WEB', 'auth.test.welcome_trial_failed')).toEqual({
+      notice: expect.stringContaining('VPN готов на 3 дня'),
+    })
     expect(mocks.logWarn).toHaveBeenCalledWith('auth.test.welcome_trial_failed', {
       userId: 'user-1',
       message: 'mail down',
+    })
+  })
+
+  it('records the Telegram channel and returns the notice for a delayed provisioning', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...newTelegramUser, createdAt: new Date() })
+    mocks.provisionPaymentSubscription.mockRejectedValue(new Error('panel down'))
+    mocks.prisma.payment.findUnique.mockResolvedValue({ plan: { durationDays: 3 } })
+
+    expect(await grantWelcomeTrialOnLogin('user-1', 'BOT', 'bot.start.welcome_trial_failed')).toEqual({
+      notice: expect.stringContaining('VPN готов на 3 дня'),
+    })
+    expect(mocks.tx.payment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ purchaseChannel: 'BOT' }),
     })
   })
 })

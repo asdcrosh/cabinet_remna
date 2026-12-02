@@ -100,7 +100,7 @@ describe('Yandex OAuth callback', () => {
     }))
     mocks.generateUniqueReferralCode.mockResolvedValue('REF123')
     mocks.grantReferralRewardForRegistration.mockResolvedValue({ granted: true })
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(false)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
   })
 
   it('rejects callbacks with invalid state before token exchange', async () => {
@@ -209,18 +209,18 @@ describe('Yandex OAuth callback', () => {
   it('grants a welcome trial to a new Yandex user and opens the subscription page', async () => {
     mockNewYandexUser()
     mocks.cookieValues.delete(YANDEX_OAUTH_NEXT_COOKIE)
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(true)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
 
     const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
 
     expect(locationPath(response)).toBe('/dashboard/subscription')
-    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('new-user', 'auth.yandex.welcome_trial_failed')
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('new-user', 'WEB', 'auth.yandex.welcome_trial_failed')
     expect(mocks.setSessionCookieOnResponse).toHaveBeenCalled()
   })
 
   it('keeps the requested page after granting a trial', async () => {
     mockNewYandexUser()
-    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(true)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
 
     const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
 

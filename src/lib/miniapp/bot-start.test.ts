@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   botCall: vi.fn(), findUser: vi.fn(), findFirstUser: vi.fn(), updateManyUser: vi.fn(), deleteDialogs: vi.fn(),
   gate: vi.fn(async () => null as { channelUrl: string; claimable: boolean } | null), claimReward: vi.fn(),
   findReferral: vi.fn(async () => null as { claimedAt: Date | null } | null),
-  upsertTelegramUser: vi.fn(), grantWelcomeTrial: vi.fn(), notifyWelcomeTrialReady: vi.fn(), logWarn: vi.fn(),
+  upsertTelegramUser: vi.fn(), grantWelcomeTrialOnLogin: vi.fn(), logWarn: vi.fn(),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall, downloadTelegramFile: vi.fn() }))
@@ -31,11 +31,7 @@ vi.mock('@/lib/distributed-lock', () => ({ withDistributedLock: vi.fn() }))
 vi.mock('@/lib/payment-checkout', () => ({ createPaymentForUser: vi.fn() }))
 vi.mock('@/lib/telegram-miniapp-login', () => ({ upsertTelegramUser: mocks.upsertTelegramUser }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn, logInfo: vi.fn(), logError: vi.fn() }))
-vi.mock('@/lib/welcome-trial', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/welcome-trial')>(),
-  grantWelcomeTrial: mocks.grantWelcomeTrial,
-  notifyWelcomeTrialReady: mocks.notifyWelcomeTrialReady,
-}))
+vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 
 import { handleMiniAppUpdate } from './bot'
 import { getBotScreen } from './bot-screens'
@@ -49,7 +45,7 @@ describe('Telegram /start в едином окне', () => {
     mocks.findFirstUser.mockResolvedValue(null) // якоря ещё нет
     mocks.updateManyUser.mockResolvedValue({ count: 1 })
     mocks.deleteDialogs.mockResolvedValue({ count: 0 })
-    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'ineligible', reason: 'already_used' })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
   })
 
   it('/start удаляет команду и показывает экран новым сообщением', async () => {
@@ -165,7 +161,7 @@ describe('Обязательная подписка на канал для пр�
 })
 
 describe('Пробный период на первом /start', () => {
-  const granted = { status: 'granted', paymentId: 'pay-1', planName: 'Пробный', durationDays: 3 }
+  const granted = { notice: 'VPN готов на 3 дня. Подключите за минуту: установите приложение, добавьте подписку и включите VPN.' }
   const start = (text: string, from: Record<string, unknown> = { id: 123 }) => handleMiniAppUpdate({ update_id: 20,
     message: { message_id: 60, from: from as { id: number }, chat: { id: 123, type: 'private' }, text } })
 
@@ -179,8 +175,7 @@ describe('Пробный период на первом /start', () => {
     mocks.deleteDialogs.mockResolvedValue({ count: 0 })
     mocks.gate.mockResolvedValue(null)
     mocks.upsertTelegramUser.mockResolvedValue({ id: 'account-new' })
-    mocks.grantWelcomeTrial.mockResolvedValue(granted)
-    mocks.notifyWelcomeTrialReady.mockResolvedValue(undefined)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(granted)
   })
 
   it('новому пользователю создаёт аккаунт, выдаёт пробный и открывает «Подключение»', async () => {
@@ -188,8 +183,7 @@ describe('Пробный период на первом /start', () => {
 
     expect(mocks.upsertTelegramUser).toHaveBeenCalledWith({ id: 123n, username: 'newbie', name: 'Иван Петров' },
       { isolatedBot: true, referralCode: 'ABC123' })
-    expect(mocks.grantWelcomeTrial).toHaveBeenCalledWith({ userId: 'account-new', channel: 'BOT', maxAccountAgeDays: 7 })
-    expect(mocks.notifyWelcomeTrialReady).toHaveBeenCalledWith('account-new', granted)
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('account-new', 'BOT', 'bot.start.welcome_trial_failed')
     expect(getBotScreen).toHaveBeenCalledWith(123, 'connect', expect.stringContaining('VPN готов на 3 дня'), 'ABC123')
     // Отдельное Telegram-сообщение не шлётся — экран уже показан.
     expect(mocks.botCall.mock.calls.filter(([method]) => method === 'sendRichMessage')).toHaveLength(1)
@@ -204,20 +198,19 @@ describe('Пробный период на первом /start', () => {
 
   it('существующий аккаунт не пересоздаётся, пробный проверяется для него', async () => {
     mocks.findUser.mockResolvedValue({ id: 'account-1' })
-    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'ineligible', reason: 'already_used' })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
     await start('/start')
 
     expect(mocks.upsertTelegramUser).not.toHaveBeenCalled()
-    expect(mocks.grantWelcomeTrial).toHaveBeenCalledWith({ userId: 'account-1', channel: 'BOT', maxAccountAgeDays: 7 })
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('account-1', 'BOT', 'bot.start.welcome_trial_failed')
     expect(getBotScreen).toHaveBeenCalledWith(123, 'home', undefined, undefined)
   })
 
   it('без пробного показывается обычный главный экран', async () => {
-    mocks.grantWelcomeTrial.mockResolvedValue({ status: 'ineligible', reason: 'existing_customer' })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
     await start('/start')
 
     expect(getBotScreen).toHaveBeenCalledWith(123, 'home', undefined, undefined)
-    expect(mocks.notifyWelcomeTrialReady).not.toHaveBeenCalled()
   })
 
   it('/start update и /start admt_… пробный не выдают', async () => {
@@ -225,13 +218,13 @@ describe('Пробный период на первом /start', () => {
     await start('/start admt_ticket1')
 
     expect(mocks.upsertTelegramUser).not.toHaveBeenCalled()
-    expect(mocks.grantWelcomeTrial).not.toHaveBeenCalled()
+    expect(mocks.grantWelcomeTrialOnLogin).not.toHaveBeenCalled()
   })
 
   it('другие команды пробный не выдают', async () => {
     await start('/plans')
 
-    expect(mocks.grantWelcomeTrial).not.toHaveBeenCalled()
+    expect(mocks.grantWelcomeTrialOnLogin).not.toHaveBeenCalled()
     expect(getBotScreen).toHaveBeenCalledWith(123, 'plans', undefined, undefined)
   })
 
