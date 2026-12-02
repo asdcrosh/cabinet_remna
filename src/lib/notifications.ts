@@ -38,6 +38,8 @@ type NotifyUserInput = {
   telegramActionLabel?: string
   telegramActionOpenInTelegram?: boolean
   telegramBotButton?: { label: string; data?: string; url?: string }
+  // Несколько кнопок, каждая отдельной строкой; приоритетнее telegramBotButton.
+  telegramBotButtons?: Array<{ label: string; data?: string; url?: string }>
   telegramImageFileId?: string
   emailSubject?: string
   emailText?: string
@@ -98,22 +100,27 @@ export async function notifyUser(input: NotifyUserInput) {
         send: async () => {
           // Кампания с кнопкой в раздел бота уходит rich-сообщением; при сбое
           // или выключенном миниапп-боте откатываемся на обычную отправку.
-          if (input.telegramBotButton) {
+          const botButtons = input.telegramBotButtons?.length
+            ? input.telegramBotButtons
+            : input.telegramBotButton ? [input.telegramBotButton] : []
+          if (botButtons.length) {
             const viaBot = await sendBroadcastBotMessage(Number(user.telegramId), {
               text: input.telegramText!,
               imageUrl: input.telegramImageUrl,
               imageFileId: input.telegramImageFileId,
-              button: input.telegramBotButton,
+              buttons: botButtons,
             })
             if (viaBot) return
           }
+          // Обычный бот умеет одну url-кнопку: берём первую ссылку из списка.
+          const fallbackUrlButton = botButtons.find((button) => button.url)
           await sendTelegramMessage({
             chatId: user.telegramId!,
             text: input.telegramText!,
             // sendPhoto принимает и file_id, поэтому фото из бота сохраняется и в откате.
             imageUrl: input.telegramImageUrl ?? input.telegramImageFileId,
-            actionUrl: input.telegramActionUrl,
-            actionLabel: input.telegramActionLabel,
+            actionUrl: input.telegramActionUrl ?? fallbackUrlButton?.url,
+            actionLabel: input.telegramActionUrl ? input.telegramActionLabel : fallbackUrlButton?.label ?? input.telegramActionLabel,
             actionOpenInTelegram: input.telegramActionOpenInTelegram,
           })
         },

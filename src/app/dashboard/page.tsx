@@ -17,6 +17,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { prisma } from '@/lib/prisma'
+import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 import { getCurrentUser } from '@/lib/auth/cookies'
 import { remnawave, RemnawaveError } from '@/lib/remnawave'
 import { StatusBadge } from '@/components/dashboard/status-badge'
@@ -79,6 +80,9 @@ export default async function DashboardHome() {
     logWarn('auth.dashboard.stale_session_redirect', { userId: session.uid })
     redirect('/login?next=/dashboard')
   }
+
+  // Первое подключение подтягиваем из панели в фоне: страница не ждёт.
+  void refreshUserVpnConnection(user.id).catch(() => {})
 
   const subRow = user.subscriptions[0] ?? null
   const onboardingState: DashboardOnboardingState = {

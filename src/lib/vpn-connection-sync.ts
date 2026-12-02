@@ -1,5 +1,5 @@
 import { prisma } from './prisma'
-import { remnawave, type UserResponse } from './remnawave'
+import { hasRemnawaveUserReference, remnawave, remnawaveUserReference, type UserResponse } from './remnawave'
 
 const DEFAULT_PAGE_SIZE = 100
 
@@ -25,6 +25,42 @@ function earliestDate(stored: Date | null, panel: Date | null) {
   if (!stored) return panel
   if (!panel) return stored
   return panel.getTime() < stored.getTime() ? panel : stored
+}
+
+// Общее правило записи: возвращает новые значения или null, если менять нечего.
+function nextConnectionTimes(
+  stored: { vpnFirstConnectedAt: Date | null; vpnLastOnlineAt: Date | null },
+  panelUser: Pick<UserResponse, 'userTraffic'>,
+) {
+  const panelTimes = parseConnectionTimes(panelUser)
+  const firstConnectedAt = earliestDate(stored.vpnFirstConnectedAt, panelTimes.firstConnectedAt)
+  const lastOnlineAt = panelTimes.lastOnlineAt
+  if (sameTime(stored.vpnFirstConnectedAt, firstConnectedAt) && sameTime(stored.vpnLastOnlineAt, lastOnlineAt)) return null
+  return { vpnFirstConnectedAt: firstConnectedAt, vpnLastOnlineAt: lastOnlineAt }
+}
+
+// Точечное обновление при открытии кабинета: только для тех, кто ещё не подключался.
+export async function refreshUserVpnConnection(userId: string, now: Date = new Date()): Promise<{ updated: boolean }> {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        remnawaveId: true,
+        remnawaveUuid: true,
+        remnawaveUsername: true,
+        vpnFirstConnectedAt: true,
+        vpnLastOnlineAt: true,
+      },
+    })
+    if (!user || user.vpnFirstConnectedAt || !hasRemnawaveUserReference(user)) return { updated: false }
+    const { response } = await remnawave.getUser(remnawaveUserReference(user))
+    const next = nextConnectionTimes(user, response)
+    if (!next) return { updated: false }
+    await prisma.user.update({ where: { id: userId }, data: { ...next, vpnConnectionSyncedAt: now } })
+    return { updated: true }
+  } catch {
+    return { updated: false }
+  }
 }
 
 export async function syncVpnConnections(options: {
@@ -68,22 +104,9 @@ export async function syncVpnConnections(options: {
       matched += 1
       matchedIds.add(cabinetUser.id)
 
-      const panelTimes = parseConnectionTimes(panelUser)
-      const firstConnectedAt = earliestDate(cabinetUser.vpnFirstConnectedAt, panelTimes.firstConnectedAt)
-      const lastOnlineAt = panelTimes.lastOnlineAt
-      if (
-        sameTime(cabinetUser.vpnFirstConnectedAt, firstConnectedAt) &&
-        sameTime(cabinetUser.vpnLastOnlineAt, lastOnlineAt)
-      ) {
-        continue
-      }
-      await prisma.user.update({
-        where: { id: cabinetUser.id },
-        data: {
-          vpnFirstConnectedAt: firstConnectedAt,
-          vpnLastOnlineAt: lastOnlineAt,
-        },
-      })
+      const next = nextConnectionTimes(cabinetUser, panelUser)
+      if (!next) continue
+      await prisma.user.update({ where: { id: cabinetUser.id }, data: next })
       updated += 1
     }
 
