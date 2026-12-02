@@ -189,6 +189,22 @@ describe('Пробный период на первом /start', () => {
     expect(mocks.botCall.mock.calls.filter(([method]) => method === 'sendRichMessage')).toHaveLength(1)
   })
 
+  it('«печатает…» показывается до создания аккаунта и выдачи пробного', async () => {
+    const order: string[] = []
+    mocks.botCall.mockImplementation(async (method: string) => {
+      order.push(method)
+      return method === 'sendRichMessage' || method === 'sendMessage' ? { message_id: 901 } : true
+    })
+    mocks.upsertTelegramUser.mockImplementation(async () => { order.push('upsert'); return { id: 'account-new' } })
+    mocks.grantWelcomeTrialOnLogin.mockImplementation(async () => { order.push('grant'); return granted })
+
+    await start('/start')
+
+    expect(order.slice(0, 4)).toEqual(['deleteMessage', 'sendChatAction', 'upsert', 'grant'])
+    expect(order.filter((method) => method === 'sendChatAction')).toHaveLength(1)
+    expect(order).toContain('sendRichMessage')
+  })
+
   it('диплинк на раздел после выдачи тоже открывает «Подключение»', async () => {
     await start('/start plans')
 

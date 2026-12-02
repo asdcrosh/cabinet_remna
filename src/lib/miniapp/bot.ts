@@ -783,6 +783,13 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       return
     }
   }
+  const richMessages = process.env.TELEGRAM_RICH_MESSAGES_ENABLED === 'true'
+  if (richMessages) {
+    // Команда убирается, экран открывается в едином окне бота. «Печатает…» — сразу,
+    // до создания аккаунта и выдачи пробного: первый /start может занять несколько секунд.
+    await miniAppBotCall('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {})
+    await miniAppBotCall('sendChatAction', { chat_id: message.chat.id, action: 'typing' }).catch(() => {})
+  }
   // Первый /start создаёт аккаунт и выдаёт пробный — вместо запрошенного экрана открывается «Подключение».
   const trial = command === '/start' && startPayload !== 'update' && !startPayload?.startsWith('admt_')
     ? await grantTrialOnBotStart(message.from, referral)
@@ -790,11 +797,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
   const screen = trial ? 'connect' : section
   const content = welcomeMessage(screen, referral)
   if (trial?.notice) content.text = `${trial.notice}\n\n${content.text}`
-  if (process.env.TELEGRAM_RICH_MESSAGES_ENABLED === 'true') {
-    // Команда убирается, экран открывается в едином окне бота.
-    // Пока экран собирается — анимация «печатает…».
-    await miniAppBotCall('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {})
-    await miniAppBotCall('sendChatAction', { chat_id: message.chat.id, action: 'typing' }).catch(() => {})
+  if (richMessages) {
     // Переход по ссылке из анонса в канале встречаем экраном новых возможностей.
     const html = command === '/start' && startPayload === 'update'
       ? buildWhatsNewScreen(await getBotScreenInput(message.from.id, 'home'))
