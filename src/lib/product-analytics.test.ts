@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ findMany: vi.fn(), userFindMany: vi.fn() }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: { payment: { findMany: mocks.findMany }, user: { findMany: mocks.userFindMany } } }))
 
-import { conversionPercent, getAutoRenewalCheckoutShare, getOnboardingFunnel } from './product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel } from './product-analytics'
 
 describe('conversionPercent', () => {
   it('считает конверсию с одним знаком после запятой', () => {
@@ -68,5 +68,67 @@ describe('getOnboardingFunnel', () => {
     expect(mocks.userFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { role: 'USER', createdAt: { gte: since, lte: now } },
     }))
+  })
+})
+
+describe('getAbandonedCheckoutSummary', () => {
+  it('считает брошенные, ответившие по причинам и вернувшиеся с оплатой', async () => {
+    const since = new Date('2026-11-01T00:00:00Z')
+    const now = new Date('2026-12-02T12:00:00Z')
+    mocks.findMany.mockReset()
+    mocks.findMany
+      .mockResolvedValueOnce([
+        { id: 'a', userId: 'u1', abandonedAt: new Date('2026-11-10T10:00:00Z'), abandonReason: 'EXPENSIVE' },
+        { id: 'b', userId: 'u2', abandonedAt: new Date('2026-11-12T10:00:00Z'), abandonReason: 'CHANGED_MIND' },
+        { id: 'c', userId: 'u3', abandonedAt: new Date('2026-11-15T10:00:00Z'), abandonReason: null },
+        { id: 'd', userId: 'u4', abandonedAt: new Date('2026-11-20T10:00:00Z'), abandonReason: null },
+        { id: 'e', userId: 'u2', abandonedAt: new Date('2026-11-25T10:00:00Z'), abandonReason: 'EXPENSIVE' },
+      ])
+      .mockResolvedValueOnce([
+        // u1: оплата позже отмены — вернулся
+        { userId: 'u1', paidAt: new Date('2026-11-11T10:00:00Z'), createdAt: new Date('2026-11-11T09:59:00Z') },
+        // u2: оплата между двумя отменами — вернулся только после первой
+        { userId: 'u2', paidAt: new Date('2026-11-13T10:00:00Z'), createdAt: new Date('2026-11-13T09:59:00Z') },
+        // u3: оплата раньше отмены — не считается
+        { userId: 'u3', paidAt: new Date('2026-11-01T10:00:00Z'), createdAt: new Date('2026-11-01T09:59:00Z') },
+        // u4: paidAt пустой, берём createdAt
+        { userId: 'u4', paidAt: null, createdAt: new Date('2026-11-21T10:00:00Z') },
+      ])
+
+    const result = await getAbandonedCheckoutSummary(since, now)
+
+    expect(result).toEqual({
+      abandoned: 5,
+      answered: 3,
+      reasons: [
+        { reason: 'EXPENSIVE', count: 2 },
+        { reason: 'NO_METHOD', count: 0 },
+        { reason: 'PAYMENT_ERROR', count: 0 },
+        { reason: 'CHANGED_MIND', count: 1 },
+      ],
+      recovered: 3,
+    })
+    // Только ручные оплаты тарифа: автосписания в выборку не попадают.
+    expect(mocks.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: {
+        status: 'CANCELED',
+        purchaseType: 'SUBSCRIPTION',
+        origin: 'MANUAL',
+        amountKopecks: { gt: 0 },
+        abandonedAt: { gte: since, lt: now },
+      },
+    }))
+  })
+
+  it('не делает второй запрос, если брошенных нет', async () => {
+    mocks.findMany.mockReset()
+    mocks.findMany.mockResolvedValueOnce([])
+
+    const result = await getAbandonedCheckoutSummary(new Date('2026-11-01T00:00:00Z'))
+
+    expect(result.abandoned).toBe(0)
+    expect(result.recovered).toBe(0)
+    expect(result.reasons).toHaveLength(4)
+    expect(mocks.findMany).toHaveBeenCalledTimes(1)
   })
 })
