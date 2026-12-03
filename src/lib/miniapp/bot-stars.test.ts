@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   settle: vi.fn(), refund: vi.fn(), getBotScreen: vi.fn(),
   findPayment: vi.fn(), updatePayment: vi.fn(),
   findFirstUser: vi.fn(), updateManyUser: vi.fn(),
+  retryScreen: vi.fn(), abandonReplyScreen: vi.fn(),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall }))
@@ -13,7 +14,8 @@ vi.mock('./config', () => ({ miniAppUrl: () => 'https://cabinet.example.test/min
 vi.mock('./stars', () => ({ starsEnabled: () => true }))
 vi.mock('./stars-payments', () => ({ answerStarsPreCheckout: vi.fn(), isOurStarsPayload: vi.fn(),
   refundStarsPayment: mocks.refund, settleStarsPayment: mocks.settle }))
-vi.mock('./bot-screens', () => ({ getBotScreen: mocks.getBotScreen, getBotPaymentScreen: mocks.paymentScreen }))
+vi.mock('./bot-screens', () => ({ getBotScreen: mocks.getBotScreen, getBotPaymentScreen: mocks.paymentScreen,
+  getBotRetryScreen: mocks.retryScreen, getBotAbandonReplyScreen: mocks.abandonReplyScreen }))
 vi.mock('./rich-screens', () => ({ botScreens: [],
   buildStarsInvoiceScreen: vi.fn(() => '<h3>⭐ Счёт на оплату</h3>') }))
 vi.mock('./channel-referrals', () => ({ claimChannelReward: vi.fn(), channelGate: vi.fn(async () => null) }))
@@ -58,6 +60,28 @@ describe('Telegram bot Stars checkout', () => {
     expect(mocks.checkout).toHaveBeenCalledWith(expect.any(Request), 'account-1', { telegramBot: true, channel: 'BOT' })
     expect(mocks.botCall).toHaveBeenCalledWith('sendInvoice', expect.objectContaining({
       chat_id: 123, currency: 'XTR', prices: [{ label: 'Стандарт 7 дн.', amount: 44 }],
+    }))
+  })
+
+  it('routes avp:retry:<id> to the retry screen', async () => {
+    mocks.retryScreen.mockResolvedValue('<h3>Повтор</h3>')
+    await handleMiniAppUpdate({ update_id: 3, callback_query: { id: 'callback-3', from: { id: 123 },
+      data: 'avp:retry:pay-1', message: { message_id: 3, chat: { id: 123, type: 'private' } } } })
+
+    expect(mocks.retryScreen).toHaveBeenCalledWith(123, 'pay-1')
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
+      chat_id: 123, message_id: 3, rich_message: { html: '<h3>Повтор</h3>' },
+    }))
+  })
+
+  it('routes avp:why:<id>:<code> to the reason reply, splitting at the last colon', async () => {
+    mocks.abandonReplyScreen.mockResolvedValue('<h3>Ответ</h3>')
+    await handleMiniAppUpdate({ update_id: 4, callback_query: { id: 'callback-4', from: { id: 123 },
+      data: 'avp:why:pay-1:exp', message: { message_id: 4, chat: { id: 123, type: 'private' } } } })
+
+    expect(mocks.abandonReplyScreen).toHaveBeenCalledWith(123, 'pay-1', 'exp')
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
+      chat_id: 123, message_id: 4, rich_message: { html: '<h3>Ответ</h3>' },
     }))
   })
 
