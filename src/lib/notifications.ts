@@ -495,7 +495,7 @@ export async function notifyPaymentCanceled(paymentId: string, reason = 'Пла�
   })
   if (!payment) return
 
-  if (isAbandonableCheckout(payment)) {
+  if (isAbandonableCheckout(payment) && !(await hasLaterSuccessfulPlanPayment(payment))) {
     // Момент брошенной оплаты фиксируем один раз: напоминание и аналитика считают от него.
     await prisma.payment.updateMany({
       where: { id: payment.id, abandonedAt: null },
@@ -525,6 +525,24 @@ export async function notifyPaymentCanceled(paymentId: string, reason = 'Пла�
     message: 'Уведомления об отмене платежа обработаны',
     dedupeKey: 'notification-payment-canceled',
   })
+}
+
+// Пользователь уже оплатил тариф позже этого заказа: отмена не означает брошенную оплату.
+async function hasLaterSuccessfulPlanPayment(payment: { userId: string; createdAt: Date }) {
+  const later = await prisma.payment.findFirst({
+    where: {
+      userId: payment.userId,
+      status: 'SUCCEEDED',
+      purchaseType: 'SUBSCRIPTION',
+      amountKopecks: { gt: 0 },
+      OR: [
+        { paidAt: { gte: payment.createdAt } },
+        { paidAt: null, createdAt: { gte: payment.createdAt } },
+      ],
+    },
+    select: { id: true },
+  })
+  return Boolean(later)
 }
 
 export type CanceledPayment = {
@@ -602,7 +620,9 @@ async function notifyAbandonedCheckout(payment: CanceledPayment) {
   const appUrl = getAppUrl()
   const title = 'Оплата не завершена'
   const devices = payment.deviceLimit != null ? `, ${pluralDevices(payment.deviceLimit)}` : ''
-  const body = `Заказ «${payment.plan?.name ?? 'выбранный тариф'}»${devices} сохранён — можно оплатить в один шаг. Что помешало?`
+  // В кабинете ответить на «Что помешало?» нечем — вопрос только в Telegram и письме.
+  const inAppBody = `Заказ «${payment.plan?.name ?? 'выбранный тариф'}»${devices} сохранён — можно оплатить в один шаг.`
+  const body = `${inAppBody} Что помешало?`
   const reasonLinks = ABANDON_REASON_BUTTONS.map(({ reason, label }) => ({
     label,
     url: `${appUrl}/dashboard/payments/feedback?payment=${encodeURIComponent(payment.id)}&reason=${ABANDON_REASON_CODES[reason]}`,
@@ -613,7 +633,7 @@ async function notifyAbandonedCheckout(payment: CanceledPayment) {
     type: 'PAYMENT_FAILED',
     dedupeKey: `payment-canceled:${payment.id}`,
     title,
-    body,
+    body: inAppBody,
     actionHref: retryPath,
     actionLabel: 'Оплатить заново',
     telegramText: [`<b>${title}</b>`, escapeTelegram(body)].join('\n'),
