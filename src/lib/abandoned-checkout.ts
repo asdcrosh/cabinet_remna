@@ -1,6 +1,7 @@
 import type { CheckoutAbandonReason, Prisma } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
 import { miniAppUrl } from '@/lib/miniapp/config'
+import { cheapestMonthlyPlan } from '@/lib/plan-monthly-price'
 import { prisma } from '@/lib/prisma'
 import { PromoCodeError, normalizePromoCode, validatePromoCodeForPlan } from '@/lib/promo-codes'
 import { readBundledWhitelistAddonSnapshot } from '@/lib/whitelist-addon'
@@ -118,4 +119,107 @@ export async function recordAbandonReason(
     data: { abandonReason: input.reason, abandonReasonAt: now },
   })
   return { ok: true }
+}
+
+const moscowDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' })
+const moscowTime = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Moscow',
+})
+
+// «3 декабря, 18:00» по Москве.
+function formatMoscowDateTime(value: Date) {
+  return `${moscowDay.format(value)}, ${moscowTime.format(value)}`
+}
+
+const TICKET_REPLY = 'Создали обращение, поддержка ответит здесь.'
+const TICKET_DEDUPE = 'abandon-ticket'
+
+function isUniqueViolation(error: unknown) {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002'
+}
+
+function readTicketId(details: Prisma.JsonValue | null | undefined) {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return undefined
+  return typeof details.ticketId === 'string' ? details.ticketId : undefined
+}
+
+// Одно обращение на платёж: сначала занимаем уникальный ключ события, затем создаём обращение.
+// Двойное нажатие упрётся в ключ и вернёт уже созданное обращение.
+async function ensureAbandonTicket(payment: NonNullable<Awaited<ReturnType<typeof findOwnAbandonedPayment>>>) {
+  const dedupeKey = `${payment.id}:${TICKET_DEDUPE}`
+  try {
+    await prisma.paymentEvent.create({
+      data: {
+        paymentId: payment.id,
+        stage: 'NOTIFICATION',
+        status: 'INFO',
+        source: 'abandoned-checkout',
+        message: 'Обращение по брошенной оплате',
+        dedupeKey,
+      },
+    })
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+    const existing = await prisma.paymentEvent.findUnique({ where: { dedupeKey }, select: { details: true } })
+    return readTicketId(existing?.details)
+  }
+
+  const plan = await prisma.plan.findUnique({ where: { id: payment.planId }, select: { name: true } })
+  const rubles = Math.round(payment.amountKopecks / 100).toLocaleString('ru-RU')
+  const text = `Ошибка при оплате. Тариф: ${plan?.name ?? 'не указан'}, устройств: ${payment.deviceLimit ?? 'по тарифу'}, `
+    + `сумма: ${rubles} ₽, время: ${formatMoscowDateTime(payment.abandonedAt ?? payment.createdAt)} (МСК), платёж: ${payment.id}.`
+  // Динамический импорт: support-bot тянет notifications, а те — этот модуль.
+  const { createTicketFromBot } = await import('@/lib/miniapp/support-bot')
+  try {
+    const result = await createTicketFromBot(payment.userId, 'payment', text, null, { skipRateLimit: true })
+    if (!result.ok || !result.ticketId) throw new Error(result.ok ? 'no ticket id' : result.error)
+    await prisma.paymentEvent.update({ where: { dedupeKey }, data: { details: { ticketId: result.ticketId } } })
+    return result.ticketId
+  } catch {
+    // Освобождаем ключ, чтобы можно было попробовать ещё раз.
+    try {
+      await prisma.paymentEvent.delete({ where: { dedupeKey } })
+    } catch {
+      // Ключ останется — повторное нажатие просто не создаст обращение.
+    }
+    return undefined
+  }
+}
+
+export type AbandonReasonReply =
+  | { ok: false; error: 'NOT_FOUND' }
+  | {
+    ok: true
+    text: string
+    ticketId?: string
+    cheapest?: { planId: string; name: string; monthlyRubles: number }
+  }
+
+// Общий ответ на «Что помешало?» для бота и сайта: записывает причину и возвращает текст ответа.
+export async function abandonReasonReply(
+  input: { userId: string; paymentId: string; reason: CheckoutAbandonReason },
+  now = new Date()
+): Promise<AbandonReasonReply> {
+  const recorded = await recordAbandonReason(input, now)
+  if (!recorded.ok) return recorded
+
+  if (input.reason === 'EXPENSIVE') {
+    const cheapest = await cheapestMonthlyPlan(input.userId)
+    if (!cheapest) return { ok: true, text: 'Посмотрите актуальные тарифы — есть варианты на разный срок.' }
+    return { ok: true, text: `Выгоднее всего — «${cheapest.name}»: ${cheapest.monthlyRubles} ₽/мес.`, cheapest }
+  }
+  if (input.reason === 'NO_METHOD') {
+    return {
+      ok: true,
+      text: 'Через ЮKassa можно оплатить картой, SberPay, через СБП и ЮMoney. Если ничего не подходит — напишите нам, подберём способ.',
+    }
+  }
+  if (input.reason === 'PAYMENT_ERROR') {
+    const payment = await findOwnAbandonedPayment(input.userId, input.paymentId)
+    const ticketId = payment ? await ensureAbandonTicket(payment) : undefined
+    return ticketId
+      ? { ok: true, text: TICKET_REPLY, ticketId }
+      : { ok: true, text: 'Не удалось создать обращение. Напишите нам в поддержку — разберёмся.' }
+  }
+  return { ok: true, text: 'Спасибо, что ответили. Больше не напомним об этом заказе.' }
 }

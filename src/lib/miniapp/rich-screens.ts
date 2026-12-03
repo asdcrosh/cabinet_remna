@@ -508,13 +508,14 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
-  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }) {
+  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }, devices?: number | null) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
   checkoutUrl.searchParams.set('tab', 'plans')
   checkoutUrl.searchParams.set('plan', plan.id)
   if (promo) checkoutUrl.searchParams.set('promo', promo.code)
+  if (devices != null) checkoutUrl.searchParams.set('devices', String(devices))
   const parts = [
     `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Способ оплаты</h3>`,
     `<h4>💎 ${escape(plan.name)}</h4>`,
@@ -549,6 +550,15 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
     parts.push(row(cb(label, promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`)))
   }
   parts.push('<hr><p>Бот и кабинет используют один аккаунт: оплата из любого места продлит ту же подписку.</p>', row(cb('💎 К тарифам', 'plans')))
+  return parts.join('')
+}
+
+// Ответ на «Что помешало?» и экран оплаты на сайте: короткий текст и кнопки (callback или ссылка).
+export function buildAbandonReplyScreen(input: RichScreenInput, reply: { text: string; buttons: Array<{ label: string; callback?: string; url?: string }> }) {
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>💳 Оплата</h3>', `<p>${escape(reply.text)}</p>`]
+  for (const button of reply.buttons) {
+    parts.push(row(button.url ? urlBtn(button.label, button.url) : cb(button.label, button.callback ?? 'plans')))
+  }
   return parts.join('')
 }
 

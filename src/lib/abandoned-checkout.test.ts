@@ -6,6 +6,12 @@ const mocks = vi.hoisted(() => ({
   promoFindUnique: vi.fn(),
   planFindUnique: vi.fn(),
   validatePromo: vi.fn(),
+  eventCreate: vi.fn(),
+  eventFind: vi.fn(),
+  eventUpdate: vi.fn(),
+  eventDelete: vi.fn(),
+  cheapest: vi.fn(),
+  createTicket: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -13,8 +19,13 @@ vi.mock('@/lib/prisma', () => ({
     payment: { findFirst: mocks.paymentFindFirst, update: mocks.paymentUpdate },
     promoCode: { findUnique: mocks.promoFindUnique },
     plan: { findUnique: mocks.planFindUnique },
+    paymentEvent: {
+      create: mocks.eventCreate, findUnique: mocks.eventFind, update: mocks.eventUpdate, delete: mocks.eventDelete,
+    },
   },
 }))
+vi.mock('@/lib/plan-monthly-price', () => ({ cheapestMonthlyPlan: mocks.cheapest }))
+vi.mock('@/lib/miniapp/support-bot', () => ({ createTicketFromBot: mocks.createTicket }))
 vi.mock('@/lib/app-url', () => ({ getAppUrl: () => 'https://app.test' }))
 vi.mock('@/lib/miniapp/config', () => ({ miniAppUrl: () => 'https://app.test/miniapp' }))
 vi.mock('@/lib/promo-codes', async (importOriginal) => ({
@@ -24,6 +35,7 @@ vi.mock('@/lib/promo-codes', async (importOriginal) => ({
 
 import { PromoCodeError } from '@/lib/promo-codes'
 import {
+  abandonReasonReply,
   ABANDON_REASON_CODES,
   buildRetryUrls,
   findOwnAbandonedPayment,
@@ -152,5 +164,93 @@ describe('buildRetryUrls', () => {
       web: 'https://app.test/dashboard/plans?plan=plan-1&devices=2&checkout=1',
       miniApp: 'https://app.test/miniapp?plan=plan-1&devices=2',
     })
+  })
+})
+
+describe('abandonReasonReply', () => {
+  const payment = {
+    ...manual, id: 'pay-1', userId: 'u1', planId: 'plan-1', deviceLimit: 3, amountKopecks: 99000,
+    abandonedAt: new Date('2026-12-03T15:00:00Z'), createdAt: new Date('2026-12-03T14:50:00Z'),
+  }
+  const input = (reason: Parameters<typeof abandonReasonReply>[0]['reason']) => ({ userId: 'u1', paymentId: 'pay-1', reason })
+
+  beforeEach(() => {
+    mocks.paymentFindFirst.mockResolvedValue(payment)
+    mocks.paymentUpdate.mockResolvedValue({})
+    mocks.planFindUnique.mockResolvedValue({ id: 'plan-1', name: 'Годовой' })
+    mocks.cheapest.mockResolvedValue({ planId: 'plan-9', name: 'Базовый', monthlyRubles: 199 })
+    mocks.eventCreate.mockResolvedValue({ id: 'ev-1' })
+    mocks.eventUpdate.mockResolvedValue({})
+    mocks.createTicket.mockResolvedValue({ ok: true, ticketId: 'ticket-1' })
+  })
+
+  it('records the reason and offers the cheapest plan for EXPENSIVE', async () => {
+    const reply = await abandonReasonReply(input('EXPENSIVE'))
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'pay-1' }, data: expect.objectContaining({ abandonReason: 'EXPENSIVE' }),
+    }))
+    expect(mocks.cheapest).toHaveBeenCalledWith('u1')
+    expect(reply).toMatchObject({
+      ok: true,
+      text: 'Выгоднее всего — «Базовый»: 199 ₽/мес.',
+      cheapest: { planId: 'plan-9', name: 'Базовый', monthlyRubles: 199 },
+    })
+  })
+
+  it('answers NO_METHOD with the payment methods text', async () => {
+    const reply = await abandonReasonReply(input('NO_METHOD'))
+    expect(reply).toMatchObject({
+      ok: true,
+      text: 'Через ЮKassa можно оплатить картой, SberPay, через СБП и ЮMoney. Если ничего не подходит — напишите нам, подберём способ.',
+    })
+    expect(mocks.createTicket).not.toHaveBeenCalled()
+  })
+
+  it('thanks the user for CHANGED_MIND', async () => {
+    const reply = await abandonReasonReply(input('CHANGED_MIND'))
+    expect(reply).toMatchObject({ ok: true, text: 'Спасибо, что ответили. Больше не напомним об этом заказе.' })
+    expect(mocks.paymentUpdate).toHaveBeenCalled()
+  })
+
+  it('creates one payment ticket for PAYMENT_ERROR with the exact text', async () => {
+    const reply = await abandonReasonReply(input('PAYMENT_ERROR'))
+    expect(mocks.eventCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      paymentId: 'pay-1', dedupeKey: 'pay-1:abandon-ticket',
+    }) })
+    expect(mocks.createTicket).toHaveBeenCalledTimes(1)
+    const [userId, category, text, attachment, options] = mocks.createTicket.mock.calls[0]!
+    expect(userId).toBe('u1')
+    expect(category).toBe('payment')
+    expect(attachment).toBeNull()
+    expect(options).toEqual({ skipRateLimit: true })
+    expect(text).toBe('Ошибка при оплате. Тариф: Годовой, устройств: 3, сумма: 990 ₽, время: 3 декабря, 18:00 (МСК), платёж: pay-1.')
+    expect(mocks.eventUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ details: { ticketId: 'ticket-1' } }) }))
+    expect(reply).toMatchObject({ ok: true, text: 'Создали обращение, поддержка ответит здесь.', ticketId: 'ticket-1' })
+  })
+
+  it('does not create a second ticket on a repeated tap', async () => {
+    mocks.eventCreate.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }))
+    mocks.eventFind.mockResolvedValue({ details: { ticketId: 'ticket-1' } })
+    const reply = await abandonReasonReply(input('PAYMENT_ERROR'))
+    expect(mocks.createTicket).not.toHaveBeenCalled()
+    expect(reply).toMatchObject({ ok: true, ticketId: 'ticket-1', text: 'Создали обращение, поддержка ответит здесь.' })
+  })
+
+  it('releases the claim when the ticket cannot be created', async () => {
+    mocks.createTicket.mockResolvedValue({ ok: false, error: 'x' })
+    const reply = await abandonReasonReply(input('PAYMENT_ERROR'))
+    expect(mocks.eventDelete).toHaveBeenCalledWith({ where: { dedupeKey: 'pay-1:abandon-ticket' } })
+    expect(reply).toMatchObject({ ok: true })
+    expect((reply as { ticketId?: string }).ticketId).toBeUndefined()
+  })
+
+  it('returns NOT_FOUND and writes nothing for a foreign payment', async () => {
+    mocks.paymentFindFirst.mockResolvedValue(null)
+    for (const reason of ['EXPENSIVE', 'NO_METHOD', 'PAYMENT_ERROR', 'CHANGED_MIND'] as const) {
+      await expect(abandonReasonReply(input(reason))).resolves.toEqual({ ok: false, error: 'NOT_FOUND' })
+    }
+    expect(mocks.paymentUpdate).not.toHaveBeenCalled()
+    expect(mocks.eventCreate).not.toHaveBeenCalled()
+    expect(mocks.createTicket).not.toHaveBeenCalled()
   })
 })
