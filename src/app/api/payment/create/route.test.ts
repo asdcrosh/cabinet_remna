@@ -76,7 +76,7 @@ vi.mock('@/lib/promo-codes', () => ({
 vi.mock('@/lib/logger', () => ({ logError: mocks.logError, logWarn: mocks.logWarn }))
 
 import { POST } from './route'
-import { createPaymentForUser } from '@/lib/payment-checkout'
+import { createPaymentForUser, isTransientProviderError } from '@/lib/payment-checkout'
 import { AUTO_RENEWAL_CONSENT_VERSION } from '@/lib/auto-renewal-consent'
 
 const plan = {
@@ -1130,6 +1130,73 @@ describe('payment create route', () => {
       where: { paymentId: 'payment-1' },
       data: { status: 'CANCELED' },
     })
+  })
+
+  it('retries YooKassa creation once after a network failure with the same idempotence key', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.createPayment.mockRejectedValueOnce(new TypeError('fetch failed'))
+
+      const promise = POST(paymentRequest())
+      await vi.advanceTimersByTimeAsync(500)
+      const response = await promise
+
+      expect(response.status).toBe(200)
+      expect(mocks.createPayment).toHaveBeenCalledTimes(2)
+      const calls = mocks.createPayment.mock.calls as Array<[{ idempotenceKey: string }]>
+      expect(calls[0]![0].idempotenceKey).toBe('payment-1')
+      expect(calls[1]![0].idempotenceKey).toBe('payment-1')
+      expect(mocks.prisma.payment.update).not.toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'CANCELED' }),
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the local payment once when both YooKassa attempts fail on the network', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.createPayment.mockRejectedValue(new TypeError('fetch failed'))
+
+      const promise = POST(paymentRequest())
+      await vi.advanceTimersByTimeAsync(500)
+      const response = await promise
+      const body = await response.json()
+
+      expect(response.status).toBe(502)
+      expect(body.code).toBe('PAYMENT_PROVIDER_CREATE_FAILED')
+      expect(mocks.createPayment).toHaveBeenCalledTimes(2)
+      expect(mocks.prisma.payment.update).toHaveBeenCalledTimes(1)
+      expect(mocks.prisma.payment.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'CANCELED' }),
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not retry when YooKassa answered with an HTTP error', async () => {
+    mocks.createPayment.mockRejectedValue(Object.assign(new Error('rejected'), {
+      status: 400,
+      providerCode: 'invalid_request',
+    }))
+
+    const response = await POST(paymentRequest())
+
+    expect(response.status).toBe(502)
+    expect(mocks.createPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('classifies transient provider errors', () => {
+    expect(isTransientProviderError(new TypeError('fetch failed'))).toBe(true)
+    expect(isTransientProviderError(Object.assign(new Error('x'), { code: 'ECONNRESET' }))).toBe(true)
+    expect(isTransientProviderError(Object.assign(new Error('x'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }))).toBe(true)
+    expect(isTransientProviderError(new DOMException('timeout', 'TimeoutError'))).toBe(true)
+    expect(isTransientProviderError(new DOMException('aborted', 'AbortError'))).toBe(true)
+    expect(isTransientProviderError(Object.assign(new Error('x'), { status: 500 }))).toBe(false)
+    expect(isTransientProviderError(new Error('bad credentials'))).toBe(false)
+    expect(isTransientProviderError(null)).toBe(false)
   })
 
   it('reports unavailable YooKassa autopayments without blaming credentials', async () => {
