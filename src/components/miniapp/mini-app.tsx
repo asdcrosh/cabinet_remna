@@ -15,6 +15,7 @@ import { miniAppDestination } from '@/lib/miniapp/destination'
 import { miniAppDemo, type MiniAppOverview, type TelegramRubleMethod } from '@/lib/miniapp/model'
 import { AUTO_RENEWAL_CONSENT_VERSION } from '@/lib/auto-renewal-consent'
 import { autoRenewalTermsLine, getCheckoutActions, type CheckoutActionKind } from '@/lib/checkout-actions'
+import { parseRequestedDevices } from '@/lib/checkout-link-params'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 import { formatSubscriptionDaysLeft } from '@/lib/subscription-time'
 import { useTelegramBackButton } from '@/components/telegram/telegram-back-button'
@@ -132,9 +133,17 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             }
             // Ссылка из бота с применённым промокодом: предзаполняем поле, чтобы скидка применилась автоматически.
             if (requestedPromo) setPromoCodes(previous => ({ ...previous, [requestedPlan]: requestedPromo }))
+            // Ссылка «оплатить заново»: то же число устройств, если оно допустимо для тарифа.
+            const requestedPlanItem = result.plans.find(item => item.id === requestedPlan)!
+            const requestedDevices = parseRequestedDevices(params.get('devices'), {
+              min: requestedPlanItem.devices,
+              max: requestedPlanItem.maxDevices,
+              adjustable: requestedPlanItem.deviceAddonEnabled && !requestedPlanItem.unlimitedDevices,
+            })
+            if (requestedDevices !== undefined) setSelectedLimits(previous => ({ ...previous, [requestedPlan]: requestedDevices }))
           }
           if (params.get('paid') || requestedPlan) {
-            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew']) params.delete(key)
+            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew', 'devices']) params.delete(key)
             const query = params.toString()
             history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
           }

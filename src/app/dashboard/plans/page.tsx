@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { PlanCatalog } from '@/components/dashboard/mobile-plan-picker'
 import { PageHeader } from '@/components/dashboard/page-header'
 import { getCurrentUser } from '@/lib/auth/cookies'
+import { isCheckoutRequested } from '@/lib/checkout-link-params'
 import { buildPlanCatalog } from '@/lib/plan-catalog'
 import { resolvePromoReminderCheckout } from '@/lib/promo-reminder-checkout'
 import { ArrowRight, MessageCircleQuestion, RefreshCw, ShieldCheck } from 'lucide-react'
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic'
 export default async function PlansPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plan?: string; promo?: string; promoId?: string; intent?: string; whitelistAddon?: string }>
+  searchParams: Promise<{ plan?: string; promo?: string; promoId?: string; intent?: string; whitelistAddon?: string; devices?: string; checkout?: string }>
 }) {
   const params = await searchParams
   const session = await getCurrentUser()
@@ -116,9 +117,11 @@ export default async function PlansPage({
 
       {planViews.length > 0 ? (
         <PlanCatalog
-          key={`${currentSubscription?.planId ?? 'none'}:${currentDeviceLimit ?? 'unknown'}:${initialPlanId ?? ''}:${promoId ?? ''}:${params.whitelistAddon ?? ''}`}
+          key={`${currentSubscription?.planId ?? 'none'}:${currentDeviceLimit ?? 'unknown'}:${initialPlanId ?? ''}:${promoId ?? ''}:${params.whitelistAddon ?? ''}:${params.devices ?? ''}:${params.checkout ?? ''}`}
           plans={planViews}
           initialPlanId={initialPlanId}
+          requestedDevices={params.devices}
+          openCheckout={Boolean(linkedPlanId) && isCheckoutRequested(params.checkout)}
         />
       ) : null}
 

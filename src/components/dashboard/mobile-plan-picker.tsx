@@ -1,9 +1,10 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { parseRequestedDevices } from '@/lib/checkout-link-params'
 import { formatPrice } from '@/lib/format'
 import { Modal } from '@/components/ui/modal'
 import { PlanCard, type PlanCardProps } from './plan-card'
@@ -11,7 +12,32 @@ import styles from './plan-catalog.module.css'
 
 type CatalogPlan = PlanCardProps
 
-export function PlanCatalog({ plans, initialPlanId }: { plans: CatalogPlan[]; initialPlanId?: string }) {
+export function PlanCatalog({
+  plans: catalogPlans,
+  initialPlanId,
+  requestedDevices,
+  openCheckout = false,
+}: {
+  plans: CatalogPlan[]
+  initialPlanId?: string
+  // Ссылка «оплатить заново»: число устройств и сразу открытое оформление для выбранного тарифа.
+  requestedDevices?: string
+  openCheckout?: boolean
+}) {
+  const plans = useMemo(() => {
+    if (!initialPlanId || !requestedDevices) return catalogPlans
+    return catalogPlans.map((plan) => {
+      if (plan.id !== initialPlanId) return plan
+      const maxDevices = Math.max(plan.deviceLimit, plan.maxDeviceLimit)
+      const devices = parseRequestedDevices(requestedDevices, {
+        min: plan.deviceLimit,
+        max: maxDevices,
+        adjustable: !plan.isPromo && !plan.unlimitedDevices && plan.deviceAddonEnabled
+          && maxDevices > plan.deviceLimit && plan.extraDevicePriceKopecks > 0,
+      })
+      return devices === undefined ? plan : { ...plan, initialDeviceLimit: devices }
+    })
+  }, [catalogPlans, initialPlanId, requestedDevices])
   const featuredId = useMemo(() => {
     if (initialPlanId && plans.some((plan) => plan.id === initialPlanId)) return initialPlanId
     return plans.find((plan) => plan.current)?.id ?? plans.find((plan) => plan.popular)?.id ?? plans[0]?.id ?? ''
@@ -22,9 +48,21 @@ export function PlanCatalog({ plans, initialPlanId }: { plans: CatalogPlan[]; in
   }, [featuredId, plans])
   const [selectedPlanId, setSelectedPlanId] = useState(featuredId)
   const [mobileCheckoutPlanId, setMobileCheckoutPlanId] = useState<string | null>(null)
+  const [autoOpenDesktopPlanId, setAutoOpenDesktopPlanId] = useState<string | null>(null)
   const activePlanId = orderedPlans.some((plan) => plan.id === selectedPlanId) ? selectedPlanId : featuredId
   const activePlan = orderedPlans.find((plan) => plan.id === activePlanId) ?? orderedPlans[0]
   const mobileCheckoutPlan = orderedPlans.find((plan) => plan.id === mobileCheckoutPlanId) ?? null
+
+  // checkout=1: оформление открывается само — листом на телефоне, подтверждением на широком экране.
+  useEffect(() => {
+    if (!openCheckout) return
+    const plan = plans.find((item) => item.id === featuredId)
+    if (!plan || (!plan.isPromo && plan.paymentProviders?.length === 0)) return
+    if (window.matchMedia('(min-width: 1360px)').matches) setAutoOpenDesktopPlanId(plan.id)
+    else setMobileCheckoutPlanId(plan.id)
+    // Один раз при входе: дальше выбор пользователя не трогаем.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   if (orderedPlans.length === 0) return null
 
@@ -92,7 +130,7 @@ export function PlanCatalog({ plans, initialPlanId }: { plans: CatalogPlan[]; in
         </div>
         <div className={styles.checkout}>
           <div className={styles.checkoutHeading}><span className={styles.eyebrow}>02 / Настройка</span><h2>Ваша подписка</h2></div>
-          {activePlan ? <div key={activePlan.id}><PlanCard {...activePlan} /></div> : null}
+          {activePlan ? <div key={activePlan.id}><PlanCard {...activePlan} autoOpenCheckout={activePlan.id === autoOpenDesktopPlanId} /></div> : null}
         </div>
       </div>
 

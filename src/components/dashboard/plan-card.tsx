@@ -68,6 +68,8 @@ export interface PlanCardProps {
   whitelistAddonPriceKopecks?: number;
   initialWhitelistAddonRequested?: boolean;
   display?: "full" | "checkout";
+  // Ссылка «оплатить заново»: сразу показать подтверждение оплаты.
+  autoOpenCheckout?: boolean;
   initialPromoCode?: string;
   personalDiscountPercent?: number;
   nextPurchaseDiscountPercent?: number;
@@ -116,6 +118,7 @@ export function PlanCard({
   whitelistAddonPriceKopecks = 0,
   initialWhitelistAddonRequested = false,
   display = "full",
+  autoOpenCheckout = false,
   initialPromoCode,
   personalDiscountPercent = 0,
   nextPurchaseDiscountPercent = 0,
@@ -358,6 +361,13 @@ export function PlanCard({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!autoOpenCheckout || checkoutDisplay || isPromoPlan || paymentProviders.length === 0) return;
+    setCheckoutConfirmOpen(true);
+    // Один раз при появлении признака.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenCheckout]);
 
   function openCheckoutConfirmation() {
     if (promoCodesEnabled && trimmedPromo && !appliedPromo) {

@@ -1,4 +1,4 @@
-import type { NotificationChannel, NotificationType } from '@prisma/client'
+import type { NotificationChannel, NotificationType, Prisma } from '@prisma/client'
 import { getAppUrl } from './app-url'
 import { getBrandName } from './branding'
 import { renderActionEmail } from './email-template'
@@ -19,6 +19,12 @@ import { readDeviceLimitAddonSnapshot } from './device-limit-addon'
 import { sendPushToUser } from './push'
 import { sendSupportReplyBotMessage } from './miniapp/support-notify'
 import { sendBroadcastBotMessage } from './miniapp/broadcast-notify'
+import {
+  ABANDON_REASON_CODES,
+  buildRetryUrls,
+  isAbandonableCheckout,
+  resolveRetryOrder,
+} from './abandoned-checkout'
 
 const RENEW_PATH = '/dashboard/plans?intent=renew'
 const SUBSCRIPTION_PATH = '/dashboard/subscription'
@@ -489,6 +495,121 @@ export async function notifyPaymentCanceled(paymentId: string, reason = 'Пла�
   })
   if (!payment) return
 
+  if (isAbandonableCheckout(payment)) {
+    // Момент брошенной оплаты фиксируем один раз: напоминание и аналитика считают от него.
+    await prisma.payment.updateMany({
+      where: { id: payment.id, abandonedAt: null },
+      data: { abandonedAt: new Date() },
+    })
+    await notifyAbandonedCheckout(payment)
+  } else {
+    await notifyPlainPaymentCanceled(payment, reason)
+  }
+
+  await createAdminNotification({
+    type: 'payment',
+    severity: 'WARNING',
+    dedupeKey: `admin:payment-canceled:${payment.id}`,
+    title: 'Платёж не завершён',
+    body: `${payment.user.name || 'Пользователь'} не завершил оплату тарифа ${payment.plan?.name ?? 'без названия'}.`,
+    entityType: 'payment',
+    entityId: payment.id,
+    actionHref: '/dashboard/admin/payments',
+    actionLabel: 'Открыть платежи',
+  })
+  await recordPaymentEvent({
+    paymentId,
+    stage: 'NOTIFICATION',
+    status: 'SUCCESS',
+    source: 'notifications',
+    message: 'Уведомления об отмене платежа обработаны',
+    dedupeKey: 'notification-payment-canceled',
+  })
+}
+
+type CanceledPayment = {
+  id: string
+  userId: string
+  planId: string
+  deviceLimit: number | null
+  promoCodeId: string | null
+  promoCodeSnapshot: Prisma.JsonValue | null
+  addonSnapshot: Prisma.JsonValue | null
+  user: { id: string; name: string | null }
+  plan: { name: string } | null
+}
+
+function pluralDevices(n: number) {
+  const mod10 = n % 10
+  const mod100 = n % 100
+  if (mod10 === 1 && mod100 !== 11) return `${n} устройство`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} устройства`
+  return `${n} устройств`
+}
+
+const ABANDON_REASON_BUTTONS: Array<{ reason: keyof typeof ABANDON_REASON_CODES; label: string }> = [
+  { reason: 'EXPENSIVE', label: 'Дорого' },
+  { reason: 'NO_METHOD', label: 'Нет подходящего способа оплаты' },
+  { reason: 'PAYMENT_ERROR', label: 'Ошибка при оплате' },
+  { reason: 'CHANGED_MIND', label: 'Передумал' },
+]
+
+async function notifyAbandonedCheckout(payment: CanceledPayment) {
+  const order = await resolveRetryOrder(payment)
+  const retryUrl = buildRetryUrls(order).web
+  const appUrl = getAppUrl()
+  const retryPath = retryUrl.startsWith(appUrl) ? retryUrl.slice(appUrl.length) : retryUrl
+  const title = 'Оплата не завершена'
+  const devices = payment.deviceLimit != null ? `, ${pluralDevices(payment.deviceLimit)}` : ''
+  const body = `Заказ «${payment.plan?.name ?? 'выбранный тариф'}»${devices} сохранён — можно оплатить в один шаг. Что помешало?`
+  const reasonLinks = ABANDON_REASON_BUTTONS.map(({ reason, label }) => ({
+    label,
+    url: `${appUrl}/dashboard/payments/feedback?payment=${encodeURIComponent(payment.id)}&reason=${ABANDON_REASON_CODES[reason]}`,
+  }))
+
+  await notifyUser({
+    userId: payment.user.id,
+    type: 'PAYMENT_FAILED',
+    dedupeKey: `payment-canceled:${payment.id}`,
+    title,
+    body,
+    actionHref: retryPath,
+    actionLabel: 'Оплатить заново',
+    telegramText: [`<b>${title}</b>`, escapeTelegram(body)].join('\n'),
+    telegramActionUrl: retryUrl,
+    telegramActionLabel: 'Оплатить заново',
+    telegramActionOpenInTelegram: true,
+    telegramBotButtons: [
+      { label: '💳 Оплатить заново', data: `avp:retry:${payment.id}` },
+      ...ABANDON_REASON_BUTTONS.map(({ reason, label }) => ({
+        label,
+        data: `avp:why:${payment.id}:${ABANDON_REASON_CODES[reason]}`,
+      })),
+    ],
+    emailSubject: `${title} — ${getBrandName()}`,
+    emailText: [
+      body,
+      `Оплатить заново: ${retryUrl}`,
+      'Что помешало:',
+      ...reasonLinks.map((link) => `${link.label}: ${link.url}`),
+    ].join('\n\n'),
+    emailHtml: renderActionEmail({
+      eyebrow: 'Оплата',
+      title,
+      lead: body,
+      greetingName: payment.user.name,
+      body,
+      ctaLabel: 'Оплатить заново',
+      ctaUrl: retryUrl,
+      links: reasonLinks,
+      linksTitle: 'Что помешало?',
+      expiry: 'Уведомление отправлено автоматически.',
+      securityNote: 'Если вопрос уже решён, дополнительных действий не требуется.',
+    }),
+  })
+}
+
+async function notifyPlainPaymentCanceled(payment: CanceledPayment, reason: string) {
   const body = `${reason} Тариф ${payment.plan?.name ?? 'выбранный тариф'} можно оплатить заново в кабинете.`
   await notifyUser({
     userId: payment.user.id,
@@ -512,26 +633,6 @@ export async function notifyPaymentCanceled(paymentId: string, reason = 'Пла�
       ctaUrl: `${getAppUrl()}${RENEW_PATH}`,
       greetingName: payment.user.name,
     }),
-  })
-
-  await createAdminNotification({
-    type: 'payment',
-    severity: 'WARNING',
-    dedupeKey: `admin:payment-canceled:${payment.id}`,
-    title: 'Платёж не завершён',
-    body: `${payment.user.name || 'Пользователь'} не завершил оплату тарифа ${payment.plan?.name ?? 'без названия'}.`,
-    entityType: 'payment',
-    entityId: payment.id,
-    actionHref: '/dashboard/admin/payments',
-    actionLabel: 'Открыть платежи',
-  })
-  await recordPaymentEvent({
-    paymentId,
-    stage: 'NOTIFICATION',
-    status: 'SUCCESS',
-    source: 'notifications',
-    message: 'Уведомления об отмене платежа обработаны',
-    dedupeKey: 'notification-payment-canceled',
   })
 }
 
