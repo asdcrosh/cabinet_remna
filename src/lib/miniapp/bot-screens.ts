@@ -1,8 +1,9 @@
 import { getBrandName } from '@/lib/branding'
 import { isAdminRole, isStaffRole } from '@/lib/auth/roles'
 import { prisma } from '@/lib/prisma'
+import { abandonReasonReply, buildRetryUrls, findOwnAbandonedPayment, parseAbandonReasonCode, resolveRetryOrder } from '@/lib/abandoned-checkout'
 import { getMiniAppOverview } from './overview'
-import { buildAdminTicketsScreen, buildBroadcastThemesScreen, buildRichScreen, buildRichPaymentScreen, buildSupportThreadScreen, type BotPaymentQuote, type BotPromoCode, type BotScreen, type BotThreadMessage, type RichScreenInput } from './rich-screens'
+import { buildAbandonReplyScreen, buildAdminTicketsScreen, buildBroadcastThemesScreen, buildRichScreen, buildRichPaymentScreen, buildSupportThreadScreen, type BotPaymentQuote, type BotPromoCode, type BotScreen, type BotThreadMessage, type RichScreenInput } from './rich-screens'
 import { broadcastThemes, broadcastThemeView } from './broadcast-bot'
 import { miniAppBannerUrl, miniAppUrl } from './config'
 import { botSupportAttachmentUrl } from './attachment-sign'
@@ -13,7 +14,7 @@ import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from '@/
 import { createBotCheckoutGrant, telegramRubleMethods } from './ruble-payments'
 import { isYookassaConfigured } from '@/lib/yookassa'
 import { getFeatureFlags } from '@/lib/feature-flags'
-import { calculatePlanPurchase } from '@/lib/plan-purchase'
+import { calculatePlanPurchase, DeviceLimitSelectionError } from '@/lib/plan-purchase'
 import { calculatePercentDiscount, PromoCodeError } from '@/lib/promo-codes'
 import { calculateUserDiscount } from '@/lib/user-discounts'
 import type { MiniAppOverview } from './model'
@@ -157,13 +158,21 @@ export async function getBotScreen(telegramId: number, screen: BotScreen, notice
 }
 
 export function quoteBotPayment(overview: MiniAppOverview | null, planId: string,
-  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, discounts?: Parameters<typeof calculateUserDiscount>[1] | null): BotPaymentQuote | null {
+  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, discounts?: Parameters<typeof calculateUserDiscount>[1] | null,
+  devices?: number | null): BotPaymentQuote | null {
   const plan = overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return null
-  const pricing = calculatePlanPurchase({
-    priceKopecks: plan.priceKopecks, deviceLimit: plan.devices, maxDeviceLimit: plan.maxDevices,
-    extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
-  }, plan.initialDevices)
+  let pricing: ReturnType<typeof calculatePlanPurchase>
+  try {
+    pricing = calculatePlanPurchase({
+      priceKopecks: plan.priceKopecks, deviceLimit: plan.devices, maxDeviceLimit: plan.maxDevices,
+      extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
+    }, devices ?? plan.initialDevices)
+  } catch (error) {
+    // Число устройств из старого заказа может выйти за пределы тарифа — цену не показываем.
+    if (devices != null && error instanceof DeviceLimitSelectionError) return null
+    throw error
+  }
   let promoDiscountKopecks = 0
   if (promo) {
     try {
@@ -186,7 +195,7 @@ export function quoteBotPayment(overview: MiniAppOverview | null, planId: string
   return { amountKopecks, starsAmount }
 }
 
-export async function getBotPaymentScreen(telegramId: number, planId: string, promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null) {
+export async function getBotPaymentScreen(telegramId: number, planId: string, promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, devices?: number | null, retry = false) {
   const hasBotRublePayments = telegramRubleMethods('bot').length > 0
   const [input, account, yookassaAvailable] = await Promise.all([
     getBotScreenInput(telegramId, 'plans'),
@@ -195,8 +204,8 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
     hasBotRublePayments ? isYookassaConfigured() : false,
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
-  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account),
-    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 })
+  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account, devices),
+    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices, retry)
 }
 
 // Проверяет, что промокод доступен именно этому пользователю (выдан ему и не использован).
@@ -322,4 +331,45 @@ export async function getBotAdminThreadScreen(telegramId: number, ticketId: stri
     rating: ticket.satisfactionRating == null ? null : ticket.satisfactionRating >= 5 ? 'up' : 'down',
     messages,
   }, { viewer: 'admin' })
+}
+
+const ORDER_NOT_FOUND = 'Заказ не найден'
+
+async function botAccountId(telegramId: number) {
+  const account = await prisma.user.findUnique({ where: { telegramId: BigInt(telegramId) }, select: { id: true } })
+  return account?.id ?? null
+}
+
+// «Оплатить заново»: тот же тариф, устройства и промокод (если ещё действует). Добавка «белые списки» в боте не продаётся — ссылка на сайт.
+export async function getBotRetryScreen(telegramId: number, paymentId: string) {
+  const userId = await botAccountId(telegramId)
+  const payment = userId ? await findOwnAbandonedPayment(userId, paymentId) : null
+  if (!payment) return getBotScreen(telegramId, 'plans', ORDER_NOT_FOUND)
+  const order = await resolveRetryOrder(payment)
+  if (order.whitelistAddon) {
+    return buildAbandonReplyScreen(await getBotScreenInput(telegramId, 'plans'), {
+      text: 'Заказ с дополнительной опцией оформляется на сайте.',
+      buttons: [{ label: '💳 Оплатить на сайте', url: buildRetryUrls(order).web }, { label: '💎 Все тарифы', callback: 'plans' }],
+    })
+  }
+  const promo = order.promoCode
+    ? await prisma.promoCode.findUnique({ where: { code: order.promoCode }, select: { code: true, discountPercent: true } })
+    : null
+  return getBotPaymentScreen(telegramId, order.planId, promo, order.deviceLimit, true)
+}
+
+// Ответ на «Что помешало?»: общий текст из abandonReasonReply, кнопки зависят от причины.
+export async function getBotAbandonReplyScreen(telegramId: number, paymentId: string, code: string) {
+  const reason = parseAbandonReasonCode(code)
+  const userId = reason ? await botAccountId(telegramId) : null
+  const reply = reason && userId ? await abandonReasonReply({ userId, paymentId, reason }) : null
+  if (!reply || !reply.ok) return getBotScreen(telegramId, 'plans', ORDER_NOT_FOUND)
+  const buttons: Array<{ label: string; callback: string }> = []
+  if (reply.cheapest) {
+    buttons.push({ label: `💳 Оформить «${reply.cheapest.name}»`, callback: `pay:${reply.cheapest.planId}` })
+  }
+  if (reason === 'EXPENSIVE') buttons.push({ label: '💎 Все тарифы', callback: 'plans' })
+  if (reason === 'NO_METHOD') buttons.push({ label: '🛟 Написать в поддержку', callback: 'sup:new' })
+  if (reply.ticketId) buttons.push({ label: '🛟 Открыть обращение', callback: `supt:${reply.ticketId}` })
+  return buildAbandonReplyScreen(await getBotScreenInput(telegramId, 'plans'), { text: reply.text, buttons })
 }

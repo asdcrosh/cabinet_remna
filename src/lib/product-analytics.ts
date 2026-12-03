@@ -1,3 +1,4 @@
+import type { CheckoutAbandonReason } from '@prisma/client'
 import { prisma } from './prisma'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -265,4 +266,71 @@ export async function getOnboardingFunnel(since: Date, now = new Date()): Promis
     byDay.set(day, row)
   }
   return [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day))
+}
+
+const ABANDON_REASON_ORDER: CheckoutAbandonReason[] = ['EXPENSIVE', 'NO_METHOD', 'PAYMENT_ERROR', 'CHANGED_MIND']
+
+export type AbandonedCheckoutSummary = {
+  abandoned: number
+  answered: number
+  reasons: Array<{ reason: CheckoutAbandonReason; count: number }>
+  recovered: number
+}
+
+// Брошенная оплата считается по abandonedAt (момент отправки сообщения о брошенной оплате),
+// а не по updatedAt: ответ на вопрос тоже меняет updatedAt.
+export async function getAbandonedCheckoutSummary(since: Date, now = new Date()): Promise<AbandonedCheckoutSummary> {
+  const abandonedPayments = await prisma.payment.findMany({
+    where: {
+      status: 'CANCELED',
+      purchaseType: 'SUBSCRIPTION',
+      origin: 'MANUAL',
+      amountKopecks: { gt: 0 },
+      abandonedAt: { gte: since, lt: now },
+    },
+    select: { id: true, userId: true, abandonedAt: true, abandonReason: true },
+  })
+
+  const counts = new Map<CheckoutAbandonReason, number>(ABANDON_REASON_ORDER.map((reason) => [reason, 0]))
+  let answered = 0
+  let earliest: Date | null = null
+  for (const payment of abandonedPayments) {
+    if (payment.abandonReason) {
+      answered += 1
+      counts.set(payment.abandonReason, (counts.get(payment.abandonReason) ?? 0) + 1)
+    }
+    if (payment.abandonedAt && (!earliest || payment.abandonedAt < earliest)) earliest = payment.abandonedAt
+  }
+
+  let recovered = 0
+  if (earliest) {
+    const succeeded = await prisma.payment.findMany({
+      where: {
+        status: 'SUCCEEDED',
+        purchaseType: 'SUBSCRIPTION',
+        amountKopecks: { gt: 0 },
+        userId: { in: [...new Set(abandonedPayments.map((payment) => payment.userId))] },
+        OR: [{ paidAt: { gt: earliest } }, { paidAt: null, createdAt: { gt: earliest } }],
+      },
+      select: { userId: true, paidAt: true, createdAt: true },
+    })
+    const paidTimesByUser = new Map<string, number[]>()
+    for (const payment of succeeded) {
+      const times = paidTimesByUser.get(payment.userId) ?? []
+      times.push((payment.paidAt ?? payment.createdAt).getTime())
+      paidTimesByUser.set(payment.userId, times)
+    }
+    for (const payment of abandonedPayments) {
+      const abandonedAt = payment.abandonedAt?.getTime()
+      if (abandonedAt == null) continue
+      if ((paidTimesByUser.get(payment.userId) ?? []).some((time) => time > abandonedAt)) recovered += 1
+    }
+  }
+
+  return {
+    abandoned: abandonedPayments.length,
+    answered,
+    reasons: ABANDON_REASON_ORDER.map((reason) => ({ reason, count: counts.get(reason) ?? 0 })),
+    recovered,
+  }
 }

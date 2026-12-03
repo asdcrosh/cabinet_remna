@@ -2,7 +2,7 @@ import { Activity, CreditCard, RefreshCw, Repeat2, Timer, UsersRound, Wallet } f
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { formatPrice } from '@/lib/format'
-import { conversionPercent, getAutoRenewalCheckoutShare, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Аналитика' }
@@ -42,6 +42,13 @@ const autoRenewalLabels: Record<string, string> = {
   DISABLED: 'Выключено',
 }
 
+const ABANDON_REASON_LABELS = {
+  EXPENSIVE: 'Дорого',
+  NO_METHOD: 'Нет способа оплаты',
+  PAYMENT_ERROR: 'Ошибка при оплате',
+  CHANGED_MIND: 'Передумал',
+} as const
+
 export default async function AdminAnalyticsPage({
   searchParams,
 }: {
@@ -57,6 +64,7 @@ export default async function AdminAnalyticsPage({
     (sum, row) => ({ registered: sum.registered + row.registered, trial: sum.trial + row.trial, connected: sum.connected + row.connected, paid: sum.paid + row.paid }),
     { registered: 0, trial: 0, connected: 0, paid: 0 },
   )
+  const abandonedCheckouts = await getAbandonedCheckoutSummary(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
   const checkoutShare = await getAutoRenewalCheckoutShare(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
   const registered = analytics.funnel[0]?.value ?? 0
   const paid = analytics.funnel.find((item) => item.key === 'paid')?.value ?? 0
@@ -156,6 +164,34 @@ export default async function AdminAnalyticsPage({
               ) : null}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-[1.4rem] border border-slate-200 bg-white dark:border-white/[0.09] dark:bg-white/[0.025]">
+        <div className="border-b border-slate-200 px-5 py-4 dark:border-white/[0.08] sm:px-6">
+          <h2 className="text-base font-semibold text-slate-950 dark:text-white">Брошенные оплаты</h2>
+        </div>
+        <div className="grid gap-4 px-5 py-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <dl className="grid grid-cols-3 gap-3 text-sm">
+            {[
+              ['Брошено', abandonedCheckouts.abandoned],
+              ['Ответили', abandonedCheckouts.answered],
+              ['Вернулись и оплатили', abandonedCheckouts.recovered],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums text-slate-950 dark:text-white">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <ul className="space-y-2 text-sm">
+            {abandonedCheckouts.reasons.map((row) => (
+              <li key={row.reason} className="flex items-baseline justify-between gap-3 border-b border-slate-100 pb-2 last:border-b-0 dark:border-white/[0.06]">
+                <span className="text-slate-700 dark:text-slate-300">{ABANDON_REASON_LABELS[row.reason]}</span>
+                <strong className="tabular-nums text-slate-950 dark:text-white">{row.count}</strong>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 

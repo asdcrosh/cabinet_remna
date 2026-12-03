@@ -68,7 +68,11 @@ export interface PlanCardProps {
   whitelistAddonPriceKopecks?: number;
   initialWhitelistAddonRequested?: boolean;
   display?: "full" | "checkout";
+  // Ссылка «оплатить заново»: сразу показать подтверждение оплаты.
+  autoOpenCheckout?: boolean;
   initialPromoCode?: string;
+  // Промокод из ссылки, уже проверенный сервером: применяется сразу.
+  initialAppliedPromo?: { code: string; discountPercent: number; discountKopecks: number; finalAmountKopecks: number };
   personalDiscountPercent?: number;
   nextPurchaseDiscountPercent?: number;
   paymentProviders?: Array<{
@@ -116,7 +120,9 @@ export function PlanCard({
   whitelistAddonPriceKopecks = 0,
   initialWhitelistAddonRequested = false,
   display = "full",
+  autoOpenCheckout = false,
   initialPromoCode,
+  initialAppliedPromo,
   personalDiscountPercent = 0,
   nextPurchaseDiscountPercent = 0,
   paymentProviders = [{ id: "YOOKASSA", label: "ЮKassa" }],
@@ -148,7 +154,7 @@ export function PlanCard({
     discountPercent: number;
     discountKopecks: number;
     finalAmountKopecks: number;
-  } | null>(null);
+  } | null>(initialAppliedPromo ?? null);
   const checkoutAttemptRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   const isPromoPlan = isPromo;
@@ -358,6 +364,13 @@ export function PlanCard({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!autoOpenCheckout || checkoutDisplay || isPromoPlan || paymentProviders.length === 0) return;
+    setCheckoutConfirmOpen(true);
+    // Один раз при появлении признака.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenCheckout]);
 
   function openCheckoutConfirmation() {
     if (promoCodesEnabled && trimmedPromo && !appliedPromo) {

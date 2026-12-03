@@ -16,6 +16,13 @@ const mocks = vi.hoisted(() => {
     supportTicket: {
       findUnique: vi.fn(),
     },
+    payment: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    plan: { findUnique: vi.fn() },
+    promoCode: { findUnique: vi.fn() },
     supportMessage: {
       findUnique: vi.fn(),
     },
@@ -30,16 +37,31 @@ const broadcastBotMock = vi.hoisted(() => ({ sendBroadcastBotMessage: vi.fn(asyn
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
 vi.mock('./app-url', () => ({ getAppUrl: () => 'https://cabinet.example.test' }))
 vi.mock('./branding', () => ({ getBrandName: () => 'Cabinet' }))
-vi.mock('./email-template', () => ({ renderActionEmail: () => '<p>Email</p>' }))
+const emailMock = vi.hoisted(() => ({ renderActionEmail: vi.fn((_input: unknown) => '<p>Email</p>') }))
+const promoMock = vi.hoisted(() => ({ validate: vi.fn() }))
+const sideEffectMocks = vi.hoisted(() => ({
+  createAdminNotification: vi.fn(),
+  recordPaymentEvent: vi.fn(),
+}))
+
+vi.mock('./email-template', () => emailMock)
+vi.mock('./admin-notifications', () => ({ createAdminNotification: sideEffectMocks.createAdminNotification }))
+vi.mock('./payment-events', () => ({ recordPaymentEvent: sideEffectMocks.recordPaymentEvent }))
+vi.mock('./promo-codes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./promo-codes')>()),
+  validatePromoCodeForPlan: promoMock.validate,
+}))
 vi.mock('./miniapp/support-notify', () => botReplyMock)
 vi.mock('./miniapp/broadcast-notify', () => broadcastBotMock)
 
 import {
+  notifyPaymentCanceled,
   notifySubscriptionExpiring,
   notifySubscriptionTerminated,
   notifySupportReply,
   notifyUser,
   notifyWhitelistAddonExpiring,
+  notifyAbandonedCheckoutReminder,
 } from './notifications'
 
 describe('notifyUser', () => {
@@ -749,5 +771,244 @@ describe('notifyUser', () => {
     })
     const legacyTelegramCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes('api.telegram.org'))
     expect(legacyTelegramCall).toBeUndefined()
+  })
+})
+
+function inAppData() {
+  const call = mocks.prisma.userNotification.createMany.mock.calls[0] as unknown as [{ data: Record<string, string> }]
+  return call[0].data
+}
+
+describe('notifyPaymentCanceled', () => {
+  const basePayment = {
+    id: 'pay-1',
+    userId: 'user-1',
+    planId: 'plan-1',
+    deviceLimit: 3,
+    purchaseType: 'SUBSCRIPTION',
+    origin: 'MANUAL',
+    amountKopecks: 19900,
+    createdAt: new Date('2026-12-03T10:00:00.000Z'),
+    promoCodeId: null,
+    promoCodeSnapshot: null,
+    addonSnapshot: null,
+    user: { id: 'user-1', name: 'User' },
+    plan: { name: 'Стандарт' },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.APP_URL = 'https://cabinet.example.test'
+    process.env.TELEGRAM_BOT_TOKEN = 'telegram-token'
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.test',
+      emailVerifiedAt: new Date(),
+      name: 'User',
+      telegramId: 777n,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.notificationLog.findUnique.mockResolvedValue({ status: 'SENT' })
+    mocks.prisma.notificationLog.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.payment.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.payment.findFirst.mockResolvedValue(null)
+    broadcastBotMock.sendBroadcastBotMessage.mockResolvedValue(true)
+    global.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as typeof fetch
+  })
+
+  it('для ручной оплаты тарифа шлёт сообщение с заказом, пятью кнопками и ссылкой на тот же заказ', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+
+    await notifyPaymentCanceled('pay-1')
+
+    const [, message] = broadcastBotMock.sendBroadcastBotMessage.mock.calls[0] as unknown as [number, { text: string; buttons: unknown[] }]
+    expect(message.text).toBe(
+      '<b>Оплата не завершена</b>\nЗаказ «Стандарт», 3 устройства сохранён — можно оплатить в один шаг. Что помешало?'
+    )
+    expect(inAppData().body).toBe('Заказ «Стандарт», 3 устройства сохранён — можно оплатить в один шаг.')
+    expect(message.buttons).toEqual([
+      { label: '💳 Оплатить заново', data: 'avp:retry:pay-1' },
+      { label: 'Дорого', data: 'avp:why:pay-1:exp' },
+      { label: 'Нет подходящего способа оплаты', data: 'avp:why:pay-1:method' },
+      { label: 'Ошибка при оплате', data: 'avp:why:pay-1:error' },
+      { label: 'Передумал', data: 'avp:why:pay-1:no' },
+    ])
+    const inApp = inAppData()
+    expect(inApp).toMatchObject({
+      title: 'Оплата не завершена',
+      actionHref: '/dashboard/plans?plan=plan-1&devices=3&checkout=1',
+      actionLabel: 'Оплатить заново',
+    })
+    expect(inApp.dedupeKey).toContain('payment-canceled:pay-1')
+  })
+
+  it('в письме: кнопка на тот же заказ и четыре ссылки с причинами', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+
+    await notifyPaymentCanceled('pay-1')
+
+    const input = emailMock.renderActionEmail.mock.calls[0]?.[0] as { ctaUrl: string; ctaLabel: string; links: Array<{ url: string }> }
+    expect(input.ctaLabel).toBe('Оплатить заново')
+    expect(input.ctaUrl).toBe('https://cabinet.example.test/dashboard/plans?plan=plan-1&devices=3&checkout=1')
+    expect(input.links.map((link) => link.url)).toEqual(
+      ['exp', 'method', 'error', 'no'].map(
+        (code) => `https://cabinet.example.test/dashboard/payments/feedback?payment=pay-1&reason=${code}`
+      )
+    )
+  })
+
+  it('напоминание: текст, две кнопки, путь в приложении и ссылка в письме', async () => {
+    await notifyAbandonedCheckoutReminder(basePayment)
+
+    const [, message] = broadcastBotMock.sendBroadcastBotMessage.mock.calls[0] as unknown as [number, { text: string; buttons: unknown[] }]
+    expect(message.text).toBe('<b>Заказ ещё ждёт вас</b>\nТариф «Стандарт» сохранён — оплатить можно в один шаг.')
+    expect(message.buttons).toEqual([
+      { label: '💳 Оплатить заново', data: 'avp:retry:pay-1' },
+      { label: 'Передумал', data: 'avp:why:pay-1:no' },
+    ])
+    const inApp = inAppData()
+    expect(inApp).toMatchObject({
+      title: 'Заказ ещё ждёт вас',
+      actionHref: '/dashboard/plans?plan=plan-1&devices=3&checkout=1',
+    })
+    expect(inApp.dedupeKey).toContain('abandoned-reminder:pay-1')
+    const email = emailMock.renderActionEmail.mock.calls[0]?.[0] as { ctaUrl: string; links?: unknown }
+    expect(email.ctaUrl).toBe('https://cabinet.example.test/dashboard/plans?plan=plan-1&devices=3&checkout=1')
+    expect(email.links).toBeUndefined()
+  })
+
+  it('ставит abandonedAt один раз только для подходящей оплаты', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+    await notifyPaymentCanceled('pay-1')
+    expect(mocks.prisma.payment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pay-1', abandonedAt: null },
+      data: { abandonedAt: expect.any(Date) },
+    })
+
+    mocks.prisma.payment.updateMany.mockClear()
+    mocks.prisma.payment.findUnique.mockResolvedValue({ ...basePayment, origin: 'AUTO_RENEWAL' })
+    await notifyPaymentCanceled('pay-1')
+    expect(mocks.prisma.payment.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('без числа устройств не пишет его и запятую; склоняет 1 и 5', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({ ...basePayment, deviceLimit: null })
+    await notifyPaymentCanceled('pay-1')
+    expect(inAppData().body)
+      .toBe('Заказ «Стандарт» сохранён — можно оплатить в один шаг.')
+
+    mocks.prisma.userNotification.createMany.mockClear()
+    mocks.prisma.payment.findUnique.mockResolvedValue({ ...basePayment, deviceLimit: 1 })
+    await notifyPaymentCanceled('pay-1')
+    expect(inAppData().body).toContain('», 1 устройство сохранён')
+
+    mocks.prisma.userNotification.createMany.mockClear()
+    mocks.prisma.payment.findUnique.mockResolvedValue({ ...basePayment, deviceLimit: 5 })
+    await notifyPaymentCanceled('pay-1')
+    expect(inAppData().body).toContain('», 5 устройств сохранён')
+  })
+
+  it('если позже оплата прошла (отмена по причине «другая оплата завершена»), шлёт прежнее сообщение и не ставит abandonedAt', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+    mocks.prisma.payment.findFirst.mockResolvedValue({ id: 'pay-2' })
+
+    await notifyPaymentCanceled('pay-1', 'Платёж отменён, потому что другая оплата уже завершена.')
+
+    expect(mocks.prisma.payment.findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        status: 'SUCCEEDED',
+        purchaseType: 'SUBSCRIPTION',
+        amountKopecks: { gt: 0 },
+        OR: [
+          { paidAt: { gte: basePayment.createdAt } },
+          { paidAt: null, createdAt: { gte: basePayment.createdAt } },
+        ],
+      },
+      select: { id: true },
+    })
+    expect(mocks.prisma.payment.updateMany).not.toHaveBeenCalled()
+    expect(broadcastBotMock.sendBroadcastBotMessage).not.toHaveBeenCalled()
+    expect(inAppData()).toMatchObject({
+      title: 'Платёж не завершён',
+      body: 'Платёж отменён, потому что другая оплата уже завершена. Тариф Стандарт можно оплатить заново в кабинете.',
+      actionHref: '/dashboard/plans?intent=renew',
+    })
+  })
+
+  it('отмена, пришедшая после более поздней успешной оплаты, не считается брошенной', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+    mocks.prisma.payment.findFirst.mockResolvedValue({ id: 'pay-later' })
+
+    await notifyPaymentCanceled('pay-1')
+
+    expect(mocks.prisma.payment.updateMany).not.toHaveBeenCalled()
+    expect(inAppData().title).toBe('Платёж не завершён')
+  })
+
+  it('без более поздней успешной оплаты отмена остаётся брошенной оплатой', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+    mocks.prisma.payment.findFirst.mockResolvedValue(null)
+
+    await notifyPaymentCanceled('pay-1', 'Платёж отменён, потому что другая оплата уже завершена.')
+
+    expect(mocks.prisma.payment.updateMany).toHaveBeenCalledTimes(1)
+    expect(inAppData().title).toBe('Оплата не завершена')
+  })
+
+  it('автосписание получает прежнее сообщение', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({ ...basePayment, origin: 'AUTO_RENEWAL' })
+
+    await notifyPaymentCanceled('pay-1')
+
+    expect(broadcastBotMock.sendBroadcastBotMessage).not.toHaveBeenCalled()
+    const inApp = inAppData()
+    expect(inApp).toMatchObject({
+      title: 'Платёж не завершён',
+      body: 'Платёж отменён или не был завершён вовремя. Тариф Стандарт можно оплатить заново в кабинете.',
+      actionHref: '/dashboard/plans?intent=renew',
+    })
+    expect(inAppData().actionHref).not.toContain('checkout')
+  })
+
+  it('использованный промокод не попадает в ссылку', async () => {
+    const { PromoCodeError } = await import('./promo-codes')
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      ...basePayment,
+      promoCodeSnapshot: { code: 'SAVE10' },
+    })
+    mocks.prisma.plan.findUnique.mockResolvedValue({ id: 'plan-1', priceKopecks: 19900, promoCodesEnabled: true })
+    promoMock.validate.mockRejectedValue(new PromoCodeError('Промокод уже использован'))
+
+    await notifyPaymentCanceled('pay-1')
+
+    const inApp = inAppData()
+    expect(inApp.actionHref).toBe('/dashboard/plans?plan=plan-1&devices=3&checkout=1')
+  })
+
+  it('действующий промокод и доп. белые списки остаются в ссылке', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      ...basePayment,
+      promoCodeSnapshot: { code: 'SAVE10' },
+    })
+    mocks.prisma.plan.findUnique.mockResolvedValue({ id: 'plan-1', priceKopecks: 19900, promoCodesEnabled: true })
+    promoMock.validate.mockResolvedValue({})
+
+    await notifyPaymentCanceled('pay-1')
+
+    const inApp = inAppData()
+    expect(inApp.actionHref).toBe('/dashboard/plans?plan=plan-1&devices=3&checkout=1&promo=SAVE10')
+  })
+
+  it('админу и в события оплаты уходит прежнее', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(basePayment)
+    await notifyPaymentCanceled('pay-1')
+    expect(sideEffectMocks.createAdminNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ dedupeKey: 'admin:payment-canceled:pay-1', title: 'Платёж не завершён' })
+    )
+    expect(sideEffectMocks.recordPaymentEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ dedupeKey: 'notification-payment-canceled' })
+    )
   })
 })

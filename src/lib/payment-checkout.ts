@@ -893,8 +893,7 @@ export async function createPaymentForUser(
     autoRenewalConsent || await shouldSavePaymentMethodBestEffort(user.id, plan.id)
   )
   let payment
-  try {
-    payment = await createPayment({
+  const createYookassaPayment = () => createPayment({
       amount: amountRub,
       description,
       returnUrl,
@@ -919,6 +918,25 @@ export async function createPaymentForUser(
       },
       idempotenceKey: localPayment.id,
     })
+  try {
+    try {
+      payment = await createYookassaPayment()
+    } catch (firstError) {
+      if (!isTransientProviderError(firstError)) throw firstError
+      // Ответа от ЮKassa не было: повторяем один раз с тем же ключом идемпотентности,
+      // провайдер вернёт уже созданный платёж, а не заведёт второй.
+      await recordPaymentEvent({
+        paymentId: localPayment.id,
+        stage: 'PROVIDER',
+        status: 'INFO',
+        source: 'payment-create',
+        message: 'Нет ответа от ЮKassa, повторяем создание платежа',
+        details: { provider, error: firstError instanceof Error ? firstError.message : String(firstError) },
+        dedupeKey: 'provider-checkout-retry',
+      })
+      await new Promise((resolve) => setTimeout(resolve, PROVIDER_RETRY_DELAY_MS))
+      payment = await createYookassaPayment()
+    }
   } catch (e) {
     const message = e instanceof Error ? e.message : 'YooKassa createPayment failed'
     const failure = yookassaCreateFailure(e, savePaymentMethod)
@@ -1067,6 +1085,20 @@ function paymentProviderUnavailableMessage(provider: 'YOOKASSA' | 'PAYANYWAY' | 
   if (provider === 'PAYANYWAY') return 'PayAnyWay пока не настроен'
   if (provider === 'PLATEGA') return 'Platega пока не настроена'
   return 'ЮKassa пока не настроена'
+}
+
+const PROVIDER_RETRY_DELAY_MS = 500
+const TRANSIENT_NETWORK_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
+
+// Сетевой сбой без ответа провайдера: безопасно повторять с тем же ключом идемпотентности.
+export function isTransientProviderError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const e = error as { status?: unknown; name?: unknown; message?: unknown; code?: unknown; cause?: unknown }
+  if (typeof e.status === 'number') return false
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true
+  if (typeof e.code === 'string' && (TRANSIENT_NETWORK_CODES.has(e.code) || e.code.startsWith('UND_ERR_'))) return true
+  if (e.cause && isTransientProviderError(e.cause)) return true
+  return e.name === 'TypeError' && typeof e.message === 'string' && e.message.includes('fetch failed')
 }
 
 function yookassaCreateFailure(error: unknown, savePaymentMethod: boolean) {

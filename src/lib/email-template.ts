@@ -9,6 +9,8 @@ type ActionEmailInput = {
   ctaLabel: string
   ctaUrl: string
   imageUrl?: string | null
+  links?: Array<{ label: string; url: string }>
+  linksTitle?: string
   expiry: string
   securityNote: string
 }
@@ -84,6 +86,15 @@ export function renderActionEmail(input: ActionEmailInput) {
                         </tr>
                       </table>
 
+                      ${
+                        input.links?.length
+                          ? `<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#334155;">${escapeHtml(input.linksTitle ?? '')}</p>
+                      ${input.links
+                        .map((link) => `<p style="margin:0 0 6px;font-size:14px;line-height:1.6;"><a href="${escapeAttribute(link.url)}" style="color:#2563eb;text-decoration:none;">${escapeHtml(link.label)}</a></p>`)
+                        .join('')}
+                      <div style="height:18px;"></div>`
+                          : ''
+                      }
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 24px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;">
                         <tr>
                           <td style="padding:16px 18px;font-family:Arial,Helvetica,sans-serif;">

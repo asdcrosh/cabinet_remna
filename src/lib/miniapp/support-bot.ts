@@ -19,12 +19,16 @@ export function isSupportCategory(value: string): value is SupportCategoryValue 
 
 // Обращения из бота проходят через те же таблицы и уведомления, что и из кабинета:
 // диалог виден в обоих местах сразу.
-export async function createTicketFromBot(userId: string, category: SupportCategoryValue, message: string, attachment?: BotSupportAttachment | null): Promise<BotSupportResult> {
+export async function createTicketFromBot(userId: string, category: SupportCategoryValue, message: string, attachment?: BotSupportAttachment | null,
+  options?: { skipRateLimit?: boolean }): Promise<BotSupportResult> {
   const text = message.trim()
   if (text.length < 5) return { ok: false, error: 'Напишите чуть подробнее — от 5 символов.' }
   if (text.length > 3000) return { ok: false, error: 'Сообщение слишком длинное. Сократите до 3000 символов.' }
-  const limited = await rateLimitKey(`bot-support:create:${userId}`, 5, 10 * 60 * 1000)
-  if (!limited.ok) return { ok: false, error: 'Слишком много обращений. Попробуйте позже.' }
+  // Системные обращения (например, из «Что помешало?») не должны упираться в лимит ручных.
+  if (!options?.skipRateLimit) {
+    const limited = await rateLimitKey(`bot-support:create:${userId}`, 5, 10 * 60 * 1000)
+    if (!limited.ok) return { ok: false, error: 'Слишком много обращений. Попробуйте позже.' }
+  }
 
   const ticket = await prisma.supportTicket.create({
     data: {

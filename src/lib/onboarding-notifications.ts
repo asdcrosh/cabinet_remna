@@ -3,7 +3,7 @@ import { getAppUrl } from '@/lib/app-url'
 import { renderActionEmail } from '@/lib/email-template'
 import { logWarn } from '@/lib/logger'
 import { notifyUser } from '@/lib/notifications'
-import { buildPlanCatalog } from '@/lib/plan-catalog'
+import { monthlyOffers } from '@/lib/plan-monthly-price'
 import { prisma } from '@/lib/prisma'
 import { escapeTelegramHtml } from '@/lib/telegram-format'
 import { effectiveNextPurchaseDiscountPercent, grantNextPurchaseDiscount } from '@/lib/user-discounts'
@@ -229,23 +229,6 @@ async function processConnectReminder(candidate: OnboardingCandidate, now: Date,
   if (await alreadyNotified(candidate.userId, CONNECT_REMINDER_TYPE, connectReminderKey(candidate, reminder.key))) return false
   if (await connection()) return false
   return delivered(await sendConnectReminder(candidate, reminder.key))
-}
-
-// Цены за месяц по платным срочным тарифам; первая самая низкая — «выгоднее всего».
-async function monthlyOffers(userId: string) {
-  const catalog = await buildPlanCatalog({ userId })
-  const offers = catalog.plans
-    .filter((plan) => !plan.isPromo && !plan.unlimitedDuration && plan.priceKopecks > 0 && plan.durationDays > 0)
-    .map((plan) => ({
-      id: plan.id,
-      name: plan.name,
-      monthlyRubles: Math.round(plan.priceKopecks * 30 / plan.durationDays / 100),
-    }))
-  const best = offers.reduce<(typeof offers)[number] | null>(
-    (min, offer) => (!min || offer.monthlyRubles < min.monthlyRubles ? offer : min),
-    null
-  )
-  return { offers, best }
 }
 
 async function sendTrialEnding(candidate: OnboardingCandidate, dedupeKey: string) {
