@@ -3,6 +3,9 @@ import { prisma } from './prisma'
 
 const SETTINGS_ID = 'default'
 const DEFAULT_REFERRAL_BONUS_DAYS = 7
+const DEFAULT_REFERRED_TRIAL_DAYS = 7
+const DEFAULT_REFERRED_DISCOUNT_PERCENT = 20
+const DEFAULT_REFERRED_DISCOUNT_HOURS = 48
 
 export type ReferralSettings = {
   trigger: ReferralRewardTrigger
@@ -12,6 +15,9 @@ export type ReferralSettings = {
   referredBonusDays: number
   referrerAttempts: number
   referredAttempts: number
+  referredTrialDays: number
+  referredDiscountPercent: number
+  referredDiscountHoursAfterTrial: number
   promotionEndsAt: string | null
 }
 
@@ -25,6 +31,9 @@ export const STANDARD_REFERRAL_SETTINGS: ReferralSettings = {
   referredBonusDays: 0,
   referrerAttempts: 0,
   referredAttempts: 0,
+  referredTrialDays: DEFAULT_REFERRED_TRIAL_DAYS,
+  referredDiscountPercent: DEFAULT_REFERRED_DISCOUNT_PERCENT,
+  referredDiscountHoursAfterTrial: DEFAULT_REFERRED_DISCOUNT_HOURS,
   promotionEndsAt: null,
 }
 
@@ -42,6 +51,9 @@ export async function getReferralSettings(
     referredBonusDays: 0,
     referrerAttempts: envInt('BONUS_BOX_REFERRER_ATTEMPTS', 2, 0, 100),
     referredAttempts: envInt('BONUS_BOX_REFERRED_ATTEMPTS', 1, 0, 100),
+    referredTrialDays: DEFAULT_REFERRED_TRIAL_DAYS,
+    referredDiscountPercent: DEFAULT_REFERRED_DISCOUNT_PERCENT,
+    referredDiscountHoursAfterTrial: DEFAULT_REFERRED_DISCOUNT_HOURS,
     promotionEndsAt: null,
   }
 }
@@ -86,8 +98,21 @@ function normalizeReferralSettings(
     referredBonusDays: clamp(input.referredBonusDays, 0, 365),
     referrerAttempts: clamp(input.referrerAttempts, 0, 100),
     referredAttempts: clamp(input.referredAttempts, 0, 100),
+    referredTrialDays: intInRangeOr(input.referredTrialDays, 1, 30, DEFAULT_REFERRED_TRIAL_DAYS),
+    referredDiscountPercent: intInRangeOr(
+      input.referredDiscountPercent, 0, 99, DEFAULT_REFERRED_DISCOUNT_PERCENT
+    ),
+    referredDiscountHoursAfterTrial: intInRangeOr(
+      input.referredDiscountHoursAfterTrial, 1, 720, DEFAULT_REFERRED_DISCOUNT_HOURS
+    ),
     promotionEndsAt: normalizeDate(input.promotionEndsAt),
   }
+}
+
+function intInRangeOr(value: unknown, min: number, max: number, fallback: number) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : fallback
 }
 
 function normalizeDate(value: string | Date | null | undefined) {
