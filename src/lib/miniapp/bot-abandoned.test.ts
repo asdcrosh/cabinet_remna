@@ -46,6 +46,45 @@ describe('bot payment screen devices', () => {
   })
 })
 
+describe('bot retry screen price and Stars button', () => {
+  const plan = {
+    ...miniAppDemo.plans[0]!, autoRenewalOn: false, devices: 3, initialDevices: 3, maxDevices: 5,
+    extraDevicePriceKopecks: 10000, priceKopecks: 29900,
+  }
+  beforeEach(() => {
+    mocks.getOverview.mockResolvedValue({ ...miniAppDemo, plans: [plan] })
+  })
+
+  it('prices the order with the chosen device count', async () => {
+    mocks.resolveOrder.mockResolvedValue({ planId: 'demo', deviceLimit: 5, whitelistAddon: false, promoCode: null })
+    const html = await getBotRetryScreen(1, 'pay-1')
+    expect(html).toContain('<td>💰 Стоимость</td><td>499 ₽</td>')
+  })
+
+  it('hides the Stars button when devices differ from the plan default', async () => {
+    mocks.resolveOrder.mockResolvedValue({ planId: 'demo', deviceLimit: 5, whitelistAddon: false, promoCode: null })
+    expect(await getBotRetryScreen(1, 'pay-1')).not.toContain('Stars')
+  })
+
+  it('hides the Stars button when a promo is carried', async () => {
+    mocks.resolveOrder.mockResolvedValue({ planId: 'demo', deviceLimit: 3, whitelistAddon: false, promoCode: 'SAVE10' })
+    mocks.findPromo.mockResolvedValue({ code: 'SAVE10', discountPercent: 10 })
+    expect(await getBotRetryScreen(1, 'pay-1')).not.toContain('Stars')
+  })
+
+  it('keeps the Stars button for a default order without a promo', async () => {
+    mocks.resolveOrder.mockResolvedValue({ planId: 'demo', deviceLimit: 3, whitelistAddon: false, promoCode: null })
+    const html = await getBotRetryScreen(1, 'pay-1')
+    expect(html).toContain('Stars')
+    expect(html).toContain('buy:demo')
+  })
+
+  it('keeps the Stars button on the regular promo screen', async () => {
+    const html = await getBotPaymentScreen(1, 'demo', { code: 'SAVE10', discountPercent: 10 })
+    expect(html).toContain('buyp:demo:SAVE10')
+  })
+})
+
 describe('getBotRetryScreen', () => {
   it('opens the payment screen of the same order with devices and a valid promo', async () => {
     mocks.resolveOrder.mockResolvedValue({ planId: 'demo', deviceLimit: 2, whitelistAddon: false, promoCode: 'SAVE10' })

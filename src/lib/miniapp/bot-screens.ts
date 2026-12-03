@@ -14,7 +14,7 @@ import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from '@/
 import { createBotCheckoutGrant, telegramRubleMethods } from './ruble-payments'
 import { isYookassaConfigured } from '@/lib/yookassa'
 import { getFeatureFlags } from '@/lib/feature-flags'
-import { calculatePlanPurchase } from '@/lib/plan-purchase'
+import { calculatePlanPurchase, DeviceLimitSelectionError } from '@/lib/plan-purchase'
 import { calculatePercentDiscount, PromoCodeError } from '@/lib/promo-codes'
 import { calculateUserDiscount } from '@/lib/user-discounts'
 import type { MiniAppOverview } from './model'
@@ -158,13 +158,21 @@ export async function getBotScreen(telegramId: number, screen: BotScreen, notice
 }
 
 export function quoteBotPayment(overview: MiniAppOverview | null, planId: string,
-  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, discounts?: Parameters<typeof calculateUserDiscount>[1] | null): BotPaymentQuote | null {
+  promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, discounts?: Parameters<typeof calculateUserDiscount>[1] | null,
+  devices?: number | null): BotPaymentQuote | null {
   const plan = overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return null
-  const pricing = calculatePlanPurchase({
-    priceKopecks: plan.priceKopecks, deviceLimit: plan.devices, maxDeviceLimit: plan.maxDevices,
-    extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
-  }, plan.initialDevices)
+  let pricing: ReturnType<typeof calculatePlanPurchase>
+  try {
+    pricing = calculatePlanPurchase({
+      priceKopecks: plan.priceKopecks, deviceLimit: plan.devices, maxDeviceLimit: plan.maxDevices,
+      extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
+    }, devices ?? plan.initialDevices)
+  } catch (error) {
+    // Число устройств из старого заказа может выйти за пределы тарифа — цену не показываем.
+    if (devices != null && error instanceof DeviceLimitSelectionError) return null
+    throw error
+  }
   let promoDiscountKopecks = 0
   if (promo) {
     try {
@@ -187,7 +195,7 @@ export function quoteBotPayment(overview: MiniAppOverview | null, planId: string
   return { amountKopecks, starsAmount }
 }
 
-export async function getBotPaymentScreen(telegramId: number, planId: string, promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, devices?: number | null) {
+export async function getBotPaymentScreen(telegramId: number, planId: string, promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, devices?: number | null, retry = false) {
   const hasBotRublePayments = telegramRubleMethods('bot').length > 0
   const [input, account, yookassaAvailable] = await Promise.all([
     getBotScreenInput(telegramId, 'plans'),
@@ -196,8 +204,8 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
     hasBotRublePayments ? isYookassaConfigured() : false,
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
-  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account),
-    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices)
+  return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account, devices),
+    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices, retry)
 }
 
 // Проверяет, что промокод доступен именно этому пользователю (выдан ему и не использован).
@@ -347,7 +355,7 @@ export async function getBotRetryScreen(telegramId: number, paymentId: string) {
   const promo = order.promoCode
     ? await prisma.promoCode.findUnique({ where: { code: order.promoCode }, select: { code: true, discountPercent: true } })
     : null
-  return getBotPaymentScreen(telegramId, order.planId, promo, order.deviceLimit)
+  return getBotPaymentScreen(telegramId, order.planId, promo, order.deviceLimit, true)
 }
 
 // Ответ на «Что помешало?»: общий текст из abandonReasonReply, кнопки зависят от причины.

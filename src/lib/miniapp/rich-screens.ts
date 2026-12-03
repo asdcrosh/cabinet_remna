@@ -508,7 +508,7 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
-  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }, devices?: number | null) {
+  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }, devices?: number | null, retry = false) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
@@ -544,7 +544,9 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   } else {
     parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
   }
-  if (input.overview?.starsEnabled && input.overview.starsRateKopecks) {
+  // «Оплатить заново»: кнопка Stars продаёт тариф с устройствами по умолчанию и без промокода — другой заказ.
+  const starsSellsSameOrder = !retry || (!promo && (devices == null || devices === plan.initialDevices))
+  if (starsSellsSameOrder && input.overview?.starsEnabled && input.overview.starsRateKopecks) {
     const label = quote?.starsAmount == null ? '⭐ Оплатить в Stars'
       : `⭐ Оплатить ${quote.starsAmount.toLocaleString('ru-RU')} Stars`
     parts.push(row(cb(label, promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`)))
