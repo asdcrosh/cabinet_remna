@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   findRemnashopUserByTelegramId: vi.fn(),
   notifyUser: vi.fn(),
   logWarn: vi.fn(),
+  grantNextPurchaseDiscount: vi.fn(),
+  getEffectiveReferralSettings: vi.fn(),
+  isFeatureEnabled: vi.fn(),
   tx: {
     payment: { create: vi.fn() },
     trialPlanRedemption: { create: vi.fn() },
@@ -23,6 +26,9 @@ vi.mock('@/lib/prisma', () => ({ prisma: mocks.prisma }))
 vi.mock('@/lib/provisioning', () => ({ provisionPaymentSubscription: mocks.provisionPaymentSubscription }))
 vi.mock('@/lib/telegram-link-sync', () => ({ findRemnashopUserByTelegramId: mocks.findRemnashopUserByTelegramId }))
 vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
+vi.mock('@/lib/user-discounts', () => ({ grantNextPurchaseDiscount: mocks.grantNextPurchaseDiscount }))
+vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.getEffectiveReferralSettings }))
+vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: mocks.isFeatureEnabled }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn }))
 
 import {
@@ -31,6 +37,7 @@ import {
   grantWelcomeTrialOnLogin,
   notifyWelcomeTrialReady,
   pluralDays,
+  referralWelcomeText,
   welcomeTrialReadyText,
 } from './welcome-trial'
 
@@ -69,6 +76,14 @@ const setting = {
   promoCodeId: null,
   trialPlan,
 }
+
+const referralSettings = { referredTrialDays: 7, referredDiscountPercent: 20, referredDiscountHoursAfterTrial: 48 }
+
+beforeEach(() => {
+  mocks.getEffectiveReferralSettings.mockResolvedValue(referralSettings)
+  mocks.isFeatureEnabled.mockResolvedValue(true)
+  mocks.grantNextPurchaseDiscount.mockResolvedValue({ applied: true })
+})
 
 const newTelegramUser = {
   id: 'user-1',
@@ -286,6 +301,126 @@ describe('grantWelcomeTrial', () => {
   })
 })
 
+describe('grantWelcomeTrial for an invited user', () => {
+  const invited = { ...newTelegramUser, referredById: 'friend-1', referredBy: { name: 'Иван', telegramUsername: 'ivan_tg' } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.getEffectiveReferralSettings.mockResolvedValue(referralSettings)
+    mocks.isFeatureEnabled.mockResolvedValue(true)
+    mocks.grantNextPurchaseDiscount.mockResolvedValue({ applied: true })
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValue(setting)
+    mocks.prisma.user.findUnique.mockResolvedValue(invited)
+    mocks.prisma.$transaction.mockImplementation(async (callback: (tx: typeof mocks.tx) => unknown) => callback(mocks.tx))
+    mocks.tx.payment.create.mockResolvedValue({ id: 'payment-1' })
+    mocks.provisionPaymentSubscription.mockResolvedValue({})
+    vi.stubEnv('REMNASHOP_DATABASE_URL', '')
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('gives 7 days on a 3-day plan and a 20% discount until 48 h after the trial', async () => {
+    const result = await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)
+
+    expect(result).toEqual({ status: 'granted', paymentId: 'payment-1', planName: 'Пробный', durationDays: 7, referral: { referrerName: 'Иван', discountPercent: 20 } })
+    expect(mocks.provisionPaymentSubscription).toHaveBeenCalledWith(expect.objectContaining({
+      plan: expect.objectContaining({ durationDays: 7 }),
+    }))
+    expect(mocks.tx.payment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        promoCodeSnapshot: { type: 'welcome_trial', offerId: 'default', planId: trialPlan.id, referred: true, durationDays: 7 },
+      }),
+    })
+    expect(mocks.grantNextPurchaseDiscount).toHaveBeenCalledWith(
+      { userId: 'user-1', percent: 20, expiresAt: new Date(now.getTime() + (7 * 24 + 48) * 3600_000) },
+      now
+    )
+  })
+
+  it('does not lower a plan that is longer than the invitee trial', async () => {
+    mocks.getEffectiveReferralSettings.mockResolvedValue({ ...referralSettings, referredTrialDays: 2 })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ durationDays: 3 })
+  })
+
+  it('grants the discount also when provisioning is delayed', async () => {
+    mocks.provisionPaymentSubscription.mockRejectedValueOnce(new Error('panel down'))
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toEqual({ status: 'provisioning', paymentId: 'payment-1', referral: { referrerName: 'Иван', discountPercent: 20 } })
+    expect(mocks.grantNextPurchaseDiscount).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips the discount at 0% and keeps the longer trial', async () => {
+    mocks.getEffectiveReferralSettings.mockResolvedValue({ ...referralSettings, referredDiscountPercent: 0 })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ durationDays: 7 })
+    expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
+  })
+
+  it('does not fail the trial when the discount cannot be granted', async () => {
+    mocks.grantNextPurchaseDiscount.mockRejectedValue(new Error('db down'))
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ status: 'granted', durationDays: 7 })
+    expect(mocks.logWarn).toHaveBeenCalledWith('welcome_trial.referred_discount_failed', { userId: 'user-1', message: 'db down' })
+  })
+
+  it('treats the user as not invited when referrals are off', async () => {
+    mocks.isFeatureEnabled.mockResolvedValue(false)
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ durationDays: 3 })
+    expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
+  })
+
+  it('leaves users without a referrer as before', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...newTelegramUser, referredById: null, referredBy: null })
+    expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ durationDays: 3 })
+    expect(mocks.grantNextPurchaseDiscount).not.toHaveBeenCalled()
+    expect(mocks.tx.payment.create.mock.calls[0]?.[0].data.promoCodeSnapshot).toEqual({ type: 'welcome_trial', offerId: 'default', planId: trialPlan.id })
+  })
+
+  it('shows the invitation notice on login and sends the ready message with the real length', async () => {
+    mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...invited, telegramId: null, email: 'p@example.com', emailVerifiedAt: new Date(), createdAt: new Date(),
+    })
+    expect(await grantWelcomeTrialOnLogin('user-1', 'WEB', 'ev')).toEqual({
+      notice: 'Вас пригласил Иван: 7 дней бесплатно и −20% на первую покупку',
+    })
+    expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({ title: 'VPN готов на 7 дней' }))
+  })
+
+  it('falls back to the Telegram username, then to «друг»', async () => {
+    mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, referredBy: { name: null, telegramUsername: 'ivan_tg' } })
+    expect(await grantWelcomeTrialOnLogin('user-1', 'BOT', 'ev')).toEqual({
+      notice: 'Вас пригласил ivan_tg: 7 дней бесплатно и −20% на первую покупку',
+    })
+    vi.clearAllMocks()
+    mocks.getEffectiveReferralSettings.mockResolvedValue(referralSettings)
+    mocks.isFeatureEnabled.mockResolvedValue(true)
+    mocks.grantNextPurchaseDiscount.mockResolvedValue({ applied: true })
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValue(setting)
+    mocks.prisma.$transaction.mockImplementation(async (callback: (tx: typeof mocks.tx) => unknown) => callback(mocks.tx))
+    mocks.tx.payment.create.mockResolvedValue({ id: 'payment-1' })
+    mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, referredBy: { name: ' ', telegramUsername: null } })
+    expect((await grantWelcomeTrialOnLogin('user-1', 'BOT', 'ev'))?.notice).toContain('Вас пригласил друг:')
+  })
+})
+
+describe('referralWelcomeText', () => {
+  it('builds the invitation line with and without a discount', () => {
+    expect(referralWelcomeText({ referrerName: 'Иван', trialDays: 7, discountPercent: 20 }))
+      .toBe('Вас пригласил Иван: 7 дней бесплатно и −20% на первую покупку')
+    expect(referralWelcomeText({ referrerName: 'Иван', trialDays: 7, discountPercent: 0 }))
+      .toBe('Вас пригласил Иван: 7 дней бесплатно')
+  })
+})
+
+describe('welcome trial duration while provisioning', () => {
+  it('reads the granted length from the payment snapshot before the plan', async () => {
+    mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
+    mocks.prisma.payment.findUnique.mockResolvedValue({ promoCodeSnapshot: { type: 'welcome_trial', durationDays: 7 }, plan: { durationDays: 3 } })
+    await notifyWelcomeTrialReady('user-1', { status: 'provisioning', paymentId: 'payment-9' })
+    expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({ title: 'VPN готов на 7 дней' }))
+  })
+})
+
 describe('welcome trial texts', () => {
   it('pluralizes days', () => {
     expect([1, 2, 3, 5, 11, 21, 22].map(pluralDays)).toEqual(['1 день', '2 дня', '3 дня', '5 дней', '11 дней', '21 день', '22 дня'])
@@ -340,7 +475,7 @@ describe('notifyWelcomeTrialReady', () => {
 
     expect(mocks.prisma.payment.findUnique).toHaveBeenCalledWith({
       where: { id: 'payment-2' },
-      select: { plan: { select: { durationDays: true } } },
+      select: { promoCodeSnapshot: true, plan: { select: { durationDays: true } } },
     })
     expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
       dedupeKey: 'onboarding:trial-ready:payment-2',

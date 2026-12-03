@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   buildPlanCatalog: vi.fn(),
   grantNextPurchaseDiscount: vi.fn(),
   logWarn: vi.fn(),
+  getEffectiveReferralSettings: vi.fn(),
   refreshUserVpnConnection: vi.fn(),
 }))
 
@@ -26,6 +27,7 @@ vi.mock('@/lib/prisma', () => ({
     notificationLog: { findFirst: mocks.notificationLogFindFirst },
   },
 }))
+vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.getEffectiveReferralSettings }))
 vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('@/lib/app-url', () => ({ getAppUrl: () => 'https://app.test' }))
 vi.mock('@/lib/plan-catalog', () => ({ buildPlanCatalog: mocks.buildPlanCatalog }))
@@ -65,6 +67,7 @@ function resetMocks() {
   mocks.subscriptions.mockImplementation(async ({ where }: { where: { userId: { in: string[] } } }) =>
     where.userId.in.map((userId) => ({ userId, planId: 'plan-1', expireAt: trialExpireAt })))
   mocks.paymentCount.mockResolvedValue(0)
+  mocks.getEffectiveReferralSettings.mockResolvedValue({ referredTrialDays: 3 })
   mocks.welcomeBonusSetting.mockResolvedValue({ trialEndDiscountPercent: 20, trialEndDiscountHours: 48 })
   mocks.userNotificationFindFirst.mockResolvedValue(null)
   mocks.notificationLogFindFirst.mockResolvedValue(null)
@@ -422,6 +425,23 @@ describe('onboarding candidate lookback', () => {
     })
     await reconcileOnboardingNotifications({ now })
     expect(mocks.redemptions.mock.calls[0]?.[0].where.createdAt).toEqual({ gte: new Date(now.getTime() - 7 * 86400_000) })
+  })
+
+  it('covers the longer trial of invited users', async () => {
+    mocks.getEffectiveReferralSettings.mockResolvedValue({ referredTrialDays: 14 })
+    mocks.welcomeBonusSetting.mockResolvedValue({
+      trialEndDiscountPercent: 20, trialEndDiscountHours: 48, trialPlan: { durationDays: 3 },
+    })
+    await reconcileOnboardingNotifications({ now })
+    expect(mocks.redemptions.mock.calls[0]?.[0].where.createdAt).toEqual({ gte: new Date(now.getTime() - 16 * 86400_000) })
+  })
+
+  it('does not remind about the end of a 7-day trial on day 3', async () => {
+    trialExpireAt = new Date(now.getTime() + 4 * 86400_000)
+    mocks.redemptions.mockResolvedValue([redemption(72, { connected: hoursAgo(60) })])
+    const result = await reconcileOnboardingNotifications({ now })
+    expect(result.trialEnding).toBe(0)
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
   })
 
   it('looks back the trial length plus two days for long trials, reading the setting once', async () => {
