@@ -74,6 +74,7 @@ export function PlanCatalog({
     const devices = plans.find((item) => item.id === checkoutPlan.id)?.initialDeviceLimit ?? checkoutPlan.initialDeviceLimit ?? checkoutPlan.deviceLimit
     apiFetch<NonNullable<PlanCardProps['initialAppliedPromo']>>('/api/promo-codes/validate', {
       method: 'POST',
+      silent: true,
       body: JSON.stringify({ planId: checkoutPlan.id, deviceLimit: devices, promoCode: linkedPromoCode }),
     })
       .then((applied) => setLinkedPromo({ status: 'applied', applied }))
