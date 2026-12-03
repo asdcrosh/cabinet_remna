@@ -278,7 +278,8 @@ async function shouldSkipReminder(payment: ReminderCandidate, now: Date) {
       userId: payment.userId,
       purchaseType: 'SUBSCRIPTION',
       OR: [
-        { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, updatedAt: { gt: abandonedAt } },
+        { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, paidAt: { gt: abandonedAt } },
+        { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, paidAt: null, createdAt: { gt: abandonedAt } },
         { status: 'PENDING' },
       ],
     },

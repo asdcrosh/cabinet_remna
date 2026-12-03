@@ -282,6 +282,8 @@ describe('reconcileAbandonedCheckoutReminders', () => {
     abandonReason: string | null
     abandonReminderSentAt: Date | null
     updatedAt: Date
+    createdAt: Date
+    paidAt: Date | null
     purchaseType: string
     origin: string
   }
@@ -296,6 +298,8 @@ describe('reconcileAbandonedCheckoutReminders', () => {
     abandonReason: null,
     abandonReminderSentAt: null,
     updatedAt: hoursAgo(25),
+    createdAt: hoursAgo(26),
+    paidAt: null,
     purchaseType: 'SUBSCRIPTION',
     origin: 'MANUAL',
     ...patch,
@@ -333,9 +337,13 @@ describe('reconcileAbandonedCheckoutReminders', () => {
       if (where.abandonReminderSentAt) {
         return others.find((r) => r.abandonReminderSentAt && r.abandonReminderSentAt > where.abandonReminderSentAt.gt) ?? null
       }
-      return others.find((r) => where.OR.some((clause: Where) => clause.status === 'PENDING'
-        ? r.status === 'PENDING'
-        : r.status === 'SUCCEEDED' && r.amountKopecks > 0 && r.updatedAt > clause.updatedAt.gt)) ?? null
+      return others.find((r) => where.OR.some((clause: Where) => {
+        if (clause.status === 'PENDING') return r.status === 'PENDING'
+        if (r.status !== 'SUCCEEDED' || r.amountKopecks <= 0) return false
+        return clause.paidAt
+          ? r.paidAt !== null && r.paidAt > clause.paidAt.gt
+          : r.paidAt === null && r.createdAt > clause.createdAt.gt
+      })) ?? null
     })
     mocks.paymentUpdateMany.mockImplementation(async ({ where, data }: { where: Where; data: Partial<Row> }) => {
       const ids: string[] = where.id.in ?? [where.id]
@@ -381,12 +389,24 @@ describe('reconcileAbandonedCheckoutReminders', () => {
   })
 
   it('skips when a plan payment succeeded after the cancel', async () => {
-    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, updatedAt: hoursAgo(10) })]
+    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, paidAt: hoursAgo(10) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('skips on a success without paidAt created after the cancel', async () => {
+    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, createdAt: hoursAgo(10) })]
     await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
   })
 
   it('ignores a success that happened before the cancel', async () => {
-    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, updatedAt: hoursAgo(60) })]
+    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, paidAt: hoursAgo(60), createdAt: hoursAgo(61), updatedAt: hoursAgo(60) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+  })
+
+  it('an old success whose row was touched after the cancel does not suppress the reminder', async () => {
+    rows = [row('p1'), row('p2', {
+      status: 'SUCCEEDED', abandonedAt: null, paidAt: hoursAgo(60), createdAt: hoursAgo(61), updatedAt: hoursAgo(2),
+    })]
     await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
   })
 
