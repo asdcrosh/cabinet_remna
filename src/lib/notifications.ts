@@ -527,7 +527,7 @@ export async function notifyPaymentCanceled(paymentId: string, reason = 'Пла�
   })
 }
 
-type CanceledPayment = {
+export type CanceledPayment = {
   id: string
   userId: string
   planId: string
@@ -554,11 +554,52 @@ const ABANDON_REASON_BUTTONS: Array<{ reason: keyof typeof ABANDON_REASON_CODES;
   { reason: 'CHANGED_MIND', label: 'Передумал' },
 ]
 
-async function notifyAbandonedCheckout(payment: CanceledPayment) {
-  const order = await resolveRetryOrder(payment)
-  const retryUrl = buildRetryUrls(order).web
+async function resolveRetryLink(payment: CanceledPayment) {
+  const retryUrl = buildRetryUrls(await resolveRetryOrder(payment)).web
   const appUrl = getAppUrl()
-  const retryPath = retryUrl.startsWith(appUrl) ? retryUrl.slice(appUrl.length) : retryUrl
+  return { retryUrl, retryPath: retryUrl.startsWith(appUrl) ? retryUrl.slice(appUrl.length) : retryUrl }
+}
+
+// Одно напоминание через сутки: тот же заказ, без вопроса «Что помешало?» и без скидок.
+export async function notifyAbandonedCheckoutReminder(payment: CanceledPayment) {
+  const { retryUrl, retryPath } = await resolveRetryLink(payment)
+  const title = 'Заказ ещё ждёт вас'
+  const body = `Тариф «${payment.plan?.name ?? 'выбранный тариф'}» сохранён — оплатить можно в один шаг.`
+  return notifyUser({
+    userId: payment.user.id,
+    type: 'PAYMENT_FAILED',
+    dedupeKey: `abandoned-reminder:${payment.id}`,
+    title,
+    body,
+    actionHref: retryPath,
+    actionLabel: 'Оплатить заново',
+    telegramText: [`<b>${title}</b>`, escapeTelegram(body)].join('\n'),
+    telegramActionUrl: retryUrl,
+    telegramActionLabel: 'Оплатить заново',
+    telegramActionOpenInTelegram: true,
+    telegramBotButtons: [
+      { label: '💳 Оплатить заново', data: `avp:retry:${payment.id}` },
+      { label: 'Передумал', data: `avp:why:${payment.id}:${ABANDON_REASON_CODES.CHANGED_MIND}` },
+    ],
+    emailSubject: `${title} — ${getBrandName()}`,
+    emailText: `${body}\n\nОплатить заново: ${retryUrl}`,
+    emailHtml: renderActionEmail({
+      eyebrow: 'Оплата',
+      title,
+      lead: body,
+      greetingName: payment.user.name,
+      body,
+      ctaLabel: 'Оплатить заново',
+      ctaUrl: retryUrl,
+      expiry: 'Уведомление отправлено автоматически.',
+      securityNote: 'Если вопрос уже решён, дополнительных действий не требуется.',
+    }),
+  })
+}
+
+async function notifyAbandonedCheckout(payment: CanceledPayment) {
+  const { retryUrl, retryPath } = await resolveRetryLink(payment)
+  const appUrl = getAppUrl()
   const title = 'Оплата не завершена'
   const devices = payment.deviceLimit != null ? `, ${pluralDevices(payment.deviceLimit)}` : ''
   const body = `Заказ «${payment.plan?.name ?? 'выбранный тариф'}»${devices} сохранён — можно оплатить в один шаг. Что помешало?`

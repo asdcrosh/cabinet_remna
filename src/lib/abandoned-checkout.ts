@@ -1,6 +1,8 @@
 import type { CheckoutAbandonReason, Prisma } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
 import { miniAppUrl } from '@/lib/miniapp/config'
+import { logWarn } from '@/lib/logger'
+import { getPayingStatus } from '@/lib/paying-user'
 import { cheapestMonthlyPlan } from '@/lib/plan-monthly-price'
 import { prisma } from '@/lib/prisma'
 import { PromoCodeError, normalizePromoCode, validatePromoCodeForPlan } from '@/lib/promo-codes'
@@ -222,4 +224,115 @@ export async function abandonReasonReply(
       : { ok: true, text: 'Не удалось создать обращение. Напишите нам в поддержку — разберёмся.' }
   }
   return { ok: true, text: 'Спасибо, что ответили. Больше не напомним об этом заказе.' }
+}
+
+const HOUR_MS = 60 * 60 * 1000
+const REMINDER_AFTER_MS = 24 * HOUR_MS
+// При простое воркера напоминание старше этого срока уже не шлём.
+const REMINDER_UNTIL_MS = 30 * HOUR_MS
+
+async function loadReminderCandidates(now: Date, batchSize: number, shouldStop: () => boolean) {
+  const candidates = []
+  let cursor: string | undefined
+  while (!shouldStop()) {
+    const page = await prisma.payment.findMany({
+      where: {
+        status: 'CANCELED',
+        purchaseType: 'SUBSCRIPTION',
+        origin: 'MANUAL',
+        amountKopecks: { gt: 0 },
+        abandonReason: null,
+        abandonReminderSentAt: null,
+        abandonedAt: {
+          gt: new Date(now.getTime() - REMINDER_UNTIL_MS),
+          lte: new Date(now.getTime() - REMINDER_AFTER_MS),
+        },
+        ...(cursor ? { id: { gt: cursor } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take: batchSize,
+      include: {
+        user: { select: { id: true, name: true } },
+        plan: { select: { name: true } },
+      },
+    })
+    candidates.push(...page)
+    if (page.length < batchSize) break
+    cursor = page[page.length - 1]?.id
+  }
+  return candidates
+}
+
+type ReminderCandidate = Awaited<ReturnType<typeof loadReminderCandidates>>[number]
+
+// Нужно ли пропустить пользователя: уже напоминали, вернулся к оплате или платит сейчас.
+async function shouldSkipReminder(payment: ReminderCandidate, now: Date) {
+  const recent = await prisma.payment.findFirst({
+    where: { userId: payment.userId, abandonReminderSentAt: { gt: new Date(now.getTime() - REMINDER_AFTER_MS) } },
+    select: { id: true },
+  })
+  if (recent) return true
+  const abandonedAt = payment.abandonedAt ?? payment.createdAt
+  const returned = await prisma.payment.findFirst({
+    where: {
+      userId: payment.userId,
+      purchaseType: 'SUBSCRIPTION',
+      OR: [
+        { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, updatedAt: { gt: abandonedAt } },
+        { status: 'PENDING' },
+      ],
+    },
+    select: { id: true },
+  })
+  if (returned) return true
+  return (await getPayingStatus(payment.userId, now)).paying
+}
+
+// Одно напоминание на пользователя — по самому свежему брошенному заказу.
+export async function reconcileAbandonedCheckoutReminders(options?: {
+  now?: Date
+  batchSize?: number
+  shouldStop?: () => boolean
+}) {
+  const now = options?.now ?? new Date()
+  const batchSize = options?.batchSize ?? 100
+  const shouldStop = options?.shouldStop ?? (() => false)
+
+  const candidates = await loadReminderCandidates(now, batchSize, shouldStop)
+  const byUser = new Map<string, ReminderCandidate[]>()
+  for (const candidate of candidates) {
+    byUser.set(candidate.userId, [...(byUser.get(candidate.userId) ?? []), candidate])
+  }
+
+  // Динамический импорт: notifications тянет этот модуль (isAbandonableCheckout).
+  const { notifyAbandonedCheckoutReminder } = await import('@/lib/notifications')
+  let sent = 0
+  for (const [userId, items] of byUser) {
+    if (shouldStop()) break
+    try {
+      const newest = items.reduce((a, b) => ((b.abandonedAt?.getTime() ?? 0) > (a.abandonedAt?.getTime() ?? 0) ? b : a))
+      if (await shouldSkipReminder(newest, now)) continue
+      // Занимаем напоминание до отправки: два воркера не отправят дважды, а сбой отправки не даст дубль.
+      const claim = await prisma.payment.updateMany({
+        where: { id: newest.id, abandonReminderSentAt: null },
+        data: { abandonReminderSentAt: now },
+      })
+      if (claim.count !== 1) continue
+      const older = items.filter((item) => item.id !== newest.id).map((item) => item.id)
+      if (older.length > 0) {
+        await prisma.payment.updateMany({
+          where: { id: { in: older }, abandonReminderSentAt: null },
+          data: { abandonReminderSentAt: now },
+        })
+      }
+      const result = await notifyAbandonedCheckoutReminder(newest)
+      if (result?.telegram === 'sent' || result?.email === 'sent') sent += 1
+    } catch (error) {
+      logWarn('abandoned_checkout.candidate_failed', {
+        userId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return { sent }
 }

@@ -60,6 +60,7 @@ import {
   notifySupportReply,
   notifyUser,
   notifyWhitelistAddonExpiring,
+  notifyAbandonedCheckoutReminder,
 } from './notifications'
 
 describe('notifyUser', () => {
@@ -851,6 +852,26 @@ describe('notifyPaymentCanceled', () => {
         (code) => `https://cabinet.example.test/dashboard/payments/feedback?payment=pay-1&reason=${code}`
       )
     )
+  })
+
+  it('напоминание: текст, две кнопки, путь в приложении и ссылка в письме', async () => {
+    await notifyAbandonedCheckoutReminder(basePayment)
+
+    const [, message] = broadcastBotMock.sendBroadcastBotMessage.mock.calls[0] as unknown as [number, { text: string; buttons: unknown[] }]
+    expect(message.text).toBe('<b>Заказ ещё ждёт вас</b>\nТариф «Стандарт» сохранён — оплатить можно в один шаг.')
+    expect(message.buttons).toEqual([
+      { label: '💳 Оплатить заново', data: 'avp:retry:pay-1' },
+      { label: 'Передумал', data: 'avp:why:pay-1:no' },
+    ])
+    const inApp = inAppData()
+    expect(inApp).toMatchObject({
+      title: 'Заказ ещё ждёт вас',
+      actionHref: '/dashboard/plans?plan=plan-1&devices=3&checkout=1',
+    })
+    expect(inApp.dedupeKey).toContain('abandoned-reminder:pay-1')
+    const email = emailMock.renderActionEmail.mock.calls[0]?.[0] as { ctaUrl: string; links?: unknown }
+    expect(email.ctaUrl).toBe('https://cabinet.example.test/dashboard/plans?plan=plan-1&devices=3&checkout=1')
+    expect(email.links).toBeUndefined()
   })
 
   it('ставит abandonedAt один раз только для подходящей оплаты', async () => {

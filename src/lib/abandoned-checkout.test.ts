@@ -12,11 +12,21 @@ const mocks = vi.hoisted(() => ({
   eventDelete: vi.fn(),
   cheapest: vi.fn(),
   createTicket: vi.fn(),
+  paymentFindMany: vi.fn(),
+  paymentUpdateMany: vi.fn(),
+  getPayingStatus: vi.fn(),
+  notifyReminder: vi.fn(),
+  logWarn: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    payment: { findFirst: mocks.paymentFindFirst, update: mocks.paymentUpdate },
+    payment: {
+      findFirst: mocks.paymentFindFirst,
+      update: mocks.paymentUpdate,
+      findMany: mocks.paymentFindMany,
+      updateMany: mocks.paymentUpdateMany,
+    },
     promoCode: { findUnique: mocks.promoFindUnique },
     plan: { findUnique: mocks.planFindUnique },
     paymentEvent: {
@@ -26,6 +36,9 @@ vi.mock('@/lib/prisma', () => ({
 }))
 vi.mock('@/lib/plan-monthly-price', () => ({ cheapestMonthlyPlan: mocks.cheapest }))
 vi.mock('@/lib/miniapp/support-bot', () => ({ createTicketFromBot: mocks.createTicket }))
+vi.mock('@/lib/paying-user', () => ({ getPayingStatus: mocks.getPayingStatus }))
+vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn }))
+vi.mock('@/lib/notifications', () => ({ notifyAbandonedCheckoutReminder: mocks.notifyReminder }))
 vi.mock('@/lib/app-url', () => ({ getAppUrl: () => 'https://app.test' }))
 vi.mock('@/lib/miniapp/config', () => ({ miniAppUrl: () => 'https://app.test/miniapp' }))
 vi.mock('@/lib/promo-codes', async (importOriginal) => ({
@@ -41,6 +54,7 @@ import {
   findOwnAbandonedPayment,
   isAbandonableCheckout,
   parseAbandonReasonCode,
+  reconcileAbandonedCheckoutReminders,
   recordAbandonReason,
   resolveRetryOrder,
 } from './abandoned-checkout'
@@ -252,5 +266,190 @@ describe('abandonReasonReply', () => {
     expect(mocks.paymentUpdate).not.toHaveBeenCalled()
     expect(mocks.eventCreate).not.toHaveBeenCalled()
     expect(mocks.createTicket).not.toHaveBeenCalled()
+  })
+})
+
+describe('reconcileAbandonedCheckoutReminders', () => {
+  const now = new Date('2026-12-03T12:00:00.000Z')
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3600_000)
+
+  type Row = {
+    id: string
+    userId: string
+    status: string
+    amountKopecks: number
+    abandonedAt: Date | null
+    abandonReason: string | null
+    abandonReminderSentAt: Date | null
+    updatedAt: Date
+    purchaseType: string
+    origin: string
+  }
+  let rows: Row[]
+
+  const row = (id: string, patch: Partial<Row> = {}): Row => ({
+    id,
+    userId: 'u1',
+    status: 'CANCELED',
+    amountKopecks: 19900,
+    abandonedAt: hoursAgo(25),
+    abandonReason: null,
+    abandonReminderSentAt: null,
+    updatedAt: hoursAgo(25),
+    purchaseType: 'SUBSCRIPTION',
+    origin: 'MANUAL',
+    ...patch,
+  })
+
+  type Where = Record<string, any>
+  const matchesCandidate = (r: Row, where: Where) =>
+    r.status === where.status
+    && r.purchaseType === where.purchaseType
+    && r.origin === where.origin
+    && r.amountKopecks > where.amountKopecks.gt
+    && r.abandonReason === where.abandonReason
+    && r.abandonReminderSentAt === where.abandonReminderSentAt
+    && r.abandonedAt !== null
+    && r.abandonedAt > where.abandonedAt.gt
+    && r.abandonedAt <= where.abandonedAt.lte
+    && (!where.id || r.id > where.id.gt)
+
+  beforeEach(() => {
+    rows = []
+    mocks.paymentFindMany.mockImplementation(async ({ where, take }: { where: Where; take: number }) =>
+      rows.filter((r) => matchesCandidate(r, where)).sort((a, b) => a.id.localeCompare(b.id)).slice(0, take)
+        .map((r) => ({
+          ...r,
+          planId: 'plan-1',
+          deviceLimit: 3,
+          promoCodeId: null,
+          promoCodeSnapshot: null,
+          addonSnapshot: null,
+          user: { id: r.userId, name: 'Анна' },
+          plan: { name: 'Стандарт' },
+        })))
+    mocks.paymentFindFirst.mockImplementation(async ({ where }: { where: Where }) => {
+      const others = rows.filter((r) => r.userId === where.userId)
+      if (where.abandonReminderSentAt) {
+        return others.find((r) => r.abandonReminderSentAt && r.abandonReminderSentAt > where.abandonReminderSentAt.gt) ?? null
+      }
+      return others.find((r) => where.OR.some((clause: Where) => clause.status === 'PENDING'
+        ? r.status === 'PENDING'
+        : r.status === 'SUCCEEDED' && r.amountKopecks > 0 && r.updatedAt > clause.updatedAt.gt)) ?? null
+    })
+    mocks.paymentUpdateMany.mockImplementation(async ({ where, data }: { where: Where; data: Partial<Row> }) => {
+      const ids: string[] = where.id.in ?? [where.id]
+      const hit = rows.filter((r) => ids.includes(r.id) && r.abandonReminderSentAt === where.abandonReminderSentAt)
+      for (const r of hit) Object.assign(r, data)
+      return { count: hit.length }
+    })
+    mocks.getPayingStatus.mockResolvedValue({ paying: false })
+    mocks.notifyReminder.mockResolvedValue({ telegram: 'sent', email: 'skipped' })
+  })
+
+  it('does not remind 23h after abandonment', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(23) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+    expect(mocks.notifyReminder).not.toHaveBeenCalled()
+  })
+
+  it('reminds 25h after abandonment and stamps the payment', async () => {
+    rows = [row('p1')]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+    expect(mocks.notifyReminder).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyReminder.mock.calls[0]?.[0]).toMatchObject({ id: 'p1' })
+    expect(rows[0]?.abandonReminderSentAt).toEqual(now)
+  })
+
+  it('does not remind 31h after abandonment', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(31) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('uses abandonedAt rather than updatedAt for the window', async () => {
+    rows = [row('p1', { updatedAt: hoursAgo(1) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+  })
+
+  it('skips payments with an answered reason, an earlier reminder, or not abandoned yet', async () => {
+    rows = [
+      row('p1', { abandonReason: 'EXPENSIVE' }),
+      row('p2', { userId: 'u2', abandonReminderSentAt: hoursAgo(1) }),
+      row('p3', { userId: 'u3', abandonedAt: null }),
+    ]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('skips when a plan payment succeeded after the cancel', async () => {
+    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, updatedAt: hoursAgo(10) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('ignores a success that happened before the cancel', async () => {
+    rows = [row('p1'), row('p2', { status: 'SUCCEEDED', abandonedAt: null, updatedAt: hoursAgo(60) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+  })
+
+  it('skips when the user has a pending payment', async () => {
+    rows = [row('p1'), row('p2', { status: 'PENDING', abandonedAt: null })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('skips an actively paying user', async () => {
+    rows = [row('p1')]
+    mocks.getPayingStatus.mockResolvedValue({ paying: true })
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+    expect(mocks.getPayingStatus).toHaveBeenCalledWith('u1', now)
+  })
+
+  it('skips when another reminder went out to the user within 24h', async () => {
+    rows = [row('p1'), row('p0', { abandonedAt: hoursAgo(40), abandonReminderSentAt: hoursAgo(10) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('sends one reminder for the newest of two abandoned orders and stamps both', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(29) }), row('p2', { abandonedAt: hoursAgo(25) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+    expect(mocks.notifyReminder).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyReminder.mock.calls[0]?.[0]).toMatchObject({ id: 'p2' })
+    expect(rows.every((r) => r.abandonReminderSentAt?.getTime() === now.getTime())).toBe(true)
+  })
+
+  it('does not send a second time on the next tick', async () => {
+    rows = [row('p1')]
+    await reconcileAbandonedCheckoutReminders({ now })
+    await expect(reconcileAbandonedCheckoutReminders({ now: new Date(now.getTime() + 60_000) })).resolves.toEqual({ sent: 0 })
+    expect(mocks.notifyReminder).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send when another worker already claimed the payment', async () => {
+    rows = [row('p1')]
+    mocks.paymentUpdateMany.mockResolvedValueOnce({ count: 0 })
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+    expect(mocks.notifyReminder).not.toHaveBeenCalled()
+  })
+
+  it('keeps the stamp and logs when sending throws, then continues with other users', async () => {
+    rows = [row('p1'), row('p2', { userId: 'u2' })]
+    mocks.notifyReminder.mockRejectedValueOnce(new Error('boom'))
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+    expect(rows[0]?.abandonReminderSentAt).toEqual(now)
+    expect(mocks.logWarn).toHaveBeenCalledWith('abandoned_checkout.candidate_failed', expect.objectContaining({ userId: 'u1' }))
+  })
+
+  it('counts only real deliveries', async () => {
+    rows = [row('p1')]
+    mocks.notifyReminder.mockResolvedValue({ telegram: 'skipped', email: 'skipped', inApp: 'created' })
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('pages candidates by cursor', async () => {
+    rows = [row('p1', { userId: 'u1' }), row('p2', { userId: 'u2' }), row('p3', { userId: 'u3' })]
+    await expect(reconcileAbandonedCheckoutReminders({ now, batchSize: 2 })).resolves.toEqual({ sent: 3 })
+  })
+
+  it('stops when asked to', async () => {
+    rows = [row('p1')]
+    await expect(reconcileAbandonedCheckoutReminders({ now, shouldStop: () => true })).resolves.toEqual({ sent: 0 })
   })
 })
