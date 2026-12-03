@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isCheckoutRequested, parseRequestedDevices } from './checkout-link-params'
+import { canAutoOpenCheckout, isCheckoutRequested, parseRequestedDevices } from './checkout-link-params'
 
 describe('parseRequestedDevices', () => {
   const range = { min: 3, max: 10, adjustable: true }
@@ -25,5 +25,23 @@ describe('isCheckoutRequested', () => {
   it('включается только значением 1', () => {
     expect(isCheckoutRequested('1')).toBe(true)
     for (const raw of ['0', 'true', '', undefined, null]) expect(isCheckoutRequested(raw)).toBe(false)
+  })
+})
+
+describe('canAutoOpenCheckout', () => {
+  it('ждёт, пока идёт проверка промокода', () => {
+    expect(canAutoOpenCheckout({ hasLinkedPromo: true, promoStatus: 'validating' })).toBe(false)
+  })
+
+  it('открывает, когда промокод применён', () => {
+    expect(canAutoOpenCheckout({ hasLinkedPromo: true, promoStatus: 'applied' })).toBe(true)
+  })
+
+  it('открывает без промокода, когда он отклонён', () => {
+    expect(canAutoOpenCheckout({ hasLinkedPromo: true, promoStatus: 'failed' })).toBe(true)
+  })
+
+  it('открывает сразу, если в ссылке нет промокода', () => {
+    expect(canAutoOpenCheckout({ hasLinkedPromo: false, promoStatus: 'validating' })).toBe(true)
   })
 })

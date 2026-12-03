@@ -71,6 +71,8 @@ export interface PlanCardProps {
   // Ссылка «оплатить заново»: сразу показать подтверждение оплаты.
   autoOpenCheckout?: boolean;
   initialPromoCode?: string;
+  // Промокод из ссылки, уже проверенный сервером: применяется сразу.
+  initialAppliedPromo?: { code: string; discountPercent: number; discountKopecks: number; finalAmountKopecks: number };
   personalDiscountPercent?: number;
   nextPurchaseDiscountPercent?: number;
   paymentProviders?: Array<{
@@ -120,6 +122,7 @@ export function PlanCard({
   display = "full",
   autoOpenCheckout = false,
   initialPromoCode,
+  initialAppliedPromo,
   personalDiscountPercent = 0,
   nextPurchaseDiscountPercent = 0,
   paymentProviders = [{ id: "YOOKASSA", label: "ЮKassa" }],
@@ -151,7 +154,7 @@ export function PlanCard({
     discountPercent: number;
     discountKopecks: number;
     finalAmountKopecks: number;
-  } | null>(null);
+  } | null>(initialAppliedPromo ?? null);
   const checkoutAttemptRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   const isPromoPlan = isPromo;

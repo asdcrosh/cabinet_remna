@@ -1,10 +1,11 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { parseRequestedDevices } from '@/lib/checkout-link-params'
+import { apiFetch } from '@/lib/api-client'
+import { canAutoOpenCheckout, parseRequestedDevices, type LinkedPromoStatus } from '@/lib/checkout-link-params'
 import { formatPrice } from '@/lib/format'
 import { Modal } from '@/components/ui/modal'
 import { PlanCard, type PlanCardProps } from './plan-card'
@@ -24,8 +25,12 @@ export function PlanCatalog({
   requestedDevices?: string
   openCheckout?: boolean
 }) {
+  const [linkedPromo, setLinkedPromo] = useState<{
+    status: LinkedPromoStatus
+    applied?: NonNullable<PlanCardProps['initialAppliedPromo']>
+  }>({ status: 'validating' })
   const plans = useMemo(() => {
-    if (!initialPlanId || !requestedDevices) return catalogPlans
+    if (!initialPlanId || (!requestedDevices && !openCheckout)) return catalogPlans
     return catalogPlans.map((plan) => {
       if (plan.id !== initialPlanId) return plan
       const maxDevices = Math.max(plan.deviceLimit, plan.maxDeviceLimit)
@@ -35,9 +40,13 @@ export function PlanCatalog({
         adjustable: !plan.isPromo && !plan.unlimitedDevices && plan.deviceAddonEnabled
           && maxDevices > plan.deviceLimit && plan.extraDevicePriceKopecks > 0,
       })
-      return devices === undefined ? plan : { ...plan, initialDeviceLimit: devices }
+      const next = devices === undefined ? plan : { ...plan, initialDeviceLimit: devices }
+      if (!openCheckout) return next
+      // Отклонённый промокод из ссылки убираем: тот же заказ, но без промокода и без ошибки.
+      if (linkedPromo.status === 'failed') return { ...next, initialPromoCode: undefined }
+      return linkedPromo.status === 'applied' ? { ...next, initialAppliedPromo: linkedPromo.applied } : next
     })
-  }, [catalogPlans, initialPlanId, requestedDevices])
+  }, [catalogPlans, initialPlanId, requestedDevices, openCheckout, linkedPromo])
   const featuredId = useMemo(() => {
     if (initialPlanId && plans.some((plan) => plan.id === initialPlanId)) return initialPlanId
     return plans.find((plan) => plan.current)?.id ?? plans.find((plan) => plan.popular)?.id ?? plans[0]?.id ?? ''
@@ -53,16 +62,33 @@ export function PlanCatalog({
   const activePlan = orderedPlans.find((plan) => plan.id === activePlanId) ?? orderedPlans[0]
   const mobileCheckoutPlan = orderedPlans.find((plan) => plan.id === mobileCheckoutPlanId) ?? null
 
-  // checkout=1: оформление открывается само — листом на телефоне, подтверждением на широком экране.
+  // checkout=1: сначала применяем промокод из ссылки, затем оформление открывается само —
+  // листом на телефоне, подтверждением на широком экране. Пока проверка идёт, не открываем.
+  const checkoutPlan = openCheckout ? catalogPlans.find((item) => item.id === initialPlanId) : undefined
+  const linkedPromoCode = checkoutPlan && !checkoutPlan.isPromo && checkoutPlan.promoCodesEnabled !== false
+    ? checkoutPlan.initialPromoCode?.trim() : undefined
+  const validationStarted = useRef(false)
   useEffect(() => {
-    if (!openCheckout) return
-    const plan = plans.find((item) => item.id === featuredId)
-    if (!plan || (!plan.isPromo && plan.paymentProviders?.length === 0)) return
-    if (window.matchMedia('(min-width: 1360px)').matches) setAutoOpenDesktopPlanId(plan.id)
-    else setMobileCheckoutPlanId(plan.id)
-    // Один раз при входе: дальше выбор пользователя не трогаем.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (!checkoutPlan || !linkedPromoCode || validationStarted.current) return
+    validationStarted.current = true
+    const devices = plans.find((item) => item.id === checkoutPlan.id)?.initialDeviceLimit ?? checkoutPlan.initialDeviceLimit ?? checkoutPlan.deviceLimit
+    apiFetch<NonNullable<PlanCardProps['initialAppliedPromo']>>('/api/promo-codes/validate', {
+      method: 'POST',
+      body: JSON.stringify({ planId: checkoutPlan.id, deviceLimit: devices, promoCode: linkedPromoCode }),
+    })
+      .then((applied) => setLinkedPromo({ status: 'applied', applied }))
+      .catch(() => setLinkedPromo({ status: 'failed' }))
+  }, [checkoutPlan, linkedPromoCode, plans])
+
+  const checkoutOpened = useRef(false)
+  useEffect(() => {
+    if (!checkoutPlan || checkoutOpened.current) return
+    if (!canAutoOpenCheckout({ hasLinkedPromo: Boolean(linkedPromoCode), promoStatus: linkedPromo.status })) return
+    checkoutOpened.current = true
+    if (checkoutPlan.isPromo || checkoutPlan.paymentProviders?.length === 0) return
+    if (window.matchMedia('(min-width: 1360px)').matches) setAutoOpenDesktopPlanId(checkoutPlan.id)
+    else setMobileCheckoutPlanId(checkoutPlan.id)
+  }, [checkoutPlan, linkedPromoCode, linkedPromo.status])
 
   if (orderedPlans.length === 0) return null
 
@@ -130,7 +156,7 @@ export function PlanCatalog({
         </div>
         <div className={styles.checkout}>
           <div className={styles.checkoutHeading}><span className={styles.eyebrow}>02 / Настройка</span><h2>Ваша подписка</h2></div>
-          {activePlan ? <div key={activePlan.id}><PlanCard {...activePlan} autoOpenCheckout={activePlan.id === autoOpenDesktopPlanId} /></div> : null}
+          {activePlan ? <div key={`${activePlan.id}:${openCheckout ? linkedPromo.status : ''}`}><PlanCard {...activePlan} autoOpenCheckout={activePlan.id === autoOpenDesktopPlanId} /></div> : null}
         </div>
       </div>
 
