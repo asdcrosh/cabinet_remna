@@ -91,11 +91,13 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           await loadTelegramMiniAppSdk()
           launch = getTelegramLaunchData(window.location, window.Telegram?.WebApp?.initData)
         }
+        let trial: { notice?: string } | null = null
         if (launch.isTelegram) {
           const launchParams = new URLSearchParams(launch.initData)
           const start = launchParams.get('start_param')?.match(/^ref_([A-Z0-9]{6,8})$/)?.[1]
           const referralCode = start || new URLSearchParams(window.location.search).get('ref')
-          await request('/api/miniapp/auth', { initData: launch.initData, referralCode })
+          const auth = await request<{ trialGranted?: boolean; trialNotice?: string }>('/api/miniapp/auth', { initData: launch.initData, referralCode })
+          if (auth.trialGranted) trial = { notice: auth.trialNotice }
           if (!cancelled) setVerifiedTelegramLaunch(true)
           // Never keep signed launch credentials in the URL/history after exchange.
           const clean = new URL(window.location.href)
@@ -113,6 +115,11 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           const initial = params.get('tab')
           if (knownTabs.includes(initial as Tab)) { setTab(initial as Tab); if (initial !== 'home') setTabHistory(['home']) }
           else if (initial && initial !== 'home') window.location.replace(miniAppDestination(initial))
+          // Пробный выдан при этом входе: сразу ведём к подключению, если ссылка не просит другой раздел.
+          if (trial && !initial && !requestedPlan) {
+            setTab('connect'); setTabHistory(['home'])
+            if (trial.notice) setNotice(trial.notice)
+          }
           // Возврат со страницы ЮKassa: оплата прошла внутри Telegram, подтверждаем здесь же.
           if (params.get('paid') === '1') setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».')
           const requestedPromo = params.get('promo')?.trim()

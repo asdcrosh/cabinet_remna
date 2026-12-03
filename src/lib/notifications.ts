@@ -38,6 +38,8 @@ type NotifyUserInput = {
   telegramActionLabel?: string
   telegramActionOpenInTelegram?: boolean
   telegramBotButton?: { label: string; data?: string; url?: string }
+  // Несколько кнопок, каждая отдельной строкой; приоритетнее telegramBotButton.
+  telegramBotButtons?: Array<{ label: string; data?: string; url?: string }>
   telegramImageFileId?: string
   emailSubject?: string
   emailText?: string
@@ -98,22 +100,27 @@ export async function notifyUser(input: NotifyUserInput) {
         send: async () => {
           // Кампания с кнопкой в раздел бота уходит rich-сообщением; при сбое
           // или выключенном миниапп-боте откатываемся на обычную отправку.
-          if (input.telegramBotButton) {
+          const botButtons = input.telegramBotButtons?.length
+            ? input.telegramBotButtons
+            : input.telegramBotButton ? [input.telegramBotButton] : []
+          if (botButtons.length) {
             const viaBot = await sendBroadcastBotMessage(Number(user.telegramId), {
               text: input.telegramText!,
               imageUrl: input.telegramImageUrl,
               imageFileId: input.telegramImageFileId,
-              button: input.telegramBotButton,
+              buttons: botButtons,
             })
             if (viaBot) return
           }
+          // Обычный бот умеет одну url-кнопку: берём первую ссылку из списка.
+          const fallbackUrlButton = botButtons.find((button) => button.url)
           await sendTelegramMessage({
             chatId: user.telegramId!,
             text: input.telegramText!,
             // sendPhoto принимает и file_id, поэтому фото из бота сохраняется и в откате.
             imageUrl: input.telegramImageUrl ?? input.telegramImageFileId,
-            actionUrl: input.telegramActionUrl,
-            actionLabel: input.telegramActionLabel,
+            actionUrl: input.telegramActionUrl ?? fallbackUrlButton?.url,
+            actionLabel: input.telegramActionUrl ? input.telegramActionLabel : fallbackUrlButton?.label ?? input.telegramActionLabel,
             actionOpenInTelegram: input.telegramActionOpenInTelegram,
           })
         },
@@ -344,7 +351,10 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     ? null
     : purchaseSnapshot?.durationDays ?? payment.plan?.durationDays ?? null
   const trafficLimitGb = purchaseSnapshot?.trafficLimitGb ?? payment.plan?.trafficLimitGb ?? null
-  const subscriptionUrl = await getSubscriptionUrl(payment.user.remnawaveUsername)
+  // Автовыдачу пробного пользователю сообщает «VPN готов на N дней» (welcome-trial),
+  // общее «… активирован» не шлём; админу — как обычно.
+  const welcomeTrial = isWelcomeTrialSnapshot(payment.promoCodeSnapshot)
+  const subscriptionUrl = welcomeTrial ? null : await getSubscriptionUrl(payment.user.remnawaveUsername)
   const dashboardSubscriptionUrl = `${appUrl}${SUBSCRIPTION_PATH}`
   const qrUrl = subscriptionUrl ? `${appUrl}/api/qr?text=${encodeURIComponent(subscriptionUrl)}` : null
   const isPaid = payment.amountKopecks > 0
@@ -386,7 +396,7 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     isRenewal,
   })
 
-  await notifyUser({
+  if (!welcomeTrial) await notifyUser({
     userId: payment.user.id,
     type: 'PAYMENT_SUCCESS',
     dedupeKey: `payment-success:${payment.id}`,
@@ -1186,6 +1196,15 @@ function buildPaymentSuccessEmailText(input: {
     `Устройства: ${input.appUrl}/dashboard/devices`,
     `Помощь с подключением: ${input.appUrl}/dashboard/support`,
   ].filter((line): line is string => line !== null).join('\n')
+}
+
+function isWelcomeTrialSnapshot(snapshot: unknown) {
+  return Boolean(
+    snapshot
+    && typeof snapshot === 'object'
+    && !Array.isArray(snapshot)
+    && (snapshot as { type?: unknown }).type === 'welcome_trial'
+  )
 }
 
 async function getSubscriptionUrl(remnawaveUsername: string | null) {

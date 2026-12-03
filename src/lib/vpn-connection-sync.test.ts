@@ -2,17 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   listUsers: vi.fn(),
+  getUser: vi.fn(),
+  findUnique: vi.fn(),
   findMany: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
 }))
 
 vi.mock('./prisma', () => ({
-  prisma: { user: { findMany: mocks.findMany, update: mocks.update, updateMany: mocks.updateMany } },
+  prisma: { user: { findUnique: mocks.findUnique, findMany: mocks.findMany, update: mocks.update, updateMany: mocks.updateMany } },
 }))
-vi.mock('./remnawave', () => ({ remnawave: { listUsers: mocks.listUsers } }))
+vi.mock('./remnawave', () => ({ remnawave: { listUsers: mocks.listUsers, getUser: mocks.getUser },
+  hasRemnawaveUserReference: (user: { remnawaveId?: number | null; remnawaveUuid?: string | null; remnawaveUsername?: string | null }) =>
+    Boolean(user.remnawaveId || user.remnawaveUuid || user.remnawaveUsername),
+  remnawaveUserReference: (user: { remnawaveId?: number | null; remnawaveUuid?: string | null; remnawaveUsername?: string | null }) =>
+    ({ id: user.remnawaveId, uuid: user.remnawaveUuid, username: user.remnawaveUsername }),
+}))
 
-import { parseConnectionTimes, syncVpnConnections } from './vpn-connection-sync'
+import { parseConnectionTimes, refreshUserVpnConnection, syncVpnConnections } from './vpn-connection-sync'
 
 const FIRST = '2026-11-01T09:00:00.000Z'
 const ONLINE = '2026-11-30T10:00:00.000Z'
@@ -181,5 +188,45 @@ describe('syncVpnConnections', () => {
   it('propagates listUsers errors', async () => {
     mocks.listUsers.mockRejectedValue(new Error('panel down'))
     await expect(syncVpnConnections()).rejects.toThrow('panel down')
+  })
+})
+
+describe('refreshUserVpnConnection', () => {
+  const now = new Date('2026-12-02T10:00:00.000Z')
+  const linked = { remnawaveId: 7, remnawaveUuid: null, remnawaveUsername: 'u7', vpnFirstConnectedAt: null, vpnLastOnlineAt: null }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mocks.update.mockResolvedValue({})
+  })
+
+  it('does not call the panel when the user already connected', async () => {
+    mocks.findUnique.mockResolvedValue({ ...linked, vpnFirstConnectedAt: new Date(FIRST) })
+    expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: false })
+    expect(mocks.getUser).not.toHaveBeenCalled()
+  })
+
+  it('does not call the panel without a panel reference', async () => {
+    mocks.findUnique.mockResolvedValue({ ...linked, remnawaveId: null, remnawaveUsername: null })
+    expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: false })
+    expect(mocks.getUser).not.toHaveBeenCalled()
+  })
+
+  it('writes three fields when the panel reports a first connection', async () => {
+    mocks.findUnique.mockResolvedValue(linked)
+    mocks.getUser.mockResolvedValue({ response: panelUser(7, 'u7') })
+    expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: true })
+    expect(mocks.getUser).toHaveBeenCalledWith({ id: 7, uuid: null, username: 'u7' })
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      data: { vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: new Date(ONLINE), vpnConnectionSyncedAt: now },
+    })
+  })
+
+  it('returns updated false when the panel throws', async () => {
+    mocks.findUnique.mockResolvedValue(linked)
+    mocks.getUser.mockRejectedValue(new Error('panel down'))
+    expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: false })
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 })

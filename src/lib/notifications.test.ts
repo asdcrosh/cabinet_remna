@@ -155,9 +155,44 @@ describe('notifyUser', () => {
       text: 'Скидка 20% до конца недели',
       imageUrl: undefined,
       imageFileId: undefined,
-      button: { label: '💎 Выбрать тариф', data: 'avp:plans' },
+      buttons: [{ label: '💎 Выбрать тариф', data: 'avp:plans' }],
     })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('passes several bot buttons in order and falls back to the first url button', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.test',
+      emailVerifiedAt: null,
+      name: 'User',
+      telegramId: 123n,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    broadcastBotMock.sendBroadcastBotMessage.mockClear().mockResolvedValue(true)
+    const buttons = [
+      { label: 'Подключиться', data: 'avp:connect' },
+      { label: 'Поддержка', data: 'avp:sup:new' },
+    ]
+
+    await notifyUser({
+      userId: 'user-1', type: 'BROADCAST', dedupeKey: 'broadcast-bot-multi',
+      title: 'Привет', body: 'Привет', telegramText: 'Привет', telegramBotButtons: buttons,
+    })
+
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({ buttons }))
+
+    broadcastBotMock.sendBroadcastBotMessage.mockClear().mockResolvedValue(false)
+    vi.mocked(fetch).mockClear()
+    await notifyUser({
+      userId: 'user-1', type: 'BROADCAST', dedupeKey: 'broadcast-bot-multi-2',
+      title: 'Привет', body: 'Привет', telegramText: 'Привет',
+      telegramBotButtons: [...buttons, { label: 'Сайт', url: 'https://example.test/x' }],
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const body = JSON.parse(String((vi.mocked(fetch).mock.calls[0]![1] as RequestInit).body))
+    expect(JSON.stringify(body)).toContain('https://example.test/x')
   })
 
   it('falls back to the legacy bot when the rich broadcast fails', async () => {

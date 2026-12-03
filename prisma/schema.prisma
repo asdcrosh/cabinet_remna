@@ -326,17 +326,20 @@ enum PersonalOfferTone {
 }
 
 model WelcomeBonusSetting {
-  id                   String           @id @default("default")
-  enabled              Boolean          @default(false)
-  type                 WelcomeBonusType @default(NONE)
-  trialEnabled         Boolean          @default(false)
-  trialPlanId          String?
-  bonusAttemptsEnabled Boolean          @default(false)
-  bonusAttempts        Int              @default(0)
-  promoCodeEnabled     Boolean          @default(false)
-  promoCodeId          String?
-  createdAt            DateTime         @default(now())
-  updatedAt            DateTime         @updatedAt
+  id                      String           @id @default("default")
+  enabled                 Boolean          @default(false)
+  type                    WelcomeBonusType @default(NONE)
+  trialEnabled            Boolean          @default(false)
+  trialPlanId             String?
+  bonusAttemptsEnabled    Boolean          @default(false)
+  bonusAttempts           Int              @default(0)
+  promoCodeEnabled        Boolean          @default(false)
+  promoCodeId             String?
+  // Скидка на первую покупку после окончания пробного; 0 — не выдаём.
+  trialEndDiscountPercent Int              @default(20)
+  trialEndDiscountHours   Int              @default(48)
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
 
   trialPlan Plan?      @relation("WelcomeTrialPlan", fields: [trialPlanId], references: [id], onDelete: SetNull)
   promoCode PromoCode? @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)

@@ -2,7 +2,7 @@ import { Activity, CreditCard, RefreshCw, Repeat2, Timer, UsersRound, Wallet } f
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { formatPrice } from '@/lib/format'
-import { conversionPercent, getAutoRenewalCheckoutShare, getProductAnalytics } from '@/lib/product-analytics'
+import { conversionPercent, getAutoRenewalCheckoutShare, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Аналитика' }
@@ -52,6 +52,11 @@ export default async function AdminAnalyticsPage({
   const requestedDays = Number(params.days)
   const periodDays = [7, 30, 90, 180].includes(requestedDays) ? requestedDays : 30
   const analytics = await getProductAnalytics(periodDays)
+  const onboardingFunnel = await getOnboardingFunnel(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
+  const onboardingTotal = onboardingFunnel.reduce(
+    (sum, row) => ({ registered: sum.registered + row.registered, trial: sum.trial + row.trial, connected: sum.connected + row.connected, paid: sum.paid + row.paid }),
+    { registered: 0, trial: 0, connected: 0, paid: 0 },
+  )
   const checkoutShare = await getAutoRenewalCheckoutShare(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
   const registered = analytics.funnel[0]?.value ?? 0
   const paid = analytics.funnel.find((item) => item.key === 'paid')?.value ?? 0
@@ -110,6 +115,47 @@ export default async function AdminAnalyticsPage({
               </div>
             )
           })}
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-[1.4rem] border border-slate-200 bg-white dark:border-white/[0.09] dark:bg-white/[0.025]">
+        <div className="border-b border-slate-200 px-5 py-4 dark:border-white/[0.08] sm:px-6">
+          <h2 className="text-base font-semibold text-slate-950 dark:text-white">Новые пользователи</h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Что сделали пользователи, зарегистрированные в этот день (по Москве)</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[34rem] text-left text-sm">
+            <thead className="text-[11px] uppercase tracking-[0.1em] text-slate-400">
+              <tr>
+                <th className="px-5 py-3 font-semibold sm:px-6">Дата</th>
+                <th className="px-3 py-3 font-semibold">Зарегистрировались</th>
+                <th className="px-3 py-3 font-semibold">Пробный</th>
+                <th className="px-3 py-3 font-semibold">Подключились</th>
+                <th className="px-5 py-3 text-right font-semibold sm:px-6">Купили</th>
+              </tr>
+            </thead>
+            <tbody>
+              {onboardingFunnel.map((row) => (
+                <tr key={row.day} className="border-t border-slate-100 dark:border-white/[0.06]">
+                  <td className="px-5 py-3 font-semibold text-slate-900 dark:text-white sm:px-6">{row.day.split('-').reverse().join('.')}</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-600 dark:text-slate-300">{row.registered}</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-600 dark:text-slate-300">{row.trial}</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-600 dark:text-slate-300">{row.connected}</td>
+                  <td className="px-5 py-3 text-right tabular-nums text-slate-600 dark:text-slate-300 sm:px-6">{row.paid}</td>
+                </tr>
+              ))}
+              {onboardingFunnel.length === 0 ? <tr><td colSpan={5} className="px-6 py-10 text-center text-slate-400">Данных пока нет</td></tr> : null}
+              {onboardingFunnel.length > 0 ? (
+                <tr className="border-t border-slate-200 font-semibold dark:border-white/[0.1]">
+                  <td className="px-5 py-3 text-slate-900 dark:text-white sm:px-6">Итого</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-900 dark:text-white">{onboardingTotal.registered}</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-900 dark:text-white">{onboardingTotal.trial} <small className="font-normal text-slate-400">· {conversionPercent(onboardingTotal.trial, onboardingTotal.registered)}%</small></td>
+                  <td className="px-3 py-3 tabular-nums text-slate-900 dark:text-white">{onboardingTotal.connected} <small className="font-normal text-slate-400">· {conversionPercent(onboardingTotal.connected, onboardingTotal.registered)}%</small></td>
+                  <td className="px-5 py-3 text-right tabular-nums text-slate-900 dark:text-white sm:px-6">{onboardingTotal.paid} <small className="font-normal text-slate-400">· {conversionPercent(onboardingTotal.paid, onboardingTotal.registered)}%</small></td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
         </div>
       </section>
 

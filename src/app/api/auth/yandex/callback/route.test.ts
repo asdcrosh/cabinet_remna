@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   createAdminNotification: vi.fn(),
   generateUniqueReferralCode: vi.fn(),
   grantReferralRewardForRegistration: vi.fn(),
+  grantWelcomeTrialOnLogin: vi.fn(),
   prisma: {
     oAuthAccount: {
       findUnique: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('@/lib/referrals', () => ({
 vi.mock('@/lib/referral-rewards', () => ({
   grantReferralRewardForRegistration: mocks.grantReferralRewardForRegistration,
 }))
+vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 vi.mock('@/lib/yandex-oauth', async () => {
   const actual = await vi.importActual<typeof import('@/lib/yandex-oauth')>('@/lib/yandex-oauth')
   return {
@@ -54,6 +56,7 @@ vi.mock('@/lib/yandex-oauth', async () => {
 })
 
 import {
+  YANDEX_OAUTH_LEGAL_COOKIE,
   YANDEX_OAUTH_NEXT_COOKIE,
   YANDEX_OAUTH_STATE_COOKIE,
 } from '@/lib/yandex-oauth'
@@ -97,6 +100,7 @@ describe('Yandex OAuth callback', () => {
     }))
     mocks.generateUniqueReferralCode.mockResolvedValue('REF123')
     mocks.grantReferralRewardForRegistration.mockResolvedValue({ granted: true })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
   })
 
   it('rejects callbacks with invalid state before token exchange', async () => {
@@ -201,7 +205,45 @@ describe('Yandex OAuth callback', () => {
     expect(mocks.prisma.user.create).not.toHaveBeenCalled()
     expect(mocks.setSessionCookieOnResponse).not.toHaveBeenCalled()
   })
+
+  it('grants a welcome trial to a new Yandex user and opens the subscription page', async () => {
+    mockNewYandexUser()
+    mocks.cookieValues.delete(YANDEX_OAUTH_NEXT_COOKIE)
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
+
+    const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(locationPath(response)).toBe('/dashboard/subscription')
+    expect(mocks.grantWelcomeTrialOnLogin).toHaveBeenCalledWith('new-user', 'WEB', 'auth.yandex.welcome_trial_failed')
+    expect(mocks.setSessionCookieOnResponse).toHaveBeenCalled()
+  })
+
+  it('keeps the requested page after granting a trial', async () => {
+    mockNewYandexUser()
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue({ notice: 'VPN готов' })
+
+    const response = await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(locationPath(response)).toBe('/dashboard/settings')
+    expect(mocks.setSessionCookieOnResponse).toHaveBeenCalled()
+  })
+
+  it('does not grant a trial when linking Yandex to an existing account', async () => {
+    await GET(new Request('https://cabinet.example/api/auth/yandex/callback?code=code-1&state=state-1'))
+
+    expect(mocks.grantWelcomeTrialOnLogin).not.toHaveBeenCalled()
+  })
 })
+
+function mockNewYandexUser() {
+  mocks.cookieValues.set(YANDEX_OAUTH_LEGAL_COOKIE, '1')
+  mocks.prisma.user.findUnique.mockResolvedValue(null)
+  mocks.prisma.user.create.mockResolvedValue({
+    ...existingUser,
+    id: 'new-user',
+    emailVerifiedAt: new Date('2026-12-02T00:00:00.000Z'),
+  })
+}
 
 function locationPath(response: Response) {
   const location = response.headers.get('location')

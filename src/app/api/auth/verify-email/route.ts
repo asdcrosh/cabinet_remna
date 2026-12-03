@@ -4,6 +4,7 @@ import { getAppUrlOrRequestOrigin } from '@/lib/app-url'
 import { syncVerifiedIdentity } from '@/lib/verified-identity-sync'
 import { logWarn } from '@/lib/logger'
 import { sanitizeInternalNext } from '@/lib/auth/next-path'
+import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -38,8 +39,11 @@ export async function GET(req: Request) {
     })
   }
 
+  const trialGranted = Boolean(await grantWelcomeTrialOnLogin(result.userId, 'WEB', 'auth.verify_email.welcome_trial_failed'))
+
   const loginUrl = new URL('/login', appUrl)
   loginUrl.searchParams.set('verified', '1')
   if (next !== '/dashboard') loginUrl.searchParams.set('next', next)
+  else if (trialGranted) loginUrl.searchParams.set('next', '/dashboard/subscription')
   return NextResponse.redirect(loginUrl)
 }

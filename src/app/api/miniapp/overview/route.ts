@@ -4,6 +4,7 @@ import { requireMiniApp } from '@/lib/miniapp/config'
 import { getMiniAppOverview } from '@/lib/miniapp/overview'
 import { telegramRubleMethods, verifyBotCheckoutGrant } from '@/lib/miniapp/ruble-payments'
 import { isYookassaConfigured } from '@/lib/yookassa'
+import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
@@ -12,6 +13,8 @@ export const GET = withAuth(async (req: Request) => {
   const session = await requireAuth()
   const limit = await rateLimit(req, `miniapp-overview:${session.uid}`, 30, 60_000)
   if (!limit.ok) return jsonResponse({ error: 'Слишком много запросов' }, { status: 429 })
+  // Первое подключение подтягиваем из панели в фоне: ответ не ждёт.
+  void refreshUserVpnConnection(session.uid).catch(() => {})
   const { searchParams } = new URL(req.url)
   const grant = searchParams.get('botCheckout')
   const planId = searchParams.get('plan')

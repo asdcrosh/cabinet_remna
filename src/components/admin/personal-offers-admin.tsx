@@ -48,6 +48,8 @@ type WelcomeBonusForm = {
   bonusAttempts: number
   promoCodeEnabled: boolean
   promoCodeId: string
+  trialEndDiscountPercent: number
+  trialEndDiscountHours: number
 }
 
 export function PersonalOffersAdmin({
@@ -195,6 +197,31 @@ export function PersonalOffersAdmin({
                   <option key={plan.id} value={plan.id}>{plan.name} · {plan.durationDays} дн.</option>
                 ))}
               </select>
+              <p className="mt-2 text-xs leading-4 text-slate-500 dark:text-slate-400">
+                Новым пользователям пробный выдаётся сам при первом входе. Другие приветственные бонусы им тогда недоступны.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <Field label="Скидка после пробного, %">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={welcomeForm.trialEndDiscountPercent}
+                    onChange={(event) => setWelcomeForm((prev) => ({ ...prev, trialEndDiscountPercent: Number(event.target.value) }))}
+                  />
+                </Field>
+                <Field label="Срок скидки, ч">
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={welcomeForm.trialEndDiscountHours}
+                    onChange={(event) => setWelcomeForm((prev) => ({ ...prev, trialEndDiscountHours: Number(event.target.value) }))}
+                  />
+                </Field>
+              </div>
             </WelcomeBonusOption>
 
             <WelcomeBonusOption
@@ -544,6 +571,8 @@ function toWelcomeForm(setting: WelcomeBonus): WelcomeBonusForm {
     bonusAttempts: setting?.bonusAttempts || 10,
     promoCodeEnabled: setting?.promoCodeEnabled ?? setting?.type === 'PROMO_CODE',
     promoCodeId: setting?.promoCodeId ?? '',
+    trialEndDiscountPercent: setting?.trialEndDiscountPercent ?? 20,
+    trialEndDiscountHours: setting?.trialEndDiscountHours ?? 48,
   }
 }
 

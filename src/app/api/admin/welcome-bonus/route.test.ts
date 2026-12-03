@@ -74,4 +74,45 @@ describe('admin welcome bonus route', () => {
     expect(body.error).toBe('Выберите активный промокод, созданный вручную')
     expect(mocks.prisma.welcomeBonusSetting.upsert).not.toHaveBeenCalled()
   })
+
+  it('saves the trial-end discount size and duration', async () => {
+    const response = await PATCH(welcomeBonusRequest({
+      enabled: false,
+      trialEndDiscountPercent: 25,
+      trialEndDiscountHours: 72,
+    }))
+
+    expect(response.status).toBe(200)
+    expect(mocks.prisma.welcomeBonusSetting.upsert).toHaveBeenCalledWith({
+      where: { id: 'default' },
+      create: expect.objectContaining({ trialEndDiscountPercent: 25, trialEndDiscountHours: 72 }),
+      update: expect.objectContaining({ trialEndDiscountPercent: 25, trialEndDiscountHours: 72 }),
+    })
+  })
+
+  it('rejects a trial-end discount outside the allowed range', async () => {
+    const response = await PATCH(welcomeBonusRequest({
+      enabled: false,
+      trialEndDiscountPercent: 95,
+      trialEndDiscountHours: 48,
+    }))
+    const body = await response.json()
+
+    expect(response.status).toBe(422)
+    expect(body.error).toBe('Скидка после пробного: от 0 до 90%')
+    expect(mocks.prisma.welcomeBonusSetting.upsert).not.toHaveBeenCalled()
+  })
+
+  it('rejects a trial-end discount duration outside the allowed range', async () => {
+    const response = await PATCH(welcomeBonusRequest({
+      enabled: false,
+      trialEndDiscountPercent: 20,
+      trialEndDiscountHours: 1.5,
+    }))
+    const body = await response.json()
+
+    expect(response.status).toBe(422)
+    expect(body.error).toBe('Срок скидки: от 1 до 720 часов')
+    expect(mocks.prisma.welcomeBonusSetting.upsert).not.toHaveBeenCalled()
+  })
 })
