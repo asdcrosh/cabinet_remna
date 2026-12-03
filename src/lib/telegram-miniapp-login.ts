@@ -1,3 +1,4 @@
+import { resolveReferrer } from '@/lib/referral-attribution'
 import { captureChannelReferral } from '@/lib/miniapp/channel-referrals'
 import { jsonResponse } from '@/lib/json-response'
 import { Prisma, type User } from '@prisma/client'
@@ -214,6 +215,8 @@ export async function upsertTelegramUser(
         ? !(await prisma.user.findUnique({ where: { email: remnashopEmail }, select: { id: true } }))
         : false
       const emailForNewUser = remnashopEmailAvailable && remnashopEmail ? remnashopEmail : pendingEmail
+      // Приглашённым считается только новый аккаунт: существующие пользователи не меняются.
+      const referrer = await resolveReferrer(options.referralCode, { telegramId: telegram.id })
       try {
         user = await prisma.user.create({
           data: {
@@ -222,6 +225,7 @@ export async function upsertTelegramUser(
             name: telegram.name,
             role: 'USER',
             referralCode: await generateUniqueReferralCode(),
+            ...(referrer ? { referredById: referrer.id } : {}),
             telegramId: telegram.id,
             telegramUsername: telegram.username,
             telegramLinkedAt: new Date(),

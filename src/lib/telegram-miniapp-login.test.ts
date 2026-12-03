@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   verifyInitData: vi.fn(), findRemnashopUser: vi.fn(), syncLinked: vi.fn(),
   resolveIdentity: vi.fn(), findSessionUser: vi.fn(), captureReferral: vi.fn(),
   adminNotify: vi.fn(), audit: vi.fn(), logWarn: vi.fn(),
-  grantWelcomeTrialOnLogin: vi.fn(),
+  grantWelcomeTrialOnLogin: vi.fn(), resolveReferrer: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: {
@@ -31,6 +31,7 @@ vi.mock('@/lib/identity-resolver', () => ({ resolveTelegramIdentity: mocks.resol
 vi.mock('@/lib/audit-log', () => ({ writeAuditLog: mocks.audit }))
 vi.mock('@/lib/identity-conflicts', () => ({ recordIdentityConflict: vi.fn() }))
 vi.mock('@/lib/miniapp/channel-referrals', () => ({ captureChannelReferral: mocks.captureReferral }))
+vi.mock('@/lib/referral-attribution', () => ({ resolveReferrer: mocks.resolveReferrer }))
 vi.mock('bcryptjs', () => ({ hash: vi.fn(async () => 'hashed') }))
 vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   mocks.syncLinked.mockResolvedValue(undefined)
   mocks.findSessionUser.mockResolvedValue(createdUser)
   mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
+  mocks.resolveReferrer.mockResolvedValue(null)
 })
 
 describe('upsertTelegramUser', () => {
@@ -109,6 +111,35 @@ describe('upsertTelegramUser', () => {
 
     await expect(upsertTelegramUser(telegram, { isolatedBot: true })).rejects.toThrow('Unique constraint failed')
     expect(mocks.updateUser).not.toHaveBeenCalled()
+  })
+})
+
+describe('upsertTelegramUser: пригласивший', () => {
+  it('новый аккаунт с валидным кодом получает referredById в том же create', async () => {
+    mocks.resolveReferrer.mockResolvedValue({ id: 'ref-1', name: 'Анна' })
+
+    await upsertTelegramUser(telegram, { isolatedBot: false, referralCode: 'ABC123' })
+
+    expect(mocks.resolveReferrer).toHaveBeenCalledWith('ABC123', { telegramId: 777n })
+    expect(mocks.createUser).toHaveBeenCalledWith({ data: expect.objectContaining({ referredById: 'ref-1' }) })
+  })
+
+  it('без пригласившего referredById не задаётся', async () => {
+    await upsertTelegramUser(telegram, { isolatedBot: true, referralCode: 'BAD' })
+
+    expect(mocks.createUser.mock.calls[0]?.[0].data).not.toHaveProperty('referredById')
+  })
+
+  it('существующий пользователь с кодом не меняется', async () => {
+    mocks.resolveIdentity.mockResolvedValue({ action: 'use_existing', user: { id: 'user-1' } })
+    mocks.findUser.mockResolvedValue(createdUser)
+    mocks.resolveReferrer.mockResolvedValue({ id: 'ref-1', name: 'Анна' })
+
+    await upsertTelegramUser(telegram, { isolatedBot: true, referralCode: 'ABC123' })
+
+    expect(mocks.resolveReferrer).not.toHaveBeenCalled()
+    expect(mocks.createUser).not.toHaveBeenCalled()
+    expect(mocks.updateUser.mock.calls[0]?.[0].data).not.toHaveProperty('referredById')
   })
 })
 

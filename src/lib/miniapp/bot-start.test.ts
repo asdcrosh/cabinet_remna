@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   gate: vi.fn(async () => null as { channelUrl: string; claimable: boolean } | null), claimReward: vi.fn(),
   findReferral: vi.fn(async () => null as { claimedAt: Date | null } | null),
   upsertTelegramUser: vi.fn(), grantWelcomeTrialOnLogin: vi.fn(), logWarn: vi.fn(),
+  recordVisit: vi.fn(async () => {}),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall, downloadTelegramFile: vi.fn() }))
@@ -31,6 +32,7 @@ vi.mock('@/lib/distributed-lock', () => ({ withDistributedLock: vi.fn() }))
 vi.mock('@/lib/payment-checkout', () => ({ createPaymentForUser: vi.fn() }))
 vi.mock('@/lib/telegram-miniapp-login', () => ({ upsertTelegramUser: mocks.upsertTelegramUser }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn, logInfo: vi.fn(), logError: vi.fn() }))
+vi.mock('@/lib/referral-attribution', () => ({ recordReferralVisit: mocks.recordVisit }))
 vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 
 import { handleMiniAppUpdate } from './bot'
@@ -187,6 +189,28 @@ describe('Пробный период на первом /start', () => {
     expect(getBotScreen).toHaveBeenCalledWith(123, 'connect', expect.stringContaining('VPN готов на 3 дня'), 'ABC123')
     // Отдельное Telegram-сообщение не шлётся — экран уже показан.
     expect(mocks.botCall.mock.calls.filter(([method]) => method === 'sendRichMessage')).toHaveLength(1)
+  })
+
+  it('/start ref_КОД новому пользователю пишет переход с id созданного аккаунта', async () => {
+    await start('/start ref_ABC123')
+
+    expect(mocks.recordVisit).toHaveBeenCalledTimes(1)
+    expect(mocks.recordVisit).toHaveBeenCalledWith({ code: 'ABC123', channel: 'bot', referredUserId: 'account-new' })
+  })
+
+  it('/start ref_КОД существующему пользователю пишет переход без привязки и не создаёт аккаунт', async () => {
+    mocks.findUser.mockResolvedValue({ id: 'account-1' })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
+    await start('/start ref_ABC123')
+
+    expect(mocks.upsertTelegramUser).not.toHaveBeenCalled()
+    expect(mocks.recordVisit).toHaveBeenCalledWith({ code: 'ABC123', channel: 'bot', referredUserId: null })
+  })
+
+  it('/start без кода переход не пишет', async () => {
+    await start('/start')
+
+    expect(mocks.recordVisit).not.toHaveBeenCalled()
   })
 
   it('«печатает…» показывается до создания аккаунта и выдачи пробного', async () => {

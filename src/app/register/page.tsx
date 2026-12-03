@@ -5,6 +5,7 @@ import { AuthLayout } from '@/components/auth/auth-layout'
 import { getCurrentUser } from '@/lib/auth/cookies'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
+import { recordReferralVisit } from '@/lib/referral-attribution'
 import { sanitizeInternalNext } from '@/lib/auth/next-path'
 
 export const metadata = { title: 'Регистрация' }
@@ -22,6 +23,8 @@ export default async function RegisterPage({
   const yandexEnabled = Boolean(process.env.YANDEX_CLIENT_ID && process.env.YANDEX_CLIENT_SECRET)
   const session = await getCurrentUser()
   if (session) redirect(nextPath)
+  // Учёт перехода по ссылке друга; сбой не блокирует страницу (recordReferralVisit не бросает).
+  if (params.ref) await recordReferralVisit({ code: params.ref, channel: 'site' })
 
   return (
     <AuthLayout
