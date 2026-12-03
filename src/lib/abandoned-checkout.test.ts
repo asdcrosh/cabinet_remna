@@ -40,7 +40,6 @@ vi.mock('@/lib/paying-user', () => ({ getPayingStatus: mocks.getPayingStatus }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn }))
 vi.mock('@/lib/notifications', () => ({ notifyAbandonedCheckoutReminder: mocks.notifyReminder }))
 vi.mock('@/lib/app-url', () => ({ getAppUrl: () => 'https://app.test' }))
-vi.mock('@/lib/miniapp/config', () => ({ miniAppUrl: () => 'https://app.test/miniapp' }))
 vi.mock('@/lib/promo-codes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/promo-codes')>()),
   validatePromoCodeForPlan: mocks.validatePromo,
@@ -170,13 +169,11 @@ describe('buildRetryUrls', () => {
   it('builds exact links with all options', () => {
     expect(buildRetryUrls({ planId: 'plan-1', deviceLimit: 3, whitelistAddon: true, promoCode: 'SAVE10' })).toEqual({
       web: 'https://app.test/dashboard/plans?plan=plan-1&devices=3&checkout=1&promo=SAVE10&whitelistAddon=true',
-      miniApp: 'https://app.test/miniapp?plan=plan-1&devices=3&promo=SAVE10&whitelistAddon=true',
     })
   })
   it('omits optional parts', () => {
     expect(buildRetryUrls({ planId: 'plan-1', deviceLimit: 2, whitelistAddon: false, promoCode: null })).toEqual({
       web: 'https://app.test/dashboard/plans?plan=plan-1&devices=2&checkout=1',
-      miniApp: 'https://app.test/miniapp?plan=plan-1&devices=2',
     })
   })
 })
@@ -280,6 +277,7 @@ describe('reconcileAbandonedCheckoutReminders', () => {
     amountKopecks: number
     abandonedAt: Date | null
     abandonReason: string | null
+    abandonReasonAt: Date | null
     abandonReminderSentAt: Date | null
     updatedAt: Date
     createdAt: Date
@@ -296,6 +294,7 @@ describe('reconcileAbandonedCheckoutReminders', () => {
     amountKopecks: 19900,
     abandonedAt: hoursAgo(25),
     abandonReason: null,
+    abandonReasonAt: null,
     abandonReminderSentAt: null,
     updatedAt: hoursAgo(25),
     createdAt: hoursAgo(26),
@@ -334,11 +333,15 @@ describe('reconcileAbandonedCheckoutReminders', () => {
         })))
     mocks.paymentFindFirst.mockImplementation(async ({ where }: { where: Where }) => {
       const others = rows.filter((r) => r.userId === where.userId)
-      if (where.abandonReminderSentAt) {
-        return others.find((r) => r.abandonReminderSentAt && r.abandonReminderSentAt > where.abandonReminderSentAt.gt) ?? null
+      if ('abandonedAt' in where.OR[0]) {
+        return others.find((r) => where.OR.some((clause: Where) => {
+          if (clause.abandonedAt) return r.abandonedAt !== null && r.abandonedAt > clause.abandonedAt.gt
+          if (clause.abandonReasonAt) return r.abandonReasonAt !== null && r.abandonReasonAt >= clause.abandonReasonAt.gte
+          return r.abandonReminderSentAt !== null && r.abandonReminderSentAt >= clause.abandonReminderSentAt.gte
+        })) ?? null
       }
       return others.find((r) => where.OR.some((clause: Where) => {
-        if (clause.status === 'PENDING') return r.status === 'PENDING'
+        if (clause.status === 'PENDING') return r.status === 'PENDING' && r.createdAt > clause.createdAt.gt
         if (r.status !== 'SUCCEEDED' || r.amountKopecks <= 0) return false
         return clause.paidAt
           ? r.paidAt !== null && r.paidAt > clause.paidAt.gt
@@ -411,8 +414,46 @@ describe('reconcileAbandonedCheckoutReminders', () => {
   })
 
   it('skips when the user has a pending payment', async () => {
-    rows = [row('p1'), row('p2', { status: 'PENDING', abandonedAt: null })]
+    rows = [row('p1'), row('p2', { status: 'PENDING', abandonedAt: null, createdAt: hoursAgo(5) })]
     await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('a stuck pending payment created before the abandonment does not suppress the reminder', async () => {
+    rows = [row('p1'), row('p2', { status: 'PENDING', abandonedAt: null, createdAt: hoursAgo(100) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
+  })
+
+  it('does not remind about an older order when the user answered on a newer one', async () => {
+    rows = [
+      row('p1', { abandonedAt: hoursAgo(25) }),
+      row('p2', { abandonedAt: hoursAgo(24 - 1), abandonReason: 'CHANGED_MIND', abandonReasonAt: hoursAgo(20) }),
+    ]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+    expect(mocks.notifyReminder).not.toHaveBeenCalled()
+  })
+
+  it('does not remind about an older order when a newer order was abandoned', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(25) }), row('p2', { abandonedAt: hoursAgo(5) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('sends exactly one reminder across both windows when the second order stays unanswered', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(25) }), row('p2', { abandonedAt: hoursAgo(1) })]
+    await reconcileAbandonedCheckoutReminders({ now })
+    const later = new Date(now.getTime() + 24 * 3600_000)
+    await reconcileAbandonedCheckoutReminders({ now: later })
+    expect(mocks.notifyReminder).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyReminder.mock.calls[0]?.[0]).toMatchObject({ id: 'p2' })
+  })
+
+  it('one reminder per episode: a reminder sent after the candidate was abandoned blocks it', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(25) }), row('p0', { abandonedAt: hoursAgo(80), abandonReminderSentAt: hoursAgo(10) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 0 })
+  })
+
+  it('a reminder from an earlier episode does not block a new abandonment', async () => {
+    rows = [row('p1', { abandonedAt: hoursAgo(25) }), row('p0', { abandonedAt: hoursAgo(120), abandonReminderSentAt: hoursAgo(96) })]
+    await expect(reconcileAbandonedCheckoutReminders({ now })).resolves.toEqual({ sent: 1 })
   })
 
   it('skips an actively paying user', async () => {

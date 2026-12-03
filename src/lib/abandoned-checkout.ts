@@ -1,6 +1,5 @@
 import type { CheckoutAbandonReason, Prisma } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
-import { miniAppUrl } from '@/lib/miniapp/config'
 import { logWarn } from '@/lib/logger'
 import { getPayingStatus } from '@/lib/paying-user'
 import { cheapestMonthlyPlan } from '@/lib/plan-monthly-price'
@@ -106,7 +105,6 @@ export function buildRetryUrls(order: RetryOrder) {
   ]
   return {
     web: `${getAppUrl()}/dashboard/plans?${[...common, 'checkout=1', ...tail].join('&')}`,
-    miniApp: `${miniAppUrl()}?${[...common, ...tail].join('&')}`,
   }
 }
 
@@ -265,14 +263,22 @@ async function loadReminderCandidates(now: Date, batchSize: number, shouldStop: 
 
 type ReminderCandidate = Awaited<ReturnType<typeof loadReminderCandidates>>[number]
 
-// Нужно ли пропустить пользователя: уже напоминали, вернулся к оплате или платит сейчас.
+// Нужно ли пропустить пользователя: заказ вытеснен более новым, уже напоминали, вернулся к оплате или платит сейчас.
 async function shouldSkipReminder(payment: ReminderCandidate, now: Date) {
-  const recent = await prisma.payment.findFirst({
-    where: { userId: payment.userId, abandonReminderSentAt: { gt: new Date(now.getTime() - REMINDER_AFTER_MS) } },
+  const abandonedAt = payment.abandonedAt ?? payment.createdAt
+  // Более новый брошенный заказ или ответ пользователя вытесняет этот заказ; одно напоминание на эпизод.
+  const superseded = await prisma.payment.findFirst({
+    where: {
+      userId: payment.userId,
+      OR: [
+        { abandonedAt: { gt: abandonedAt } },
+        { abandonReasonAt: { gte: abandonedAt } },
+        { abandonReminderSentAt: { gte: abandonedAt } },
+      ],
+    },
     select: { id: true },
   })
-  if (recent) return true
-  const abandonedAt = payment.abandonedAt ?? payment.createdAt
+  if (superseded) return true
   const returned = await prisma.payment.findFirst({
     where: {
       userId: payment.userId,
@@ -280,7 +286,8 @@ async function shouldSkipReminder(payment: ReminderCandidate, now: Date) {
       OR: [
         { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, paidAt: { gt: abandonedAt } },
         { status: 'SUCCEEDED', amountKopecks: { gt: 0 }, paidAt: null, createdAt: { gt: abandonedAt } },
-        { status: 'PENDING' },
+        // Зависший старый PENDING не в счёт: считаем только созданные после отказа.
+        { status: 'PENDING', createdAt: { gt: abandonedAt } },
       ],
     },
     select: { id: true },
