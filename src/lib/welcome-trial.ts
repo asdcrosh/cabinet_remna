@@ -141,7 +141,8 @@ export async function grantWelcomeTrial(
 
   let paymentId: string
   const pricing = calculatePlanPurchase(plan, plan.deviceLimit)
-  const planSnapshot = buildPlanPurchaseSnapshot(plan, pricing)
+  // Выдача берёт срок из снимка платежа, поэтому срок приглашённого кладём в него.
+  const planSnapshot = buildPlanPurchaseSnapshot({ ...plan, durationDays }, pricing)
   try {
     const payment = await prisma.$transaction(
       async (tx) => {

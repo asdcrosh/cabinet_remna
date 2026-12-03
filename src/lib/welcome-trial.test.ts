@@ -31,6 +31,7 @@ vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.
 vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: mocks.isFeatureEnabled }))
 vi.mock('@/lib/logger', () => ({ logWarn: mocks.logWarn }))
 
+import { readPlanPurchaseSnapshot } from '@/lib/plan-purchase'
 import {
   AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
   grantWelcomeTrial,
@@ -331,6 +332,10 @@ describe('grantWelcomeTrial for an invited user', () => {
         promoCodeSnapshot: { type: 'welcome_trial', offerId: 'default', planId: trialPlan.id, referred: true, durationDays: 7 },
       }),
     })
+    // Выдача берёт срок из planSnapshot платежа — он тоже 7 дней.
+    const snapshot = mocks.tx.payment.create.mock.calls[0]?.[0].data.planSnapshot
+    expect(snapshot.durationDays).toBe(7)
+    expect(readPlanPurchaseSnapshot(snapshot)?.durationDays).toBe(7)
     expect(mocks.grantNextPurchaseDiscount).toHaveBeenCalledWith(
       { userId: 'user-1', percent: 20, expiresAt: new Date(now.getTime() + (7 * 24 + 48) * 3600_000) },
       now
@@ -340,6 +345,7 @@ describe('grantWelcomeTrial for an invited user', () => {
   it('does not lower a plan that is longer than the invitee trial', async () => {
     mocks.getEffectiveReferralSettings.mockResolvedValue({ ...referralSettings, referredTrialDays: 2 })
     expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'BOT' }, now)).toMatchObject({ durationDays: 3 })
+    expect(mocks.tx.payment.create.mock.calls[0]?.[0].data.planSnapshot.durationDays).toBe(3)
   })
 
   it('grants the discount also when provisioning is delayed', async () => {
