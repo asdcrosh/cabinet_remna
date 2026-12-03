@@ -55,6 +55,20 @@ describe('resolveReferrer', () => {
   })
 })
 
+describe('resolveReferrer: сбои', () => {
+  it('сбой БД не бросает, а логируется и даёт null', async () => {
+    mocks.findUser.mockRejectedValue(new Error('db down'))
+    await expect(resolveReferrer('ABC123', {})).resolves.toBeNull()
+    expect(mocks.logWarn).toHaveBeenCalledWith('referral.resolve_referrer_failed', expect.objectContaining({ message: 'db down' }))
+  })
+
+  it('сбой чтения флага не бросает', async () => {
+    mocks.enabled.mockRejectedValue(new Error('flags down'))
+    await expect(resolveReferrer('ABC123', {})).resolves.toBeNull()
+    expect(mocks.logWarn).toHaveBeenCalled()
+  })
+})
+
 describe('recordReferralVisit', () => {
   it('пишет переход', async () => {
     await recordReferralVisit({ code: 'abc123', channel: 'bot', referredUserId: 'u-1' })

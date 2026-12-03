@@ -13,23 +13,29 @@ function validCode(code: unknown) {
   return normalized && REFERRAL_CODE_PATTERN.test(normalized) ? normalized : null
 }
 
-// Пригласивший по коду для нового аккаунта. null — кода нет, он неверный, функция выключена
-// или это сам новый пользователь (тот же id или тот же Telegram).
+// Пригласивший по коду для нового аккаунта. null — кода нет, он неверный, функция выключена,
+// это сам новый пользователь (тот же id или тот же Telegram) или сбой поиска.
+// Никогда не бросает: приглашение не должно мешать созданию аккаунта и входу.
 export async function resolveReferrer(
   code: unknown,
   newUser: { id?: string; telegramId?: bigint | null }
 ): Promise<{ id: string; name: string } | null> {
-  const normalized = validCode(code)
-  if (!normalized) return null
-  if (!(await isFeatureEnabled('referrals'))) return null
-  const referrer = await prisma.user.findUnique({
-    where: { referralCode: normalized },
-    select: { id: true, name: true, telegramId: true, telegramUsername: true },
-  })
-  if (!referrer) return null
-  if (newUser.id && referrer.id === newUser.id) return null
-  if (newUser.telegramId != null && referrer.telegramId === newUser.telegramId) return null
-  return { id: referrer.id, name: referrer.name?.trim() || referrer.telegramUsername?.trim() || 'друг' }
+  try {
+    const normalized = validCode(code)
+    if (!normalized) return null
+    if (!(await isFeatureEnabled('referrals'))) return null
+    const referrer = await prisma.user.findUnique({
+      where: { referralCode: normalized },
+      select: { id: true, name: true, telegramId: true, telegramUsername: true },
+    })
+    if (!referrer) return null
+    if (newUser.id && referrer.id === newUser.id) return null
+    if (newUser.telegramId != null && referrer.telegramId === newUser.telegramId) return null
+    return { id: referrer.id, name: referrer.name?.trim() || referrer.telegramUsername?.trim() || 'друг' }
+  } catch (error) {
+    logWarn('referral.resolve_referrer_failed', { message: error instanceof Error ? error.message : 'unknown error' })
+    return null
+  }
 }
 
 // Учёт перехода по реферальной ссылке. Никогда не бросает: учёт не должен ломать вход.
