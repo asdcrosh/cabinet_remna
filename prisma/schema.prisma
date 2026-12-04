@@ -96,6 +96,7 @@ model User {
   referrals                User[]           @relation("UserReferrals")
   referralRewardsEarned    ReferralReward[] @relation("ReferralRewardsEarned")
   referralRewardAsReferred ReferralReward?  @relation("ReferralRewardReferred")
+  referralLinkVisits       ReferralLinkVisit[] @relation("ReferralLinkVisitReferrer")
 
   // Telegram привязывается после email-регистрации. Используем для поиска
   // пользователя в remnashop и привязки старой Remnawave-подписки.
@@ -210,15 +211,31 @@ model BrandSetting {
 model ReferralSetting {
   id                    String                @id @default("default")
   trigger               ReferralRewardTrigger @default(FIRST_PAYMENT)
-  minimumPaymentKopecks Int                   @default(0)
+  minimumPaymentKopecks Int                   @default(40000)
   maxRewardsPerReferrer Int                   @default(0)
-  referrerBonusDays     Int                   @default(7)
+  referrerBonusDays     Int                   @default(30)
   referredBonusDays     Int                   @default(0)
   referrerAttempts      Int                   @default(2)
   referredAttempts      Int                   @default(1)
+  referredTrialDays               Int         @default(7)
+  referredDiscountPercent         Int         @default(20)
+  referredDiscountHoursAfterTrial Int         @default(48)
   promotionEndsAt       DateTime?
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
+}
+
+model ReferralLinkVisit {
+  id             String   @id @default(cuid())
+  referrerId     String
+  channel        String
+  referredUserId String?
+  createdAt      DateTime @default(now())
+
+  referrer User @relation("ReferralLinkVisitReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+
+  @@index([referrerId, createdAt])
+  @@index([createdAt])
 }
 
 model PaymentProviderSetting {

@@ -26,6 +26,7 @@ declare global {
         setBackgroundColor?: (color: string) => void
         setBottomBarColor?: (color: string) => void
         openLink?: (url: string, options?: { try_instant_view?: boolean }) => void
+        openTelegramLink?: (url: string) => void
         openInvoice?: (url: string, callback?: (status: string) => void) => void
         viewportHeight?: number
         viewportStableHeight?: number

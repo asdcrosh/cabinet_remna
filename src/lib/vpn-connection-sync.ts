@@ -1,4 +1,6 @@
 import { prisma } from './prisma'
+import { logError } from './logger'
+import { notifyReferralInviteAfterConnection } from './referral-invite'
 import { hasRemnawaveUserReference, remnawave, remnawaveUserReference, type UserResponse } from './remnawave'
 
 const DEFAULT_PAGE_SIZE = 100
@@ -39,6 +41,15 @@ function nextConnectionTimes(
   return { vpnFirstConnectedAt: firstConnectedAt, vpnLastOnlineAt: lastOnlineAt }
 }
 
+// Сбой уведомления не должен ломать синхронизацию.
+async function inviteAfterFirstConnection(userId: string, firstConnectedAt: Date, now: Date) {
+  try {
+    await notifyReferralInviteAfterConnection(userId, firstConnectedAt, now)
+  } catch (error) {
+    logError('vpn-connection-sync.referral-invite', error, { userId })
+  }
+}
+
 // Точечное обновление при открытии кабинета: только для тех, кто ещё не подключался.
 export async function refreshUserVpnConnection(userId: string, now: Date = new Date()): Promise<{ updated: boolean }> {
   try {
@@ -57,6 +68,7 @@ export async function refreshUserVpnConnection(userId: string, now: Date = new D
     const next = nextConnectionTimes(user, response)
     if (!next) return { updated: false }
     await prisma.user.update({ where: { id: userId }, data: { ...next, vpnConnectionSyncedAt: now } })
+    if (next.vpnFirstConnectedAt) await inviteAfterFirstConnection(userId, next.vpnFirstConnectedAt, now)
     return { updated: true }
   } catch {
     return { updated: false }
@@ -108,6 +120,9 @@ export async function syncVpnConnections(options: {
       if (!next) continue
       await prisma.user.update({ where: { id: cabinetUser.id }, data: next })
       updated += 1
+      if (!cabinetUser.vpnFirstConnectedAt && next.vpnFirstConnectedAt) {
+        await inviteAfterFirstConnection(cabinetUser.id, next.vpnFirstConnectedAt, now)
+      }
     }
 
     // Отметка проверки — всем найденным, даже без изменений: так «не подключался» отличается от «не проверяли».

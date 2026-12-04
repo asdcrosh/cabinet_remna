@@ -5,6 +5,7 @@ import { logWarn } from '@/lib/logger'
 import { notifyUser } from '@/lib/notifications'
 import { monthlyOffers } from '@/lib/plan-monthly-price'
 import { prisma } from '@/lib/prisma'
+import { getEffectiveReferralSettings } from '@/lib/referral-settings'
 import { escapeTelegramHtml } from '@/lib/telegram-format'
 import { effectiveNextPurchaseDiscountPercent, grantNextPurchaseDiscount } from '@/lib/user-discounts'
 import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
@@ -31,15 +32,16 @@ type OnboardingSettings = { percent: number; hours: number; lookbackMs: number }
 
 // Настройки приветственного бонуса читаем один раз за проход.
 async function loadOnboardingSettings(): Promise<OnboardingSettings> {
-  const row = await prisma.welcomeBonusSetting.findUnique({
+  const [row, referral] = await Promise.all([prisma.welcomeBonusSetting.findUnique({
     where: { id: 'default' },
     select: {
       trialEndDiscountPercent: true,
       trialEndDiscountHours: true,
       trialPlan: { select: { durationDays: true } },
     },
-  })
-  const trialDays = row?.trialPlan?.durationDays ?? 0
+  }), getEffectiveReferralSettings()])
+  // Пробный приглашённого может быть дольше тарифа — окно должно покрывать и его.
+  const trialDays = Math.max(row?.trialPlan?.durationDays ?? 0, referral.referredTrialDays)
   const lookbackDays = Math.max(MIN_CANDIDATE_LOOKBACK_DAYS, trialDays + CANDIDATE_LOOKBACK_MARGIN_DAYS)
   return {
     ...(row ? { percent: row.trialEndDiscountPercent, hours: row.trialEndDiscountHours } : DEFAULT_DISCOUNT_SETTINGS),

@@ -172,6 +172,7 @@ export default async function BillingPage({
           paymentId={returnPaymentId}
           status={paymentBannerStatus ?? 'not_found'}
           supportEnabled={features.support}
+          referralsEnabled={features.referrals}
         />
       )}
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import Image from 'next/image'
-import { ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, Copy, CreditCard, Gift, Headphones, Home, LayoutGrid, LoaderCircle, Lock, MonitorSmartphone, RefreshCw, Settings as SettingsIcon, ShieldCheck, Smartphone, Users, Wallet, Wifi, Wrench, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, Copy, CreditCard, Gift, Headphones, Home, LayoutGrid, LoaderCircle, Lock, MonitorSmartphone, RefreshCw, Settings as SettingsIcon, ShieldCheck, Send, Smartphone, Users, Wallet, Wifi, Wrench, X } from 'lucide-react'
 import { BonusBoxClientDynamic } from '@/components/bonus-box/bonus-box-client-dynamic'
 import { BrandLogo } from '@/components/brand-logo'
 import { DevicesList } from '@/components/dashboard/devices-list'
@@ -22,7 +22,8 @@ import { useTelegramBackButton } from '@/components/telegram/telegram-back-butto
 import styles from './mini-app.module.css'
 
 type Tab = 'home' | 'plans' | 'devices' | 'referrals' | 'support' | 'connect' | 'menu' | 'billing' | 'bonus' | 'notifications' | 'settings' | 'admin'
-type Referrals = { url: string; condition: string; invited: number; claimed: number; enabled: boolean; channelUrl: string | null; eligible: boolean; claimedAt: string | null }
+type ReferralInvite = { url: string; shareUrl: string; headline: string; condition: string; invited: number; paid: number; bonusDays: number }
+type Referrals = { invite: ReferralInvite | null; url: string; condition: string; invited: number; claimed: number; enabled: boolean; channelUrl: string | null; eligible: boolean; claimedAt: string | null }
 type PaymentItem = { id: string; status: string; amountKopecks: number; createdAt: string; provider: string; plan: { name: string } | null }
 type NotificationItem = { id: string; title: string; body: string | null; actionHref: string | null; actionLabel: string | null; readAt: string | null; createdAt: string }
 type Prefs = { inAppEnabled: boolean; telegramEnabled: boolean; emailEnabled: boolean; broadcastsEnabled: boolean }
@@ -55,6 +56,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [tab, setTab] = useState<Tab>('home')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [paidNotice, setPaidNotice] = useState(false)
   const [busy, setBusy] = useState(false)
   const [referrals, setReferrals] = useState<Referrals | null>(null)
   const [tickets, setTickets] = useState<SupportTicket[] | null>(null)
@@ -122,7 +124,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             if (trial.notice) setNotice(trial.notice)
           }
           // Возврат со страницы ЮKassa: оплата прошла внутри Telegram, подтверждаем здесь же.
-          if (params.get('paid') === '1') setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».')
+          if (params.get('paid') === '1') { setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».') }
           const requestedPromo = params.get('promo')?.trim()
           if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
@@ -158,6 +160,14 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   useEffect(() => {
     if (!checkoutPlanId) setOneTimeOnly(false)
   }, [checkoutPlanId])
+
+  // Плашка «Пригласите друга» на главной появляется, только если сервер вернул приглашение.
+  useEffect(() => {
+    if (!data?.referrals || demo || tab !== 'home' || referrals) return
+    let cancelled = false
+    request<Referrals>('/api/miniapp/referrals').then(value => { if (!cancelled) setReferrals(value) }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [data?.referrals, demo, tab, referrals])
 
   useEffect(() => {
     if (!data || demo) return
@@ -224,7 +234,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     catch (e) { setError(e instanceof Error ? e.message : 'Не удалось обновить') }
     finally { setBusy(false) }
   }
-  function openTab(next: Tab) { setTab(next); setError(''); setNotice(''); setCopied(false) }
+  function openTab(next: Tab) { setTab(next); setError(''); setNotice(''); setPaidNotice(false); setCopied(false) }
   function navigate(next: Tab) {
     if (next === tab) return
     setTabHistory(previous => [...previous, tab])
@@ -247,6 +257,18 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     try { await navigator.clipboard.writeText(referrals.url); setCopied(true) }
     catch { setError('Не удалось скопировать. Выделите ссылку и скопируйте вручную.') }
   }
+  async function copyInvite() {
+    if (!referrals?.invite) return
+    try { await navigator.clipboard.writeText(referrals.invite.url); setCopied(true) }
+    catch { setError('Не удалось скопировать. Выделите ссылку и скопируйте вручную.') }
+  }
+  function shareInvite() {
+    const shareUrl = referrals?.invite?.shareUrl
+    if (!shareUrl) return
+    const webApp = window.Telegram?.WebApp
+    if (webApp?.openTelegramLink) webApp.openTelegramLink(shareUrl)
+    else window.open(shareUrl, '_blank', 'noopener')
+  }
   async function buyPlan(plan: MiniAppOverview['plans'][number]) {
     if (demo) { setNotice('Это демонстрация. Счёт не создаётся.'); return }
     if (!verifiedTelegramLaunch && !window.Telegram?.WebApp?.initData) { setError('Откройте приложение внутри Telegram для оплаты Stars.'); return }
@@ -264,7 +286,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       if (webApp?.openInvoice && webApp.isVersionAtLeast?.('6.1') !== false) {
         try {
           webApp.openInvoice(invoiceUrl, status => {
-            if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); void refresh() }
+            if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); setPaidNotice(true); void refresh() }
             else if (status === 'failed') setError('Оплата не завершилась. Попробуйте ещё раз.')
           })
           return
@@ -397,7 +419,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         <button aria-label="Обновить данные" className={styles.iconButton} onClick={() => void refresh()} disabled={busy}><RefreshCw size={18} /></button></header>
       {demo && <div className={styles.demo}>Предпросмотр · вымышленные данные</div>}
       {error && <div role="alert" className={styles.alert}>{error} {!data && <button onClick={() => window.location.reload()}>Повторить</button>}</div>}
-      {notice && <div role="status" className={styles.notice}>{notice}</div>}
+      {notice && <div role="status" className={styles.notice}>{notice}
+        {/* Кнопка — только после подтверждённой оплаты, не пока идёт проверка. */}
+        {paidNotice && data?.referrals && <><br /><button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>Пригласить друга</b></span><ArrowRight /></button></>}
+      </div>}
       {!data && !error && <div className={styles.empty}><LoaderCircle className="animate-spin" />Входим в ваш кабинет…</div>}
       {data && <>
         {data.warning && <div className={styles.alert}>{data.warning}</div>}
@@ -423,7 +448,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <button className={styles.metric} onClick={() => navigate('plans')}><CalendarDays />
               <span>{sub?.expiresAt ? 'Оплачено до' : 'Подписка'}</span><b>{sub?.expiresAt ? date : sub ? 'Без срока' : 'Не оформлена'}</b><small>Тарифы и продление</small></button>
           </div>
-          {data.referrals && <button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>Хорошим делятся</b><small>Приглашайте друзей и получайте дни VPN</small></span><ArrowRight /></button>}
+          {data.referrals && referrals?.invite && <button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>{referrals.invite.headline}</b><small>{referrals.invite.condition}</small></span><ArrowRight /></button>}
           <p className={styles.footnote}>Подписка общая с вашим личным кабинетом. Статус подключения проверяется в VPN-приложении.</p>
         </>}
         {tab === 'menu' && <section><Heading title="Меню кабинета" description="Все разделы сервиса — как в личном кабинете на сайте." />
@@ -544,12 +569,22 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         {tab === 'connect' && <section><Heading title="Подключить VPN" description="Установите приложение, добавьте подписку и включите подключение." />
           {demo ? <div className={styles.card}><p>1. Установите VPN-клиент</p><p>2. Добавьте подписку {brandName}</p><p>3. Включите VPN в приложении</p><small>Персональная ссылка появится после входа.</small></div>
             : subscriptionUrl ? <KeysCard subscriptionUrl={subscriptionUrl} supportEnabled={data.support} deviceLimit={sub?.deviceLimit} /> : !busy && <div className={styles.empty}>Ссылка пока недоступна. Проверьте состояние подписки.</div>}</section>}
-        {tab === 'referrals' && <section><Heading title="Больше дней вместе" description={referrals?.condition || 'Новый пользователь приходит по вашей ссылке и вступает в канал. Условия бонуса задаёт сервис.'} />
-          <div className={styles.refHero}><Gift size={48} /><h2>Ваша рекомендация.<br />Наше спасибо.</h2><p>Бонусы поступают на ту же подписку, которой вы уже пользуетесь.</p></div>
-          <div className={styles.quick}><div><strong>{referrals?.invited ?? 0}</strong><span>приглашено</span></div><div><strong>{referrals?.claimed ?? 0}</strong><span>бонусов подтверждено</span></div></div>
+        {tab === 'referrals' && <section><Heading title={referrals?.invite?.headline ?? 'Бонус за друга'} description={referrals?.invite?.condition || referrals?.condition || 'Новый пользователь приходит по вашей ссылке и вступает в канал. Условия бонуса задаёт сервис.'} />
+          {referrals?.invite && <>
+            <div className={styles.quick}><div><strong>{referrals.invite.invited}</strong><span>приглашено</span></div><div><strong>{referrals.invite.paid}</strong><span>оплатили</span></div></div>
+            <div className={styles.quick}><div><strong>{referrals.invite.bonusDays}</strong><span>начислено дней</span></div></div>
+            <input className={styles.linkInput} aria-label="Реферальная ссылка" readOnly value={referrals.invite.url} />
+            <button className={styles.primary} onClick={shareInvite}><Send size={18} />Поделиться</button>
+            <button className={styles.secondary} onClick={() => void copyInvite()}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
+          </>}
+          {!referrals?.invite && <div className={styles.refHero}><Gift size={48} /><h2>Ваша рекомендация.<br />Наше спасибо.</h2><p>Бонусы поступают на ту же подписку, которой вы уже пользуетесь.</p></div>}
+          {referrals?.invite && referrals.enabled && <><div className={styles.notice}><strong>Бонус за вступление в канал</strong><br />{referrals.condition}</div></>}
+          {(!referrals?.invite || referrals.enabled) && <div className={styles.quick}>{referrals?.invite
+            ? <><div><strong>{referrals.invited}</strong><span>позвали в канал</span></div><div><strong>{referrals.claimed}</strong><span>вступили в канал</span></div></>
+            : <><div><strong>{referrals?.invited ?? 0}</strong><span>приглашено</span></div><div><strong>{referrals?.claimed ?? 0}</strong><span>бонусов подтверждено</span></div></>}</div>}
           {demo ? <div className={styles.notice}>Размер бонуса и канал ожидают настройки.</div> : referrals && <>
-            <input className={styles.linkInput} aria-label="Реферальная ссылка" readOnly value={referrals.url} />
-            <button className={styles.primary} disabled={!referrals.enabled} onClick={() => void copy()}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Ссылка скопирована' : 'Копировать приглашение'}</button>
+            {!referrals.invite && <input className={styles.linkInput} aria-label="Реферальная ссылка" readOnly value={referrals.url} />}
+            {!referrals.invite && <button className={styles.primary} disabled={!referrals.enabled} onClick={() => void copy()}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Ссылка скопирована' : 'Копировать приглашение'}</button>}
             {referrals.channelUrl && <a className={styles.secondary} href={referrals.channelUrl} target="_blank" rel="noreferrer">Открыть канал<ArrowUpRight size={18} /></a>}
             {referrals.eligible && <button className={styles.secondary} disabled={busy || Boolean(referrals.claimedAt)} onClick={() => void claim()}>{referrals.claimedAt ? 'Бонус подтверждён' : 'Я вступил, проверить'}</button>}
           </>}

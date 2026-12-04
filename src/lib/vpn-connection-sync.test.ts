@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
+  notifyInvite: vi.fn(),
+  logError: vi.fn(),
 }))
 
 vi.mock('./prisma', () => ({
@@ -18,6 +20,9 @@ vi.mock('./remnawave', () => ({ remnawave: { listUsers: mocks.listUsers, getUser
   remnawaveUserReference: (user: { remnawaveId?: number | null; remnawaveUuid?: string | null; remnawaveUsername?: string | null }) =>
     ({ id: user.remnawaveId, uuid: user.remnawaveUuid, username: user.remnawaveUsername }),
 }))
+
+vi.mock('./referral-invite', () => ({ notifyReferralInviteAfterConnection: mocks.notifyInvite }))
+vi.mock('./logger', () => ({ logError: mocks.logError }))
 
 import { parseConnectionTimes, refreshUserVpnConnection, syncVpnConnections } from './vpn-connection-sync'
 
@@ -228,5 +233,52 @@ describe('refreshUserVpnConnection', () => {
     mocks.getUser.mockRejectedValue(new Error('panel down'))
     expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: false })
     expect(mocks.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('referral invite on first connection', () => {
+  const now = new Date('2026-12-02T10:00:00.000Z')
+  const linked = { remnawaveId: 7, remnawaveUuid: null, remnawaveUsername: 'u7', vpnFirstConnectedAt: null, vpnLastOnlineAt: null }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mocks.update.mockResolvedValue({})
+    mocks.updateMany.mockResolvedValue({})
+  })
+
+  it('refreshUserVpnConnection notifies on the null -> value transition', async () => {
+    mocks.findUnique.mockResolvedValue(linked)
+    mocks.getUser.mockResolvedValue({ response: panelUser(7, 'u7') })
+    await refreshUserVpnConnection('u1', now)
+    expect(mocks.notifyInvite).toHaveBeenCalledWith('u1', new Date(FIRST), now)
+  })
+
+  it('refreshUserVpnConnection does not notify when the panel has no first connection', async () => {
+    mocks.findUnique.mockResolvedValue(linked)
+    mocks.getUser.mockResolvedValue({ response: panelUser(7, 'u7', { onlineAt: ONLINE, firstConnectedAt: null }) })
+    await refreshUserVpnConnection('u1', now)
+    expect(mocks.notifyInvite).not.toHaveBeenCalled()
+  })
+
+  it('refreshUserVpnConnection still updates when the notification fails', async () => {
+    mocks.findUnique.mockResolvedValue(linked)
+    mocks.getUser.mockResolvedValue({ response: panelUser(7, 'u7') })
+    mocks.notifyInvite.mockRejectedValue(new Error('boom'))
+    expect(await refreshUserVpnConnection('u1', now)).toEqual({ updated: true })
+    expect(mocks.logError).toHaveBeenCalled()
+  })
+
+  it('syncVpnConnections notifies only transitioned users and survives failures', async () => {
+    mocks.listUsers.mockResolvedValue({ total: 2, users: [panelUser(1, 'a'), panelUser(2, 'b')] })
+    mocks.findMany.mockResolvedValue([
+      { id: 'u1', remnawaveId: 1, remnawaveUsername: 'a', vpnFirstConnectedAt: null, vpnLastOnlineAt: null },
+      { id: 'u2', remnawaveId: 2, remnawaveUsername: 'b', vpnFirstConnectedAt: new Date(FIRST), vpnLastOnlineAt: null },
+    ])
+    mocks.notifyInvite.mockRejectedValue(new Error('boom'))
+    const result = await syncVpnConnections({ now })
+    expect(result.updated).toBe(2)
+    expect(mocks.notifyInvite).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyInvite).toHaveBeenCalledWith('u1', new Date(FIRST), now)
+    expect(mocks.logError).toHaveBeenCalled()
   })
 })

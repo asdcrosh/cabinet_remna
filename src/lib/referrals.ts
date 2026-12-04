@@ -29,12 +29,10 @@ export async function ensureUserReferralCode(userId: string) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const referralCode = await generateUniqueReferralCode()
     try {
-      const updated = await prisma.user.update({
-        where: { id: userId },
-        data: { referralCode },
-        select: { referralCode: true },
-      })
-      return updated.referralCode!
+      // Условная запись: параллельные запросы не перезатирают уже выданный код.
+      await prisma.user.updateMany({ where: { id: userId, referralCode: null }, data: { referralCode } })
+      const stored = await prisma.user.findUnique({ where: { id: userId }, select: { referralCode: true } })
+      if (stored?.referralCode) return stored.referralCode
     } catch {
       // Unique race: retry with a new code.
     }

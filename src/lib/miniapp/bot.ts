@@ -26,6 +26,7 @@ import { buildSupportAttachment, SUPPORT_ATTACHMENT_MAX_SIZE, SupportAttachmentE
 import { disableAutoRenewal } from '@/lib/auto-renewal'
 import { logWarn } from '@/lib/logger'
 import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
+import { recordReferralVisit } from '@/lib/referral-attribution'
 import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 
 const user = z.object({ id: z.number().int().positive().safe(), username: z.string().max(64).optional(),
@@ -832,12 +833,17 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
 // Сбой не мешает боту ответить обычным экраном.
 async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: string) {
   try {
-    const account = await prisma.user.findUnique({ where: { telegramId: BigInt(from.id) }, select: { id: true } })
+    const existing = await prisma.user.findUnique({ where: { telegramId: BigInt(from.id) }, select: { id: true } })
+    const account = existing
       ?? await upsertTelegramUser({
         id: BigInt(from.id),
         username: from.username?.trim() || null,
         name: [from.first_name, from.last_name].filter(Boolean).join(' ').trim() || from.username || null,
       }, { isolatedBot: true, referralCode })
+    // Переход по ссылке считаем для любого пользователя; к созданному сейчас аккаунту привязываем.
+    if (referralCode) {
+      await recordReferralVisit({ code: referralCode, channel: 'bot', referredUserId: existing ? null : account.id })
+    }
     return await grantWelcomeTrialOnLogin(account.id, 'BOT', 'bot.start.welcome_trial_failed')
   } catch (error) {
     logWarn('bot.start.welcome_trial_failed', {

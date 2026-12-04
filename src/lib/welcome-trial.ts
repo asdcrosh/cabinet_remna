@@ -1,21 +1,28 @@
-import { Prisma, type PurchaseChannel, type WelcomeBonusSetting, type WelcomeBonusType } from '@prisma/client'
+import { Prisma, type Plan, type PurchaseChannel, type WelcomeBonusSetting, type WelcomeBonusType } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
+import { isFeatureEnabled } from '@/lib/feature-flags'
 import { logWarn } from '@/lib/logger'
 import { renderActionEmail } from '@/lib/email-template'
 import { notifyUser } from '@/lib/notifications'
 import { buildPlanPurchaseSnapshot, calculatePlanPurchase } from '@/lib/plan-purchase'
 import { prisma } from '@/lib/prisma'
 import { provisionPaymentSubscription } from '@/lib/provisioning'
+import { getEffectiveReferralSettings } from '@/lib/referral-settings'
 import { findRemnashopUserByTelegramId } from '@/lib/telegram-link-sync'
+import { grantNextPurchaseDiscount } from '@/lib/user-discounts'
 
 export const AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS = 7
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
 const SUBSCRIPTION_PATH = '/dashboard/subscription'
 
+// Для приглашённого по ссылке: имя пригласившего и процент скидки на первую покупку.
+export type WelcomeTrialReferral = { referrerName: string; discountPercent: number }
+
 export type WelcomeTrialResult =
-  | { status: 'granted'; paymentId: string; planName: string; durationDays: number }
-  | { status: 'provisioning'; paymentId: string }
+  | { status: 'granted'; paymentId: string; planName: string; durationDays: number; referral?: WelcomeTrialReferral }
+  | { status: 'provisioning'; paymentId: string; referral?: WelcomeTrialReferral }
   | {
       status: 'ineligible'
       reason:
@@ -49,6 +56,26 @@ export function getAvailableWelcomeBonusTypes(
   return types
 }
 
+type WelcomeTrialSetting = (WelcomeBonusSetting & { trialPlan: Plan | null }) | null
+
+// Дешёвая проверка настроек: выдаётся ли пробный вообще (без проверки конкретного пользователя).
+function welcomeTrialSettingBlocker(setting: WelcomeTrialSetting): 'disabled' | 'not_configured' | null {
+  if (!setting?.enabled || !getAvailableWelcomeBonusTypes(setting, { trialUsed: false }).includes('TRIAL_PLAN')) {
+    return 'disabled'
+  }
+  const plan = setting.trialPlan
+  if (!plan || !plan.isActive || !plan.isPromo) return 'not_configured'
+  return null
+}
+
+export async function isWelcomeTrialAvailable(): Promise<boolean> {
+  const setting = await prisma.welcomeBonusSetting.findUnique({
+    where: { id: 'default' },
+    include: { trialPlan: true },
+  })
+  return welcomeTrialSettingBlocker(setting) === null
+}
+
 export async function grantWelcomeTrial(
   input: { userId: string; channel: PurchaseChannel; maxAccountAgeDays?: number },
   now = new Date()
@@ -57,11 +84,9 @@ export async function grantWelcomeTrial(
     where: { id: 'default' },
     include: { trialPlan: true },
   })
-  if (!setting?.enabled || !getAvailableWelcomeBonusTypes(setting, { trialUsed: false }).includes('TRIAL_PLAN')) {
-    return ineligible('disabled')
-  }
-  const plan = setting.trialPlan
-  if (!plan || !plan.isActive || !plan.isPromo) return ineligible('not_configured')
+  const blocked = welcomeTrialSettingBlocker(setting)
+  if (!setting || blocked) return ineligible(blocked ?? 'disabled')
+  const plan = setting.trialPlan!
 
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -81,6 +106,8 @@ export async function grantWelcomeTrial(
       payments: { where: { status: 'SUCCEEDED' }, select: { id: true }, take: 1 },
       trialPlanRedemptions: { select: { id: true }, take: 1 },
       welcomeBonusRedemptions: { select: { id: true }, take: 1 },
+      referredById: true,
+      referredBy: { select: { name: true, telegramUsername: true } },
     },
   })
   if (!user) return ineligible('not_found')
@@ -125,9 +152,15 @@ export async function grantWelcomeTrial(
     })
   }
 
+  // Приглашённый по ссылке (referredById) получает пробный подольше и скидку на первую покупку.
+  const referred = Boolean(user.referredById) && (await isFeatureEnabled('referrals'))
+  const referralSettings = referred ? await getEffectiveReferralSettings(prisma, now) : null
+  const durationDays = referralSettings ? Math.max(plan.durationDays, referralSettings.referredTrialDays) : plan.durationDays
+
   let paymentId: string
   const pricing = calculatePlanPurchase(plan, plan.deviceLimit)
-  const planSnapshot = buildPlanPurchaseSnapshot(plan, pricing)
+  // Выдача берёт срок из снимка платежа, поэтому срок приглашённого кладём в него.
+  const planSnapshot = buildPlanPurchaseSnapshot({ ...plan, durationDays }, pricing)
   try {
     const payment = await prisma.$transaction(
       async (tx) => {
@@ -149,6 +182,7 @@ export async function grantWelcomeTrial(
               type: 'welcome_trial',
               offerId: setting.id,
               planId: plan.id,
+              ...(referred ? { referred: true, durationDays } : {}),
             },
           },
         })
@@ -188,6 +222,13 @@ export async function grantWelcomeTrial(
     throw error
   }
 
+  const referral: WelcomeTrialReferral | undefined = referralSettings
+    ? {
+        referrerName: user.referredBy?.name?.trim() || user.referredBy?.telegramUsername?.trim() || 'друг',
+        discountPercent: referralSettings.referredDiscountPercent,
+      }
+    : undefined
+
   try {
     await provisionPaymentSubscription({
       userId: user.id,
@@ -196,7 +237,7 @@ export async function grantWelcomeTrial(
       plan: {
         id: plan.id,
         name: plan.name,
-        durationDays: plan.durationDays,
+        durationDays,
         unlimitedDuration: plan.unlimitedDuration,
         trafficLimitGb: plan.trafficLimitGb,
         deviceLimit: plan.deviceLimit,
@@ -210,10 +251,38 @@ export async function grantWelcomeTrial(
       where: { id: paymentId },
       data: { provisioningError: message.slice(0, 1000) },
     })
-    return { status: 'provisioning', paymentId }
+    await grantReferredDiscount(user.id, referralSettings, durationDays, now)
+    return { status: 'provisioning', paymentId, ...(referral ? { referral } : {}) }
   }
 
-  return { status: 'granted', paymentId, planName: plan.name, durationDays: plan.durationDays }
+  await grantReferredDiscount(user.id, referralSettings, durationDays, now)
+  return { status: 'granted', paymentId, planName: plan.name, durationDays, ...(referral ? { referral } : {}) }
+}
+
+// Скидка на первую покупку: от начала пробного до referredDiscountHoursAfterTrial часов после его конца.
+// Сбой не отменяет выданный пробный.
+async function grantReferredDiscount(
+  userId: string,
+  settings: Awaited<ReturnType<typeof getEffectiveReferralSettings>> | null,
+  durationDays: number,
+  now: Date
+) {
+  if (!settings || settings.referredDiscountPercent <= 0) return
+  try {
+    await grantNextPurchaseDiscount(
+      {
+        userId,
+        percent: settings.referredDiscountPercent,
+        expiresAt: new Date(now.getTime() + durationDays * DAY_MS + settings.referredDiscountHoursAfterTrial * HOUR_MS),
+      },
+      now
+    )
+  } catch (error) {
+    logWarn('welcome_trial.referred_discount_failed', {
+      userId,
+      message: error instanceof Error ? error.message : 'unknown error',
+    })
+  }
 }
 
 function ineligible(reason: IneligibleReason): WelcomeTrialResult {
@@ -228,6 +297,11 @@ export function pluralDays(n: number): string {
   return `${n} дней`
 }
 
+export function referralWelcomeText(input: { referrerName: string; trialDays: number; discountPercent: number }) {
+  const discount = input.discountPercent > 0 ? ` и −${input.discountPercent}% на первую покупку` : ''
+  return `Вас пригласил ${input.referrerName}: ${pluralDays(input.trialDays)} бесплатно${discount}`
+}
+
 export function welcomeTrialReadyText(durationDays: number): { title: string; body: string } {
   return {
     title: `VPN готов на ${pluralDays(durationDays)}`,
@@ -237,13 +311,19 @@ export function welcomeTrialReadyText(durationDays: number): { title: string; bo
 
 type IssuedWelcomeTrial = Extract<WelcomeTrialResult, { status: 'granted' | 'provisioning' }>
 
-// Срок выданного пробного; при отложенной выдаче — из тарифа платежа.
+// Срок выданного пробного; при отложенной выдаче — из снимка платежа (там срок приглашённого), затем из тарифа.
 export async function welcomeTrialDurationDays(result: IssuedWelcomeTrial) {
   if (result.status === 'granted') return result.durationDays
   const payment = await prisma.payment.findUnique({
     where: { id: result.paymentId },
-    select: { plan: { select: { durationDays: true } } },
+    select: { promoCodeSnapshot: true, plan: { select: { durationDays: true } } },
   })
+  const snapshot = payment?.promoCodeSnapshot
+  const granted =
+    snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? (snapshot as { durationDays?: unknown }).durationDays
+      : undefined
+  if (typeof granted === 'number' && Number.isInteger(granted) && granted > 0) return granted
   return payment?.plan?.durationDays ?? null
 }
 
@@ -308,8 +388,16 @@ export async function grantWelcomeTrialOnLogin(
     issued = {}
     const durationDays = await welcomeTrialDurationDays(trial)
     if (durationDays) {
-      const { title, body } = welcomeTrialReadyText(durationDays)
-      issued.notice = `${title}. ${body}`
+      if (trial.referral) {
+        issued.notice = referralWelcomeText({
+          referrerName: trial.referral.referrerName,
+          trialDays: durationDays,
+          discountPercent: trial.referral.discountPercent,
+        })
+      } else {
+        const { title, body } = welcomeTrialReadyText(durationDays)
+        issued.notice = `${title}. ${body}`
+      }
     }
     await notifyWelcomeTrialReady(userId, trial)
   } catch (error) {

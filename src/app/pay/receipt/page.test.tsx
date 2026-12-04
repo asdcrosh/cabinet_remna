@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({ session: vi.fn(), findPayment: vi.fn(), status
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('not-found') }, redirect: () => { throw new Error('redirect') } }))
 vi.mock('@/lib/auth/cookies', () => ({ getCurrentUser: mocks.session }))
 vi.mock('@/lib/prisma', () => ({ prisma: { payment: { findFirst: mocks.findPayment } } }))
+vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: vi.fn().mockResolvedValue(true) }))
 vi.mock('@/lib/payment-status-read', () => ({ readPaymentBannerStatus: mocks.status }))
 vi.mock('@/components/dashboard/payment-success-banner', () => ({ PaymentSuccessBanner: () => null }))
 

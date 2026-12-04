@@ -1,10 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), userFindMany: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  findMany: vi.fn(),
+  userFindMany: vi.fn(),
+  userCount: vi.fn(),
+  visitCount: vi.fn(),
+  rewardAggregate: vi.fn(),
+  settings: vi.fn(),
+}))
 
-vi.mock('@/lib/prisma', () => ({ prisma: { payment: { findMany: mocks.findMany }, user: { findMany: mocks.userFindMany } } }))
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    payment: { findMany: mocks.findMany },
+    user: { findMany: mocks.userFindMany, count: mocks.userCount },
+    referralLinkVisit: { count: mocks.visitCount },
+    referralReward: { aggregate: mocks.rewardAggregate },
+  },
+}))
+vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.settings }))
 
-import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel } from './product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel, getReferralFunnel } from './product-analytics'
+import { referralQualifyingPaymentWhere } from './referral-rewards'
 
 describe('conversionPercent', () => {
   it('считает конверсию с одним знаком после запятой', () => {
@@ -130,5 +146,46 @@ describe('getAbandonedCheckoutSummary', () => {
     expect(result.recovered).toBe(0)
     expect(result.reasons).toHaveLength(4)
     expect(mocks.findMany).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('getReferralFunnel', () => {
+  it('считает воронку по когорте приглашённых и награды за период', async () => {
+    const since = new Date('2026-11-01T00:00:00Z')
+    const now = new Date('2026-12-01T00:00:00Z')
+    mocks.settings.mockResolvedValueOnce({ minimumPaymentKopecks: 40000 })
+    mocks.visitCount.mockResolvedValueOnce(12)
+    mocks.userCount.mockResolvedValueOnce(5).mockResolvedValueOnce(3).mockResolvedValueOnce(2)
+    mocks.rewardAggregate.mockResolvedValueOnce({ _count: { _all: 2 }, _sum: { bonusDays: 60 } })
+
+    const result = await getReferralFunnel(since, now)
+
+    expect(result).toEqual({ visits: 12, registered: 5, trials: 3, paid: 2, rewards: 2, rewardDays: 60 })
+    const cohort = { referredById: { not: null }, createdAt: { gte: since, lte: now } }
+    expect(mocks.visitCount).toHaveBeenCalledWith({ where: { createdAt: { gte: since, lte: now } } })
+    expect(mocks.userCount).toHaveBeenCalledWith({ where: cohort })
+    expect(mocks.userCount).toHaveBeenCalledWith({ where: { ...cohort, trialPlanRedemptions: { some: {} } } })
+    expect(mocks.userCount).toHaveBeenCalledWith({
+      where: { ...cohort, payments: { some: referralQualifyingPaymentWhere(40000) } },
+    })
+    expect(mocks.rewardAggregate).toHaveBeenCalledWith({
+      where: { status: 'APPLIED', appliedAt: { gte: since, lte: now } },
+      _count: { _all: true },
+      _sum: { bonusDays: true },
+    })
+  })
+
+  it('не падает без наград и берёт минимум не ниже одной копейки', async () => {
+    mocks.settings.mockResolvedValueOnce({ minimumPaymentKopecks: 0 })
+    mocks.visitCount.mockResolvedValueOnce(0)
+    mocks.userCount.mockResolvedValue(0)
+    mocks.rewardAggregate.mockResolvedValueOnce({ _count: { _all: 0 }, _sum: { bonusDays: null } })
+
+    const result = await getReferralFunnel(new Date('2026-11-01T00:00:00Z'), new Date('2026-12-01T00:00:00Z'))
+
+    expect(result).toEqual({ visits: 0, registered: 0, trials: 0, paid: 0, rewards: 0, rewardDays: 0 })
+    expect(mocks.userCount).toHaveBeenCalledWith({
+      where: expect.objectContaining({ payments: { some: referralQualifyingPaymentWhere(1) } }),
+    })
   })
 })

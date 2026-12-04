@@ -12,6 +12,9 @@ const settingsSchema = z.object({
   referredBonusDays: z.number().int().min(0).max(365),
   referrerAttempts: z.number().int().min(0).max(100),
   referredAttempts: z.number().int().min(0).max(100),
+  referredTrialDays: z.number().int().min(1).max(30),
+  referredDiscountPercent: z.number().int().min(0).max(99),
+  referredDiscountHoursAfterTrial: z.number().int().min(1).max(720),
   promotionEndsAt: z.string().datetime().nullable(),
 }).refine((value) =>
   value.referrerBonusDays > 0

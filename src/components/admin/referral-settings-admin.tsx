@@ -229,6 +229,37 @@ export function ReferralSettingsAdmin({
           />
         </div>
 
+        <div className="border-t border-slate-200 p-4 dark:border-white/10 sm:p-5">
+          <h3 className="font-semibold text-slate-950 dark:text-white">Приглашённому по ссылке</h3>
+          <p className="mt-0.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
+            Только для нового аккаунта, созданного по ссылке.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <InviteeField
+              label="Пробный по приглашению, дней"
+              value={settings.referredTrialDays}
+              min={1}
+              max={30}
+              onChange={(value) => update('referredTrialDays', value)}
+            />
+            <InviteeField
+              label="Скидка приглашённому, %"
+              value={settings.referredDiscountPercent}
+              min={0}
+              max={99}
+              hint="0 — без скидки"
+              onChange={(value) => update('referredDiscountPercent', value)}
+            />
+            <InviteeField
+              label="Скидка действует после пробного, ч"
+              value={settings.referredDiscountHoursAfterTrial}
+              min={1}
+              max={720}
+              onChange={(value) => update('referredDiscountHoursAfterTrial', value)}
+            />
+          </div>
+        </div>
+
         <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3.5 dark:border-white/10 dark:bg-white/[0.02] sm:flex-row sm:items-center">
           <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">Условия акции</span>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
@@ -377,6 +408,40 @@ function RewardField({
   )
 }
 
+function InviteeField({
+  label,
+  value,
+  min,
+  max,
+  hint,
+  onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  hint?: string
+  onChange: (value: number) => void
+}) {
+  return (
+    <label className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
+      <span className="block text-xs font-medium text-slate-500">{label}</span>
+      <input
+        className="input mt-2 w-full"
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(event) => onChange(
+          Math.max(min, Math.min(max, Math.floor(Number(event.target.value)) || min))
+        )}
+        aria-label={label}
+      />
+      {hint ? <span className="mt-1 block text-[11px] text-slate-400">{hint}</span> : null}
+    </label>
+  )
+}
+
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="min-w-0 border-r border-slate-200 px-3 py-3 last:border-r-0 dark:border-white/10 sm:px-4">
@@ -396,8 +461,17 @@ function buildSummary(settings: ReferralSettings) {
   return {
     condition,
     referrer: `пригласившему ${rewardText(settings.referrerBonusDays, settings.referrerAttempts)}`,
-    referred: `новому пользователю ${rewardText(settings.referredBonusDays, settings.referredAttempts)}`,
+    referred: `новому пользователю ${referredText(settings)}`,
   }
+}
+
+function referredText(settings: ReferralSettings) {
+  const parts = []
+  const reward = rewardText(settings.referredBonusDays, settings.referredAttempts)
+  if (reward !== 'без награды') parts.push(reward)
+  parts.push(`пробный ${settings.referredTrialDays} дн.`)
+  if (settings.referredDiscountPercent > 0) parts.push(`−${settings.referredDiscountPercent}% на первую покупку`)
+  return parts.join(', ')
 }
 
 function rewardText(days: number, attempts: number) {

@@ -8,6 +8,28 @@ import {
 import { isFeatureEnabled } from './feature-flags'
 import { getEffectiveReferralSettings, type ReferralSettings } from './referral-settings'
 import { grantReferralBonusBoxAttemptsForReward } from './bonus-box'
+import { getAppUrl } from './app-url'
+import { logError } from './logger'
+import { notifyUser } from './notifications'
+import { escapeTelegramHtml } from './telegram-format'
+import { pluralDays } from './welcome-trial'
+
+const SUBSCRIPTION_PATH = '/dashboard/subscription'
+
+// Единое определение «друг оплатил»: оплата подписки (не докупка устройств или белого списка)
+// проведена, не бесплатная, и цена до скидок (а если её нет — сумма платежа) не ниже порога.
+export function referralQualifyingPaymentWhere(minimumPaymentKopecks: number): Prisma.PaymentWhereInput {
+  return {
+    status: 'SUCCEEDED',
+    purchaseType: 'SUBSCRIPTION',
+    subscriptionProvisionedAt: { not: null },
+    amountKopecks: { gt: 0 },
+    OR: [
+      { originalAmountKopecks: { gte: minimumPaymentKopecks } },
+      { originalAmountKopecks: null, amountKopecks: { gte: minimumPaymentKopecks } },
+    ],
+  }
+}
 
 const DEFAULT_REFERRAL_BONUS_DAYS = 7
 export function getReferralBonusDays() {
@@ -63,7 +85,9 @@ export async function grantReferralRewardForPayment(paymentId: string) {
       id: true,
       userId: true,
       amountKopecks: true,
+      originalAmountKopecks: true,
       status: true,
+      purchaseType: true,
       subscriptionProvisionedAt: true,
       user: { select: { referredById: true } },
     },
@@ -73,10 +97,13 @@ export async function grantReferralRewardForPayment(paymentId: string) {
   if (payment.status !== 'SUCCEEDED' || !payment.subscriptionProvisionedAt) {
     return { granted: false as const, reason: 'payment_not_provisioned' as const }
   }
+  if (payment.purchaseType !== 'SUBSCRIPTION') {
+    return { granted: false as const, reason: 'not_subscription_payment' as const }
+  }
   if (payment.amountKopecks <= 0) {
     return { granted: false as const, reason: 'free_payment' as const }
   }
-  if (payment.amountKopecks < settings.minimumPaymentKopecks) {
+  if ((payment.originalAmountKopecks ?? payment.amountKopecks) < settings.minimumPaymentKopecks) {
     return { granted: false as const, reason: 'minimum_payment_not_reached' as const }
   }
 
@@ -202,6 +229,8 @@ async function applyReferralReward(rewardId: string) {
   const referrerResult = await applyDaysReward({
     rewardId: reward.id,
     side: 'referrer',
+    userId: reward.referrerId,
+    trigger: reward.trigger,
     bonusDays: reward.bonusDays,
     alreadyApplied: Boolean(reward.appliedAt),
     user: reward.referrer,
@@ -209,6 +238,8 @@ async function applyReferralReward(rewardId: string) {
   const referredResult = await applyDaysReward({
     rewardId: reward.id,
     side: 'referred',
+    userId: reward.referredUserId,
+    trigger: reward.trigger,
     bonusDays: reward.referredBonusDays,
     alreadyApplied: Boolean(reward.referredAppliedAt),
     user: reward.referredUser,
@@ -232,6 +263,8 @@ async function applyReferralReward(rewardId: string) {
 async function applyDaysReward(input: {
   rewardId: string
   side: 'referrer' | 'referred'
+  userId: string
+  trigger: ReferralRewardTrigger
   bonusDays: number
   alreadyApplied: boolean
   user: {
@@ -283,11 +316,41 @@ async function applyDaysReward(input: {
         data: rewardData,
       }),
     ])
-
-    return { done: true, error: null }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'referral reward failed'
     return { done: false, error: `${input.side}: ${message}` }
+  }
+
+  if (input.side === 'referrer') await notifyReferrerAboutReward(input)
+  return { done: true, error: null }
+}
+
+async function notifyReferrerAboutReward(input: {
+  rewardId: string
+  userId: string
+  trigger: ReferralRewardTrigger
+  bonusDays: number
+}) {
+  try {
+    const title = input.trigger === 'REGISTRATION'
+      ? `Друг зарегистрировался — вам +${pluralDays(input.bonusDays)}`
+      : `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`
+    const body = 'Дни уже добавлены к вашей подписке.'
+    await notifyUser({
+      userId: input.userId,
+      type: 'BONUS_GRANTED',
+      dedupeKey: `referral-reward:${input.rewardId}`,
+      title,
+      body,
+      actionHref: SUBSCRIPTION_PATH,
+      actionLabel: 'Подписка',
+      telegramText: `<b>${escapeTelegramHtml(title)}</b>\n\n${escapeTelegramHtml(body)}`,
+      telegramActionUrl: `${getAppUrl()}${SUBSCRIPTION_PATH}`,
+      telegramActionLabel: 'Подписка',
+      telegramActionOpenInTelegram: true,
+    })
+  } catch (error) {
+    logError('referral.reward_notify_failed', error, { rewardId: input.rewardId })
   }
 }
 

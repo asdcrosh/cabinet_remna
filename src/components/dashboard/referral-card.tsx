@@ -9,10 +9,15 @@ export function ReferralLinkCard({
   code,
   url,
   settings,
+  condition,
+  shareText,
 }: {
   code: string
   url: string
   settings: ReferralSettings
+  // Условие и текст для пересылки собирает сервер (buildReferralTexts) — те же, что в боте и мини-приложении.
+  condition: string
+  shareText: string
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -28,15 +33,10 @@ export function ReferralLinkCard({
   }
 
   async function share() {
-    const condition = settings.trigger === 'REGISTRATION'
-      ? 'после регистрации'
-      : settings.minimumPaymentKopecks > 0
-        ? `после первой оплаты от ${Math.floor(settings.minimumPaymentKopecks / 100)} ₽`
-        : 'после первой оплаты'
     const promotionEnd = settings.promotionEndsAt
       ? ` Акция действует до ${formatPromotionEnd(settings.promotionEndsAt)}.`
       : ''
-    const text = `Присоединяйся по моей ссылке. ${referralRewardText(settings, 'referred', 'Ты')} ${condition}, а ${referralRewardText(settings, 'referrer', 'я').toLowerCase()}.${promotionEnd}`
+    const text = `${shareText}.${promotionEnd}`
     if (navigator.share) {
       try {
         await navigator.share({
@@ -81,9 +81,7 @@ export function ReferralLinkCard({
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500">
             <span>Код</span>
             <span className="rounded-full bg-slate-100 px-2 py-1 font-mono font-semibold text-slate-800 dark:bg-white/10 dark:text-white">{code}</span>
-            <span className="min-w-0">{referralRewardText(settings, 'referrer', 'Вам')}</span>
-            <span className="text-slate-300 dark:text-white/20">·</span>
-            <span className="min-w-0">{referralRewardText(settings, 'referred', 'Другу')}</span>
+            <span className="min-w-0">{condition}</span>
           </div>
         </div>
         <div className="min-w-0 max-w-full lg:w-auto">
@@ -95,28 +93,6 @@ export function ReferralLinkCard({
       </div>
     </div>
   )
-}
-
-function referralRewardText(
-  settings: ReferralSettings,
-  side: 'referrer' | 'referred',
-  subject: string
-) {
-  const days = side === 'referrer' ? settings.referrerBonusDays : settings.referredBonusDays
-  const attempts = side === 'referrer' ? settings.referrerAttempts : settings.referredAttempts
-  const rewards = []
-  if (days > 0) rewards.push(`+${days} дн.`)
-  if (attempts > 0) rewards.push(`+${attempts} ${attemptWord(attempts)}`)
-  return `${subject}: ${rewards.join(' и ') || 'без награды'}`
-}
-
-function attemptWord(value: number) {
-  const mod100 = value % 100
-  const mod10 = value % 10
-  if (mod100 >= 11 && mod100 <= 14) return 'попыток'
-  if (mod10 === 1) return 'попытка'
-  if (mod10 >= 2 && mod10 <= 4) return 'попытки'
-  return 'попыток'
 }
 
 function formatPromotionEnd(value: string) {

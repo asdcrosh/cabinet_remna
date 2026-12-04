@@ -27,6 +27,9 @@ const settings = {
   referredBonusDays: 3,
   referrerAttempts: 2,
   referredAttempts: 1,
+  referredTrialDays: 7,
+  referredDiscountPercent: 20,
+  referredDiscountHoursAfterTrial: 48,
   promotionEndsAt: null,
 } as const
 

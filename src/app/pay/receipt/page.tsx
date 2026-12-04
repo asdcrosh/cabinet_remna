@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { PaymentSuccessBanner } from '@/components/dashboard/payment-success-banner'
 import { getCurrentUser } from '@/lib/auth/cookies'
 import { getBrandName } from '@/lib/branding'
+import { isFeatureEnabled } from '@/lib/feature-flags'
 import { formatPrice } from '@/lib/format'
 import { readPaymentBannerStatus } from '@/lib/payment-status-read'
 import { prisma } from '@/lib/prisma'
@@ -23,6 +24,7 @@ export default async function PaymentReceiptPage({ searchParams }: { searchParam
   })
   if (!payment) notFound()
   const status = await readPaymentBannerStatus(payment.id, session.uid)
+  const referralsEnabled = await isFeatureEnabled('referrals')
 
   return (
     <main className="min-h-[100dvh] bg-[#101820] px-4 py-6 text-slate-100 sm:px-8 sm:py-10">
@@ -63,7 +65,7 @@ export default async function PaymentReceiptPage({ searchParams }: { searchParam
           <p className="mt-4 text-center text-xs leading-5 text-slate-500 dark:text-slate-400">Если магазин принимает СБП, на компьютере ЮKassa покажет QR-код, а на телефоне предложит выбрать банк.</p>
           </div>
         </section>
-        <div className="mt-5"><PaymentSuccessBanner paymentId={payment.id} status={status} /></div>
+        <div className="mt-5"><PaymentSuccessBanner paymentId={payment.id} status={status} referralsEnabled={referralsEnabled} /></div>
         <div className="mt-7 flex flex-wrap gap-6 text-sm text-slate-300"><Link href="/dashboard/plans" className="underline underline-offset-4 hover:text-white">Другие тарифы</Link><Link href="/dashboard/support" className="underline underline-offset-4 hover:text-white">Помощь с оплатой</Link></div>
       </div>
     </main>

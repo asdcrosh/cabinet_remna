@@ -1,5 +1,7 @@
 import type { CheckoutAbandonReason } from '@prisma/client'
 import { prisma } from './prisma'
+import { getEffectiveReferralSettings } from './referral-settings'
+import { referralQualifyingPaymentWhere } from './referral-rewards'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -332,5 +334,43 @@ export async function getAbandonedCheckoutSummary(since: Date, now = new Date())
     answered,
     reasons: ABANDON_REASON_ORDER.map((reason) => ({ reason, count: counts.get(reason) ?? 0 })),
     recovered,
+  }
+}
+
+export type ReferralFunnel = {
+  visits: number
+  registered: number
+  trials: number
+  paid: number
+  rewards: number
+  rewardDays: number
+}
+
+// Пробные и оплаты считаются внутри когорты приглашённых за период; награды — по дате начисления.
+export async function getReferralFunnel(since: Date, now = new Date()): Promise<ReferralFunnel> {
+  const settings = await getEffectiveReferralSettings()
+  const minimumPaymentKopecks = Math.max(1, settings.minimumPaymentKopecks)
+  const period = { gte: since, lte: now }
+  const cohort = { referredById: { not: null }, createdAt: period }
+
+  const [visits, registered, trials, paid, rewards] = await Promise.all([
+    prisma.referralLinkVisit.count({ where: { createdAt: period } }),
+    prisma.user.count({ where: cohort }),
+    prisma.user.count({ where: { ...cohort, trialPlanRedemptions: { some: {} } } }),
+    prisma.user.count({ where: { ...cohort, payments: { some: referralQualifyingPaymentWhere(minimumPaymentKopecks) } } }),
+    prisma.referralReward.aggregate({
+      where: { status: 'APPLIED', appliedAt: period },
+      _count: { _all: true },
+      _sum: { bonusDays: true },
+    }),
+  ])
+
+  return {
+    visits,
+    registered,
+    trials,
+    paid,
+    rewards: rewards._count._all,
+    rewardDays: rewards._sum.bonusDays ?? 0,
   }
 }
