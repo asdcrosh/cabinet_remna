@@ -5,6 +5,8 @@ import { ensureUserReferralCode } from '@/lib/referrals'
 import { getEffectiveReferralSettings } from '@/lib/referral-settings'
 import { referralQualifyingPaymentWhere } from '@/lib/referral-rewards'
 import { pluralDays } from '@/lib/welcome-trial'
+import { notifyUser } from '@/lib/notifications'
+import { escapeTelegramHtml } from '@/lib/telegram-format'
 
 export type ReferralInvite = {
   url: string
@@ -38,4 +40,39 @@ export async function getReferralInvite(userId: string): Promise<ReferralInvite 
     paid,
     bonusDays: applied._sum.bonusDays ?? 0,
   }
+}
+
+const CONNECTED_INVITE_WINDOW_MS = 48 * 60 * 60 * 1000
+
+// Предложение пригласить друга в момент «VPN заработал»: только для свежего первого подключения
+// и только тем, кто платил или имеет действующую подписку. Повтор не шлёт второй раз (dedupeKey).
+export async function notifyReferralInviteAfterConnection(
+  userId: string,
+  firstConnectedAt: Date,
+  now: Date = new Date(),
+): Promise<void> {
+  if (now.getTime() - firstConnectedAt.getTime() > CONNECTED_INVITE_WINDOW_MS) return
+  if (!await isFeatureEnabled('referrals')) return
+  const [paidPayments, activeSubscriptions] = await Promise.all([
+    prisma.payment.count({ where: { userId, status: 'SUCCEEDED', amountKopecks: { gt: 0 } } }),
+    prisma.subscription.count({ where: { userId, status: { in: ['ACTIVE', 'LIMITED'] }, expireAt: { gt: now } } }),
+  ])
+  if (paidPayments === 0 && activeSubscriptions === 0) return
+  const invite = await getReferralInvite(userId)
+  if (!invite) return
+  const title = 'VPN работает — пригласите друга'
+  await notifyUser({
+    userId,
+    type: 'BONUS_GRANTED',
+    dedupeKey: `referral-invite:connected:${userId}`,
+    title,
+    body: invite.condition,
+    actionHref: '/dashboard/referrals',
+    actionLabel: 'Пригласить друга',
+    telegramText: `<b>${title}</b>\n\n${escapeTelegramHtml(invite.condition)}`,
+    telegramBotButtons: [
+      { label: '📤 Поделиться', url: invite.shareUrl },
+      { label: '🤝 Пригласить друга', data: 'avp:referrals' },
+    ],
+  })
 }

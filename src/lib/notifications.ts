@@ -3,6 +3,8 @@ import { getAppUrl } from './app-url'
 import { getBrandName } from './branding'
 import { renderActionEmail } from './email-template'
 import { prisma } from './prisma'
+import { isFeatureEnabled } from './feature-flags'
+import { getEffectiveReferralSettings } from './referral-settings'
 import { createAdminNotification } from './admin-notifications'
 import { logError, logWarn } from './logger'
 import { remnawave } from './remnawave'
@@ -388,8 +390,10 @@ export async function notifyPaymentSucceeded(paymentId: string) {
       : `Тариф ${planName} активирован.`,
     expireText ? `Подписка действует ${expireText}.` : 'Подписка уже доступна в кабинете.',
   ].join(' ')
+  const inviteLine = isPaid ? await getPaymentInviteLine() : null
   const telegramText = buildPaymentSuccessTelegramText({
     title,
+    inviteLine,
     userName: payment.user.name,
     planName,
     amount,
@@ -414,6 +418,12 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     telegramActionUrl: `${appUrl}${SUBSCRIPTION_PATH}`,
     telegramActionLabel: 'Открыть подписку',
     telegramActionOpenInTelegram: true,
+    ...(inviteLine ? {
+      telegramBotButtons: [
+        { label: 'Открыть подписку', url: `${appUrl}${SUBSCRIPTION_PATH}` },
+        { label: '🤝 Пригласить друга', data: 'avp:referrals' },
+      ],
+    } : {}),
     emailSubject: `${title} в ${getBrandName()}`,
     emailText: buildPaymentSuccessEmailText({
       title,
@@ -1395,8 +1405,23 @@ function formatRubles(kopecks: number) {
   })} ₽`
 }
 
+// Строка «пригласите друга» после оплаты тарифа; сбой настроек не должен ломать уведомление об оплате.
+async function getPaymentInviteLine() {
+  try {
+    if (!await isFeatureEnabled('referrals')) return null
+    // Динамически: welcome-trial сам импортирует этот модуль.
+    const { pluralDays } = await import('./welcome-trial')
+    const { referrerBonusDays } = await getEffectiveReferralSettings()
+    return `Пригласите друга — получите ${pluralDays(referrerBonusDays)}.`
+  } catch (error) {
+    logError('notifications.payment_invite_line', error)
+    return null
+  }
+}
+
 function buildPaymentSuccessTelegramText(input: {
   title: string
+  inviteLine?: string | null
   userName?: string | null
   planName: string
   amount: string
@@ -1438,6 +1463,7 @@ function buildPaymentSuccessTelegramText(input: {
     ...details,
     '',
     'Ключи и QR-код доступны в кабинете.',
+    ...(input.inviteLine ? ['', escapeTelegram(input.inviteLine)] : []),
   ].join('\n')
 }
 

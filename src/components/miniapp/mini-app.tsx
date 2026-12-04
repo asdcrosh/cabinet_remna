@@ -56,6 +56,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [tab, setTab] = useState<Tab>('home')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [paidNotice, setPaidNotice] = useState(false)
   const [busy, setBusy] = useState(false)
   const [referrals, setReferrals] = useState<Referrals | null>(null)
   const [tickets, setTickets] = useState<SupportTicket[] | null>(null)
@@ -123,7 +124,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             if (trial.notice) setNotice(trial.notice)
           }
           // Возврат со страницы ЮKassa: оплата прошла внутри Telegram, подтверждаем здесь же.
-          if (params.get('paid') === '1') setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».')
+          if (params.get('paid') === '1') { setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».'); setPaidNotice(true) }
           const requestedPromo = params.get('promo')?.trim()
           if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
@@ -233,7 +234,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     catch (e) { setError(e instanceof Error ? e.message : 'Не удалось обновить') }
     finally { setBusy(false) }
   }
-  function openTab(next: Tab) { setTab(next); setError(''); setNotice(''); setCopied(false) }
+  function openTab(next: Tab) { setTab(next); setError(''); setNotice(''); setPaidNotice(false); setCopied(false) }
   function navigate(next: Tab) {
     if (next === tab) return
     setTabHistory(previous => [...previous, tab])
@@ -285,7 +286,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       if (webApp?.openInvoice && webApp.isVersionAtLeast?.('6.1') !== false) {
         try {
           webApp.openInvoice(invoiceUrl, status => {
-            if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); void refresh() }
+            if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); setPaidNotice(true); void refresh() }
             else if (status === 'failed') setError('Оплата не завершилась. Попробуйте ещё раз.')
           })
           return
@@ -418,7 +419,9 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         <button aria-label="Обновить данные" className={styles.iconButton} onClick={() => void refresh()} disabled={busy}><RefreshCw size={18} /></button></header>
       {demo && <div className={styles.demo}>Предпросмотр · вымышленные данные</div>}
       {error && <div role="alert" className={styles.alert}>{error} {!data && <button onClick={() => window.location.reload()}>Повторить</button>}</div>}
-      {notice && <div role="status" className={styles.notice}>{notice}</div>}
+      {notice && <div role="status" className={styles.notice}>{notice}
+        {paidNotice && data?.referrals && <><br /><button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>Пригласить друга</b></span><ArrowRight /></button></>}
+      </div>}
       {!data && !error && <div className={styles.empty}><LoaderCircle className="animate-spin" />Входим в ваш кабинет…</div>}
       {data && <>
         {data.warning && <div className={styles.alert}>{data.warning}</div>}

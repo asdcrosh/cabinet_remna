@@ -116,10 +116,13 @@ export function PaymentSuccessBanner({
           <div className="mt-1 text-sm leading-5 opacity-80">{copy.description}</div>
           {liveStatus !== 'not_found' && <PaymentProgress status={liveStatus} />}
           {liveStatus === 'ready' && (
-            <div className="mt-4">
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <Link href="/dashboard/subscription" className="btn-primary min-h-11 w-full px-4 sm:w-auto">
                 <KeyRound className="h-4 w-4" />
                 Подключить устройство
+              </Link>
+              <Link href="/dashboard/referrals" className="btn-secondary min-h-11 w-full px-4 sm:w-auto">
+                Пригласить друга
               </Link>
             </div>
           )}

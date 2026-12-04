@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   code: vi.fn(),
   userCount: vi.fn(),
   reward: vi.fn(),
+  paymentCount: vi.fn(),
+  subCount: vi.fn(),
+  notifyUser: vi.fn(),
 }))
 
 vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: mocks.enabled }))
@@ -14,11 +17,17 @@ vi.mock('@/lib/referrals', () => ({ ensureUserReferralCode: mocks.code }))
 vi.mock('@/lib/referral-rewards', () => ({
   referralQualifyingPaymentWhere: (min: number) => ({ qualifying: min }),
 }))
+vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('@/lib/prisma', () => ({
-  prisma: { user: { count: mocks.userCount }, referralReward: { aggregate: mocks.reward } },
+  prisma: {
+    user: { count: mocks.userCount },
+    referralReward: { aggregate: mocks.reward },
+    payment: { count: mocks.paymentCount },
+    subscription: { count: mocks.subCount },
+  },
 }))
 
-import { getReferralInvite } from './referral-invite'
+import { getReferralInvite, notifyReferralInviteAfterConnection } from './referral-invite'
 
 const settings = (over = {}) => ({
   referredTrialDays: 7, referredDiscountPercent: 20, referrerBonusDays: 30, minimumPaymentKopecks: 100, ...over,
@@ -66,5 +75,72 @@ describe('getReferralInvite', () => {
     const invite = await getReferralInvite('u1')
     expect(invite?.condition).toBe('Друг получает 1 день бесплатно и −15% на первую покупку, вы — 21 день после его первой оплаты.')
     expect(invite?.bonusDays).toBe(0)
+  })
+})
+
+describe('notifyReferralInviteAfterConnection', () => {
+  const now = new Date('2026-12-04T12:00:00.000Z')
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.TELEGRAM_MINIAPP_BOT_USERNAME = 'avpn_bot'
+    mocks.enabled.mockResolvedValue(true)
+    mocks.settings.mockResolvedValue(settings())
+    mocks.code.mockResolvedValue('ABC123')
+    mocks.userCount.mockResolvedValue(0)
+    mocks.reward.mockResolvedValue({ _sum: { bonusDays: null } })
+    mocks.paymentCount.mockResolvedValue(1)
+    mocks.subCount.mockResolvedValue(0)
+  })
+
+  it('sends one message with condition, share and referrals buttons for a connection 2 h ago', async () => {
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(2), now)
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    const input = mocks.notifyUser.mock.calls[0]![0]
+    expect(input).toMatchObject({
+      userId: 'u1',
+      dedupeKey: 'referral-invite:connected:u1',
+      title: 'VPN работает — пригласите друга',
+      body: 'Друг получает 7 дней бесплатно и −20% на первую покупку, вы — 30 дней после его первой оплаты.',
+    })
+    expect(input.telegramText).toContain('VPN работает — пригласите друга')
+    expect(input.telegramBotButtons).toEqual([
+      { label: '📤 Поделиться', url: expect.stringContaining('https://t.me/share/url?url=') },
+      { label: '🤝 Пригласить друга', data: 'avp:referrals' },
+    ])
+  })
+
+  it('still sends at exactly 48 h and uses the same dedupe key on repeat', async () => {
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(48), now)
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(1), now)
+    expect(mocks.notifyUser.mock.calls.map(c => c[0].dedupeKey)).toEqual([
+      'referral-invite:connected:u1', 'referral-invite:connected:u1',
+    ])
+  })
+
+  it('does not send for a first connection 10 days ago', async () => {
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(240), now)
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('does not send when referrals are off', async () => {
+    mocks.enabled.mockResolvedValue(false)
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(2), now)
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('does not send without a paid payment or active subscription', async () => {
+    mocks.paymentCount.mockResolvedValue(0)
+    mocks.subCount.mockResolvedValue(0)
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(2), now)
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('sends with an active subscription but no payment', async () => {
+    mocks.paymentCount.mockResolvedValue(0)
+    mocks.subCount.mockResolvedValue(1)
+    await notifyReferralInviteAfterConnection('u1', hoursAgo(2), now)
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
   })
 })
