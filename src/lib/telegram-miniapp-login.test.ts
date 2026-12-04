@@ -130,6 +130,16 @@ describe('upsertTelegramUser: пригласивший', () => {
     expect(mocks.createUser.mock.calls[0]?.[0].data).not.toHaveProperty('referredById')
   })
 
+  it('клиент старого Remnashop приглашённым не становится', async () => {
+    mocks.findRemnashopUser.mockResolvedValue({ id: 55, email: null, is_email_verified: false, user_remna_id: null })
+    mocks.resolveReferrer.mockResolvedValue({ id: 'ref-1', name: 'Анна' })
+
+    await upsertTelegramUser(telegram, { isolatedBot: false, referralCode: 'ABC123' })
+
+    expect(mocks.resolveReferrer).not.toHaveBeenCalled()
+    expect(mocks.createUser.mock.calls[0]?.[0].data).not.toHaveProperty('referredById')
+  })
+
   it('существующий пользователь с кодом не меняется', async () => {
     mocks.resolveIdentity.mockResolvedValue({ action: 'use_existing', user: { id: 'user-1' } })
     mocks.findUser.mockResolvedValue(createdUser)

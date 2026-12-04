@@ -82,7 +82,7 @@ describe('payment success: invite a friend', () => {
     const sent = sentBotMessage()
     expect(sent?.text).toContain('Пригласите друга — получите 30 дней.')
     expect(sent?.buttons).toContainEqual({ label: '🤝 Пригласить друга', data: 'avp:referrals' })
-    expect(sent?.buttons[0]).toMatchObject({ label: 'Открыть подписку', url: 'https://cabinet.example.test/dashboard/subscription' })
+    expect(sent?.buttons[0]).toEqual({ label: '🔑 Открыть подписку', data: 'avp:subscription' })
   })
 
   it('uses the configured number of days', async () => {
@@ -90,6 +90,14 @@ describe('payment success: invite a friend', () => {
     mocks.paymentFindUnique.mockResolvedValue(payment())
     await notifyPaymentSucceeded('payment-1')
     expect(sentBotMessage()?.text).toContain('Пригласите друга — получите 21 день.')
+  })
+
+  it('does not add the invite line when the reward is 0 days', async () => {
+    mocks.settings.mockResolvedValue({ referrerBonusDays: 0 })
+    mocks.paymentFindUnique.mockResolvedValue(payment())
+    await notifyPaymentSucceeded('payment-1')
+    expect(mocks.sendBroadcastBotMessage).not.toHaveBeenCalled()
+    expect(mocks.userNotificationCreateMany).toHaveBeenCalled()
   })
 
   it('does not add the invite for a 0 RUB trial payment', async () => {

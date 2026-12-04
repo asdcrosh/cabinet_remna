@@ -14,10 +14,12 @@ const PAYMENT_STATUS_POLL_DELAYS_MS = [3000, 5000, 8000, 12000, 15000] as const
 export function PaymentSuccessBanner({
   status = 'processing',
   supportEnabled = true,
+  referralsEnabled = false,
   paymentId,
 }: {
   status?: PaymentBannerStatus
   supportEnabled?: boolean
+  referralsEnabled?: boolean
   paymentId: string
 }) {
   const router = useRouter()
@@ -121,9 +123,11 @@ export function PaymentSuccessBanner({
                 <KeyRound className="h-4 w-4" />
                 Подключить устройство
               </Link>
-              <Link href="/dashboard/referrals" className="btn-secondary min-h-11 w-full px-4 sm:w-auto">
-                Пригласить друга
-              </Link>
+              {referralsEnabled && (
+                <Link href="/dashboard/referrals" className="btn-secondary min-h-11 w-full px-4 sm:w-auto">
+                  Пригласить друга
+                </Link>
+              )}
             </div>
           )}
           {(liveStatus === 'verification_error' || liveStatus === 'provisioning_error' || liveStatus === 'reversal_error') && (

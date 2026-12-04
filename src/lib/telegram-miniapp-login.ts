@@ -215,8 +215,9 @@ export async function upsertTelegramUser(
         ? !(await prisma.user.findUnique({ where: { email: remnashopEmail }, select: { id: true } }))
         : false
       const emailForNewUser = remnashopEmailAvailable && remnashopEmail ? remnashopEmail : pendingEmail
-      // Приглашённым считается только новый аккаунт: существующие пользователи не меняются.
-      const referrer = await resolveReferrer(options.referralCode, { telegramId: telegram.id })
+      // Приглашённым считается только новый аккаунт: существующие пользователи не меняются,
+      // и клиент старого Remnashop (уже с VPN) тоже не становится приглашённым.
+      const referrer = remnashopUser ? null : await resolveReferrer(options.referralCode, { telegramId: telegram.id })
       try {
         user = await prisma.user.create({
           data: {

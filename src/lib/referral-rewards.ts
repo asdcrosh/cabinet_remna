@@ -16,11 +16,12 @@ import { pluralDays } from './welcome-trial'
 
 const SUBSCRIPTION_PATH = '/dashboard/subscription'
 
-// Единое определение «друг оплатил»: оплата проведена, не бесплатная, и цена
-// до скидок (а если её нет — сумма платежа) не ниже порога.
+// Единое определение «друг оплатил»: оплата подписки (не докупка устройств или белого списка)
+// проведена, не бесплатная, и цена до скидок (а если её нет — сумма платежа) не ниже порога.
 export function referralQualifyingPaymentWhere(minimumPaymentKopecks: number): Prisma.PaymentWhereInput {
   return {
     status: 'SUCCEEDED',
+    purchaseType: 'SUBSCRIPTION',
     subscriptionProvisionedAt: { not: null },
     amountKopecks: { gt: 0 },
     OR: [
@@ -86,6 +87,7 @@ export async function grantReferralRewardForPayment(paymentId: string) {
       amountKopecks: true,
       originalAmountKopecks: true,
       status: true,
+      purchaseType: true,
       subscriptionProvisionedAt: true,
       user: { select: { referredById: true } },
     },
@@ -94,6 +96,9 @@ export async function grantReferralRewardForPayment(paymentId: string) {
   if (!payment) return { granted: false as const, reason: 'payment_not_found' as const }
   if (payment.status !== 'SUCCEEDED' || !payment.subscriptionProvisionedAt) {
     return { granted: false as const, reason: 'payment_not_provisioned' as const }
+  }
+  if (payment.purchaseType !== 'SUBSCRIPTION') {
+    return { granted: false as const, reason: 'not_subscription_payment' as const }
   }
   if (payment.amountKopecks <= 0) {
     return { granted: false as const, reason: 'free_payment' as const }
@@ -225,6 +230,7 @@ async function applyReferralReward(rewardId: string) {
     rewardId: reward.id,
     side: 'referrer',
     userId: reward.referrerId,
+    trigger: reward.trigger,
     bonusDays: reward.bonusDays,
     alreadyApplied: Boolean(reward.appliedAt),
     user: reward.referrer,
@@ -233,6 +239,7 @@ async function applyReferralReward(rewardId: string) {
     rewardId: reward.id,
     side: 'referred',
     userId: reward.referredUserId,
+    trigger: reward.trigger,
     bonusDays: reward.referredBonusDays,
     alreadyApplied: Boolean(reward.referredAppliedAt),
     user: reward.referredUser,
@@ -257,6 +264,7 @@ async function applyDaysReward(input: {
   rewardId: string
   side: 'referrer' | 'referred'
   userId: string
+  trigger: ReferralRewardTrigger
   bonusDays: number
   alreadyApplied: boolean
   user: {
@@ -317,9 +325,16 @@ async function applyDaysReward(input: {
   return { done: true, error: null }
 }
 
-async function notifyReferrerAboutReward(input: { rewardId: string; userId: string; bonusDays: number }) {
+async function notifyReferrerAboutReward(input: {
+  rewardId: string
+  userId: string
+  trigger: ReferralRewardTrigger
+  bonusDays: number
+}) {
   try {
-    const title = `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`
+    const title = input.trigger === 'REGISTRATION'
+      ? `Друг зарегистрировался — вам +${pluralDays(input.bonusDays)}`
+      : `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`
     const body = 'Дни уже добавлены к вашей подписке.'
     await notifyUser({
       userId: input.userId,

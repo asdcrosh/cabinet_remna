@@ -420,7 +420,7 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     telegramActionOpenInTelegram: true,
     ...(inviteLine ? {
       telegramBotButtons: [
-        { label: 'Открыть подписку', url: `${appUrl}${SUBSCRIPTION_PATH}` },
+        { label: '🔑 Открыть подписку', data: 'avp:subscription' },
         { label: '🤝 Пригласить друга', data: 'avp:referrals' },
       ],
     } : {}),
@@ -1412,6 +1412,7 @@ async function getPaymentInviteLine() {
     // Динамически: welcome-trial сам импортирует этот модуль.
     const { pluralDays } = await import('./welcome-trial')
     const { referrerBonusDays } = await getEffectiveReferralSettings()
+    if (referrerBonusDays <= 0) return null
     return `Пригласите друга — получите ${pluralDays(referrerBonusDays)}.`
   } catch (error) {
     logError('notifications.payment_invite_line', error)
