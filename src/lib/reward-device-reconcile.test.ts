@@ -129,8 +129,23 @@ describe('reconcileRewardDeviceSlots', () => {
     expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
     }))
-    expect(mocks.remnawave.updateUser).not.toHaveBeenCalled()
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith({ uuid: 'rw-1' }, { hwidDeviceLimit: 3 })
+    expect(mocks.remnawave.updateUser.mock.invocationCallOrder[0]!)
+      .toBeLessThan(mocks.prisma.subscription.updateMany.mock.invocationCallOrder[0]!)
     expect(mocks.trim).not.toHaveBeenCalled()
+    expect(mocks.notifyEnded).not.toHaveBeenCalled()
+  })
+
+  it('still clears an ended subscription when the Remnawave reset fails', async () => {
+    setRows([], [row({ status: 'EXPIRED', expireAt: hours(-5) })])
+    mocks.remnawave.updateUser.mockRejectedValue(new Error('404'))
+
+    await expect(reconcileRewardDeviceSlots({ now })).resolves.toEqual({ warned: 0, ended: 0 })
+
+    expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
+    }))
+    expect(mocks.logError).toHaveBeenCalledWith('reward_device.inactive_reset_failed', expect.any(Error), expect.any(Object))
     expect(mocks.notifyEnded).not.toHaveBeenCalled()
   })
 

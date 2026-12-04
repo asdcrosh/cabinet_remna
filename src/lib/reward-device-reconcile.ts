@@ -109,8 +109,16 @@ export async function reconcileRewardDeviceSlots(options?: { now?: Date; batchSi
           data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
         })
 
-        // Подписка уже закончилась: Remnawave и сообщение не нужны.
+        // Подписка уже закончилась: сообщение не нужно. Оплаченный лимит возвращаем в Remnawave
+        // по возможности, иначе синхронизация примет оплаченный+1 за оплаченный. Сбой не мешает очистке.
         if (!active) {
+          if (hasRemnawaveUserReference(sub.user)) {
+            try {
+              await remnawave.updateUser(remnawaveUserReference(sub.user), { hwidDeviceLimit: sub.deviceLimit ?? 0 })
+            } catch (error) {
+              logError('reward_device.inactive_reset_failed', error, { subscriptionId: sub.id, userId: sub.userId })
+            }
+          }
           await clear()
           return false
         }
