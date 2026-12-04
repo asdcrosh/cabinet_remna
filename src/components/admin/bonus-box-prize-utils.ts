@@ -1,4 +1,5 @@
 export type PrizeType = 'SUBSCRIPTION_DAYS' | 'TRAFFIC_GB' | 'PROMO_CODE_PERCENT' | 'BONUS_ATTEMPTS' | 'NO_PRIZE' | 'WHITELIST_DAYS' | 'NEXT_PURCHASE_DISCOUNT' | 'DEVICE_SLOT_DAYS'
+export type PrizeAudience = 'ALL' | 'PAYING' | 'NON_PAYING'
 export type Rarity = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY'
 
 export type BonusBoxSettingsAdminRow = {
@@ -20,6 +21,7 @@ export type BonusBoxPrizeAdminRow = {
   value: number
   weight: number
   rarity: Rarity
+  audience: PrizeAudience
   isActive: boolean
   maxWins: number | null
   winsCount: number
@@ -54,6 +56,7 @@ export type BonusBoxPrizeFormState = {
   value: string
   weight: string
   rarity: Rarity
+  audience: PrizeAudience
   isActive: boolean
   maxWins: string
   promoExpiresInDays: string
@@ -69,6 +72,7 @@ export const emptyBonusBoxPrizeForm: BonusBoxPrizeFormState = {
   value: '1',
   weight: '20',
   rarity: 'COMMON',
+  audience: 'ALL',
   isActive: true,
   maxWins: '',
   promoExpiresInDays: '',
@@ -228,6 +232,8 @@ export function valueLabel(type: PrizeType) {
   if (type === 'SUBSCRIPTION_DAYS') return 'Дни'
   if (type === 'TRAFFIC_GB') return 'ГБ'
   if (type === 'BONUS_ATTEMPTS') return 'Открытия'
+  if (type === 'NEXT_PURCHASE_DISCOUNT') return 'Скидка на продление, %'
+  if (type === 'DEVICE_SLOT_DAYS') return 'Срок устройства, дней'
   return 'Скидка, %'
 }
 
@@ -237,6 +243,8 @@ export function prizeTypeLabel(type: PrizeType) {
   if (type === 'SUBSCRIPTION_DAYS') return 'Дни подписки'
   if (type === 'TRAFFIC_GB') return 'Дополнительный трафик'
   if (type === 'BONUS_ATTEMPTS') return 'Дополнительные открытия'
+  if (type === 'NEXT_PURCHASE_DISCOUNT') return 'Скидка на продление'
+  if (type === 'DEVICE_SLOT_DAYS') return 'Временное устройство'
   return 'Персональный промокод'
 }
 
@@ -251,6 +259,8 @@ export function prizeValueFromParts(type: PrizeType, value: number) {
   if (type === 'SUBSCRIPTION_DAYS') return `+${value} дн.`
   if (type === 'TRAFFIC_GB') return `+${value} ГБ`
   if (type === 'BONUS_ATTEMPTS') return `+${value} откр.`
+  if (type === 'NEXT_PURCHASE_DISCOUNT') return `−${value}% на продление`
+  if (type === 'DEVICE_SLOT_DAYS') return `+1 устройство на ${value} дн.`
   return `-${value}%`
 }
 
@@ -299,4 +309,10 @@ export function rarityClass(rarity: Rarity) {
   if (rarity === 'EPIC') return 'bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-500/15 dark:text-fuchsia-100'
   if (rarity === 'RARE') return 'bg-cyan-100 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-100'
   return 'bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-200'
+}
+
+export function audienceLabel(audience: PrizeAudience) {
+  if (audience === 'PAYING') return 'Платящие'
+  if (audience === 'NON_PAYING') return 'Без оплаченной подписки'
+  return 'Все'
 }

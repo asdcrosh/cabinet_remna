@@ -8,6 +8,7 @@ import type {
 import { BonusBoxPrizesAdminDynamic } from '@/components/admin/bonus-box-prizes-admin-dynamic'
 import { parseAdminListLimit } from '@/lib/admin-list'
 import { getBonusBoxSettings } from '@/lib/bonus-box'
+import { formatPrice } from '@/lib/format'
 import { notFound } from 'next/navigation'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import type {
@@ -20,6 +21,7 @@ import { BonusBoxEngagementAdminDynamic } from '@/components/admin/bonus-box-eng
 import {
   bonusBoxHistoryWhere,
   getBonusBoxAdminAnalytics,
+  getBonusBoxCostByAudience,
   type BonusBoxHistoryFilters,
 } from '@/lib/bonus-box-admin'
 import { BonusBoxWorkspace, BonusBoxWorkspaceV2 } from '@/components/admin/bonus-box-workspace'
@@ -71,6 +73,7 @@ export default async function AdminBonusBoxPage({
     riskSignals,
     analytics,
     eligibleUsersCount,
+    costByAudience,
   ] = await Promise.all([
     prisma.bonusBoxPrize.findMany({
       orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
@@ -120,6 +123,7 @@ export default async function AdminBonusBoxPage({
     adminUser.role === 'SUPER_ADMIN'
       ? prisma.user.count({ where: { role: 'USER' } })
       : Promise.resolve(0),
+    getBonusBoxCostByAudience(),
   ])
   const now = new Date()
   const activeEvents = events.filter(
@@ -148,6 +152,7 @@ export default async function AdminBonusBoxPage({
     value: prize.value,
     weight: prize.weight,
     rarity: prize.rarity,
+    audience: prize.audience,
     isActive: prize.isActive,
     maxWins: prize.maxWins,
     winsCount: prize.winsCount,
@@ -216,6 +221,14 @@ export default async function AdminBonusBoxPage({
     createdAt: signal.createdAt.toISOString(),
   }))
 
+  const costOf = (audience: 'PAYING' | 'NON_PAYING' | 'UNKNOWN') =>
+    formatPrice(costByAudience.find((row) => row.audience === audience)?.costKopecks ?? 0)
+  const costBlock = (
+    <p className="text-sm text-slate-600 dark:text-slate-300">
+      Стоимость раздачи за 30 дней: платящим {costOf('PAYING')} · без оплаты {costOf('NON_PAYING')} · до разделения {costOf('UNKNOWN')}
+    </p>
+  )
+
   const canGrantAttempts = adminUser.role === 'SUPER_ADMIN'
   const historyFilterValues = {
     q: historyFilters.q ?? '',
@@ -253,6 +266,7 @@ export default async function AdminBonusBoxPage({
         description="Призы, задания, экономика рулетки и история открытий"
         action={canGrantAttempts ? <BonusBoxGrantAttemptsButton eligibleUsersCount={eligibleUsersCount} /> : undefined}
       >
+        {costBlock}
         <BonusBoxWorkspaceV2
           initialTab={parseBonusAdminTab(params.view)}
           panels={{
@@ -277,6 +291,7 @@ export default async function AdminBonusBoxPage({
       title="Подарки"
       description="Состав, шансы и история открытий"
     >
+      {costBlock}
       <BonusBoxWorkspace
         initialTab={params.view === 'history' || params.view === 'prizes' ? 'catalog' : 'overview'}
         overview={(

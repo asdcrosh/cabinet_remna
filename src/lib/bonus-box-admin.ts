@@ -39,6 +39,27 @@ export function bonusBoxHistoryWhere(filters: BonusBoxHistoryFilters): Prisma.Bo
   }
 }
 
+export type BonusBoxCostAudience = 'PAYING' | 'NON_PAYING' | 'UNKNOWN'
+
+export async function getBonusBoxCostByAudience(now: Date = new Date()): Promise<
+  Array<{ audience: BonusBoxCostAudience; openings: number; costKopecks: number }>
+> {
+  const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const openings = await prisma.bonusBoxOpening.findMany({
+    where: { createdAt: { gte: from } },
+    select: { audience: true, prize: { select: { estimatedCostKopecks: true } } },
+  })
+  const rows = new Map<BonusBoxCostAudience, { audience: BonusBoxCostAudience; openings: number; costKopecks: number }>(
+    (['PAYING', 'NON_PAYING', 'UNKNOWN'] as const).map((audience) => [audience, { audience, openings: 0, costKopecks: 0 }])
+  )
+  for (const opening of openings) {
+    const row = rows.get(opening.audience === 'PAYING' || opening.audience === 'NON_PAYING' ? opening.audience : 'UNKNOWN')!
+    row.openings += 1
+    row.costKopecks += opening.prize.estimatedCostKopecks
+  }
+  return Array.from(rows.values())
+}
+
 export async function getBonusBoxAdminAnalytics(days = 30) {
   const now = new Date()
   const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000)

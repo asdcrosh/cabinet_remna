@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
 
-import { bonusBoxHistoryWhere, getBonusBoxAdminAnalytics } from './bonus-box-admin'
+import { bonusBoxHistoryWhere, getBonusBoxAdminAnalytics, getBonusBoxCostByAudience } from './bonus-box-admin'
 
 describe('bonus-box admin analytics', () => {
   beforeEach(() => {
@@ -87,5 +87,35 @@ describe('bonus-box admin analytics', () => {
         ],
       },
     })
+  })
+})
+
+describe('getBonusBoxCostByAudience', () => {
+  it('groups openings of the last 30 days by audience and sums cost', async () => {
+    const now = new Date('2026-12-04T12:00:00.000Z')
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 1000 } },
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 500 } },
+      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: 300 } },
+      { audience: null, prize: { estimatedCostKopecks: 200 } },
+    ])
+    const rows = await getBonusBoxCostByAudience(now)
+    expect(mocks.prisma.bonusBoxOpening.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { createdAt: { gte: new Date('2026-11-04T12:00:00.000Z') } },
+    }))
+    expect(rows).toEqual([
+      { audience: 'PAYING', openings: 2, costKopecks: 1500 },
+      { audience: 'NON_PAYING', openings: 1, costKopecks: 300 },
+      { audience: 'UNKNOWN', openings: 1, costKopecks: 200 },
+    ])
+  })
+
+  it('returns zero rows for every audience when nothing was opened', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
+    expect(await getBonusBoxCostByAudience(new Date())).toEqual([
+      { audience: 'PAYING', openings: 0, costKopecks: 0 },
+      { audience: 'NON_PAYING', openings: 0, costKopecks: 0 },
+      { audience: 'UNKNOWN', openings: 0, costKopecks: 0 },
+    ])
   })
 })

@@ -55,4 +55,39 @@ describe('whitelist reward administration', () => {
     expect((await PATCH(request({ value: 0 }), context)).status).toBe(400)
     expect(mocks.prize.update).not.toHaveBeenCalled()
   })
+
+  it('accepts a device-days prize with an audience and defaults audience to ALL', async () => {
+    const device = { title: 'Устройство на неделю', type: 'DEVICE_SLOT_DAYS', value: 7, weight: 10 }
+    expect((await POST(request({ ...device, audience: 'PAYING' }))).status).toBe(200)
+    expect(mocks.prize.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ type: 'DEVICE_SLOT_DAYS', value: 7, audience: 'PAYING' }) })
+    expect((await POST(request(device))).status).toBe(200)
+    expect(mocks.prize.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ audience: 'ALL' }) })
+  })
+
+  it.each([
+    { type: 'NEXT_PURCHASE_DISCOUNT', value: 100 },
+    { type: 'NEXT_PURCHASE_DISCOUNT', value: 0 },
+    { type: 'DEVICE_SLOT_DAYS', value: 31 },
+    { type: 'DEVICE_SLOT_DAYS', value: 0 },
+    { type: 'BONUS_ATTEMPTS', value: 5, audience: 'EVERYONE' },
+  ])('rejects invalid new-type or audience values: %j', async (extra) => {
+    expect((await POST(request({ title: 'Приз', weight: 10, ...extra }))).status).toBe(400)
+    expect(mocks.prize.create).not.toHaveBeenCalled()
+  })
+
+  it('accepts next-purchase discount within 1..99', async () => {
+    expect((await POST(request({ title: 'Скидка 15%', type: 'NEXT_PURCHASE_DISCOUNT', value: 15, weight: 10 }))).status).toBe(200)
+  })
+
+  it('persists audience on update and validates new-type ranges against existing type', async () => {
+    expect((await PATCH(request({ audience: 'NON_PAYING' }), context)).status).toBe(200)
+    expect(mocks.prize.update).toHaveBeenCalledWith({ where: { id: 'prize-1' }, data: { audience: 'NON_PAYING' } })
+    expect((await PATCH(request({ audience: 'BOGUS' }), context)).status).toBe(400)
+    mocks.prize.findUnique.mockResolvedValue({ ...reward, type: 'DEVICE_SLOT_DAYS', value: 7, internalSquads: [] })
+    mocks.prize.update.mockClear()
+    expect((await PATCH(request({ value: 45 }), context)).status).toBe(400)
+    mocks.prize.findUnique.mockResolvedValue({ ...reward, type: 'TRAFFIC_GB', value: 5, internalSquads: [] })
+    expect((await PATCH(request({ type: 'NEXT_PURCHASE_DISCOUNT' }), context)).status).toBe(200)
+    expect((await PATCH(request({ type: 'NEXT_PURCHASE_DISCOUNT', value: 100 }), context)).status).toBe(400)
+  })
 })

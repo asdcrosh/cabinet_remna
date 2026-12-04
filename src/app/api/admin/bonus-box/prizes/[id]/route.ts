@@ -60,6 +60,12 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
   if (effectiveType === 'BONUS_ATTEMPTS' && effectiveValue > 100) {
     return jsonResponse({ error: 'Количество открытий должно быть от 1 до 100' }, { status: 400 })
   }
+  if (effectiveType === 'NEXT_PURCHASE_DISCOUNT' && effectiveValue > 99) {
+    return jsonResponse({ error: 'Скидка на продление должна быть от 1% до 99%' }, { status: 400 })
+  }
+  if (effectiveType === 'DEVICE_SLOT_DAYS' && effectiveValue > 30) {
+    return jsonResponse({ error: 'Срок устройства должен быть от 1 до 30 дней' }, { status: 400 })
+  }
 
   try {
     const prize = await prisma.bonusBoxPrize.update({

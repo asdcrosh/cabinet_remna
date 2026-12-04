@@ -184,7 +184,8 @@ export const updateAdminPromoCodeSchema = partialWithoutDefaults(adminPromoCodeB
 const adminBonusBoxPrizeBaseSchema = z.object({
   title: z.string().trim().min(2, 'Минимум 2 символа').max(80, 'Максимум 80 символов'),
   description: z.string().trim().max(180, 'Максимум 180 символов').optional().nullable(),
-  type: z.enum(['SUBSCRIPTION_DAYS', 'TRAFFIC_GB', 'PROMO_CODE_PERCENT', 'BONUS_ATTEMPTS', 'NO_PRIZE', 'WHITELIST_DAYS']),
+  type: z.enum(['SUBSCRIPTION_DAYS', 'TRAFFIC_GB', 'PROMO_CODE_PERCENT', 'BONUS_ATTEMPTS', 'NO_PRIZE', 'WHITELIST_DAYS', 'NEXT_PURCHASE_DISCOUNT', 'DEVICE_SLOT_DAYS']),
+  audience: z.enum(['ALL', 'PAYING', 'NON_PAYING']).default('ALL'),
   internalSquads: z.array(z.string().uuid('Некорректный UUID сквада')).max(100).transform((ids) => [...new Set(ids)]).default([]),
   value: z.coerce.number().int().min(0).max(10_000),
   weight: z.coerce.number().int().min(1).max(100_000),
@@ -229,6 +230,18 @@ export const adminBonusBoxPrizeSchema = adminBonusBoxPrizeBaseSchema.refine(
     path: ['value'],
     message: 'Количество открытий должно быть от 1 до 100',
   }
+).refine(
+  (value) => value.type !== 'NEXT_PURCHASE_DISCOUNT' || value.value <= 99,
+  {
+    path: ['value'],
+    message: 'Скидка на продление должна быть от 1% до 99%',
+  }
+).refine(
+  (value) => value.type !== 'DEVICE_SLOT_DAYS' || value.value <= 30,
+  {
+    path: ['value'],
+    message: 'Срок устройства должен быть от 1 до 30 дней',
+  }
 )
 
 export const updateAdminBonusBoxPrizeSchema = partialWithoutDefaults(adminBonusBoxPrizeBaseSchema).refine(
@@ -260,6 +273,18 @@ export const updateAdminBonusBoxPrizeSchema = partialWithoutDefaults(adminBonusB
   {
     path: ['value'],
     message: 'Количество открытий должно быть от 1 до 100',
+  }
+).refine(
+  (value) => value.type !== 'NEXT_PURCHASE_DISCOUNT' || value.value == null || value.value <= 99,
+  {
+    path: ['value'],
+    message: 'Скидка на продление должна быть от 1% до 99%',
+  }
+).refine(
+  (value) => value.type !== 'DEVICE_SLOT_DAYS' || value.value == null || value.value <= 30,
+  {
+    path: ['value'],
+    message: 'Срок устройства должен быть от 1 до 30 дней',
   }
 )
 
