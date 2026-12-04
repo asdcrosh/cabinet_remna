@@ -574,7 +574,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <button className={styles.secondary} onClick={() => void copyInvite()}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
           </>}
           {!referrals?.invite && <div className={styles.refHero}><Gift size={48} /><h2>Ваша рекомендация.<br />Наше спасибо.</h2><p>Бонусы поступают на ту же подписку, которой вы уже пользуетесь.</p></div>}
-          {(!referrals?.invite || referrals.enabled) && <div className={styles.quick}><div><strong>{referrals?.invited ?? 0}</strong><span>приглашено</span></div><div><strong>{referrals?.claimed ?? 0}</strong><span>бонусов подтверждено</span></div></div>}
+          {referrals?.invite && referrals.enabled && <><div className={styles.notice}><strong>Бонус за вступление в канал</strong><br />{referrals.condition}</div></>}
+          {(!referrals?.invite || referrals.enabled) && <div className={styles.quick}>{referrals?.invite
+            ? <><div><strong>{referrals.invited}</strong><span>позвали в канал</span></div><div><strong>{referrals.claimed}</strong><span>вступили в канал</span></div></>
+            : <><div><strong>{referrals?.invited ?? 0}</strong><span>приглашено</span></div><div><strong>{referrals?.claimed ?? 0}</strong><span>бонусов подтверждено</span></div></>}</div>}
           {demo ? <div className={styles.notice}>Размер бонуса и канал ожидают настройки.</div> : referrals && <>
             {!referrals.invite && <input className={styles.linkInput} aria-label="Реферальная ссылка" readOnly value={referrals.url} />}
             {!referrals.invite && <button className={styles.primary} disabled={!referrals.enabled} onClick={() => void copy()}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Ссылка скопирована' : 'Копировать приглашение'}</button>}

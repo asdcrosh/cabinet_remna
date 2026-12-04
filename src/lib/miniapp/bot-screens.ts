@@ -1,6 +1,7 @@
 import { getBrandName } from '@/lib/branding'
 import { isAdminRole, isStaffRole } from '@/lib/auth/roles'
 import { prisma } from '@/lib/prisma'
+import { logError } from '@/lib/logger'
 import { abandonReasonReply, buildRetryUrls, findOwnAbandonedPayment, parseAbandonReasonCode, resolveRetryOrder } from '@/lib/abandoned-checkout'
 import { getMiniAppOverview } from './overview'
 import { buildAbandonReplyScreen, buildAdminTicketsScreen, buildBroadcastThemesScreen, buildRichScreen, buildRichPaymentScreen, buildSupportThreadScreen, type BotPaymentQuote, type BotPromoCode, type BotScreen, type BotThreadMessage, type RichScreenInput } from './rich-screens'
@@ -60,7 +61,8 @@ export async function getBotScreenInput(telegramId: number, screen: BotScreen, n
     }
     if (screen === 'referrals' && input.overview.referrals) {
       const campaign = channelCampaign()
-      input.invite = await getReferralInvite(user.id)
+      // Сбой приглашения (например, неверное имя бота) не должен ломать весь экран и блок канала.
+      input.invite = await getReferralInvite(user.id).catch((error: unknown) => { logError('bot.referral_invite_failed', error); return null })
       const code = await ensureUserReferralCode(user.id)
       const [invited, claimed, own] = await Promise.all([
         prisma.telegramChannelReferral.count({ where: { referrerId: user.id } }),

@@ -214,7 +214,8 @@ export function buildRichScreen(input: RichScreenInput) {
       if (!inv) parts.push('<h4>🤝 Бонус за друга</h4>', `<p>${escape(r?.condition || 'Программа бонусов за вступление в канал готовится.')}</p>`)
       if (r) {
         if (inv) parts.push('<h4>📢 Бонус за вступление в канал</h4>', `<p>${escape(r.condition)}</p>`)
-        parts.push(table([['👥 Приглашено', String(r.invited)], ['🎁 Бонусов подтверждено', String(r.claimed)]]))
+        parts.push(table(inv ? [['👥 Позвали в канал', String(r.invited)], ['✅ Вступили в канал', String(r.claimed)]]
+          : [['👥 Приглашено', String(r.invited)], ['🎁 Бонусов подтверждено', String(r.claimed)]]))
         if (!inv) parts.push(row(copyBtn('📋 Скопировать ссылку', r.url)))
         if (r.channelUrl) parts.push(row(urlBtn('📢 Вступить в канал', r.channelUrl)))
         if (r.eligible && !r.ownClaimed) parts.push(row(cb('✅ Я вступил, проверить', 'claim', 'success')))
