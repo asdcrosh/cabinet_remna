@@ -28,7 +28,10 @@ export type BonusBoxPrizeAdminRow = {
   promoExpiresInDays: number | null
   estimatedCostKopecks: number
   eventOnly: boolean
+  // Доля веса среди всех активных призов (для общей карты выпадения).
   chance: number
+  // Шанс внутри пула аудитории: так приз разыгрывается на самом деле.
+  chanceByAudience: { PAYING: number; NON_PAYING: number }
 }
 
 export type BonusBoxOpeningAdminRow = {
@@ -224,6 +227,13 @@ export function getFocusableElements(root: HTMLElement | null) {
 
 export function formatChance(value: number) {
   return `${(value * 100).toFixed(1)}%`
+}
+
+// Шанс в пуле аудитории приза; у приза для всех — шанс в каждом из двух пулов.
+export function formatPrizeChance(prize: Pick<BonusBoxPrizeAdminRow, 'audience' | 'chanceByAudience'>) {
+  if (prize.audience === 'PAYING') return formatChance(prize.chanceByAudience.PAYING)
+  if (prize.audience === 'NON_PAYING') return formatChance(prize.chanceByAudience.NON_PAYING)
+  return `платящим ${formatChance(prize.chanceByAudience.PAYING)} · без оплаты ${formatChance(prize.chanceByAudience.NON_PAYING)}`
 }
 
 export function valueLabel(type: PrizeType) {

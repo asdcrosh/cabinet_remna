@@ -21,6 +21,7 @@ import { BonusBoxEngagementAdminDynamic } from '@/components/admin/bonus-box-eng
 import {
   bonusBoxHistoryWhere,
   getBonusBoxAdminAnalytics,
+  bonusBoxPoolChances,
   getBonusBoxCostByAudience,
   type BonusBoxHistoryFilters,
 } from '@/lib/bonus-box-admin'
@@ -142,8 +143,9 @@ export default async function AdminBonusBoxPage({
     )
   }
   const totalActiveWeight = prizes.reduce((sum, prize) => sum + effectiveWeight(prize), 0)
+  const poolChances = bonusBoxPoolChances(prizes, effectiveWeight)
 
-  const rows: BonusBoxPrizeAdminRow[] = prizes.map((prize) => ({
+  const rows: BonusBoxPrizeAdminRow[] = prizes.map((prize, index) => ({
     id: prize.id,
     title: prize.title,
     description: prize.description,
@@ -163,6 +165,7 @@ export default async function AdminBonusBoxPage({
       totalActiveWeight > 0 && effectiveWeight(prize) > 0
         ? effectiveWeight(prize) / totalActiveWeight
         : 0,
+    chanceByAudience: poolChances[index]!,
   }))
   const openingRows: BonusBoxOpeningAdminRow[] = openings.map((opening) => ({
     id: opening.id,
@@ -221,8 +224,12 @@ export default async function AdminBonusBoxPage({
     createdAt: signal.createdAt.toISOString(),
   }))
 
-  const costOf = (audience: 'PAYING' | 'NON_PAYING' | 'UNKNOWN') =>
-    formatPrice(costByAudience.find((row) => row.audience === audience)?.costKopecks ?? 0)
+  // Призы без оценки стоимости в сумму не попадают: показываем, сколько таких открытий.
+  const costOf = (audience: 'PAYING' | 'NON_PAYING' | 'UNKNOWN') => {
+    const row = costByAudience.find((item) => item.audience === audience)
+    const unestimated = row?.unestimatedOpenings ?? 0
+    return `${formatPrice(row?.costKopecks ?? 0)}${unestimated > 0 ? ` (${unestimated} без оценки)` : ''}`
+  }
   const costBlock = (
     <p className="text-sm text-slate-600 dark:text-slate-300">
       Стоимость раздачи за 30 дней: платящим {costOf('PAYING')} · без оплаты {costOf('NON_PAYING')} · до разделения {costOf('UNKNOWN')}

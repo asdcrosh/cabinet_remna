@@ -33,6 +33,7 @@ import {
   emptyBonusBoxPrizeForm,
   estimatePrizeChance,
   formatChance,
+  formatPrizeChance,
   formatDateOnly,
   formatDateTime,
   getEconomyWarnings,
@@ -569,7 +570,7 @@ function PrizeProbabilityBoard({ prizes }: { prizes: BonusBoxPrizeAdminRow[] }) 
               <div className="bonus-admin-probability-item" key={prize.id}>
                 <i style={{ background: probabilityColor(prize) }} aria-hidden="true" />
                 <span title={prize.title}>{prize.title}</span>
-                <strong>{formatChance(prize.chance)}</strong>
+                <strong>{formatPrizeChance(prize)}</strong>
               </div>
             ))}
           </div>
@@ -617,7 +618,7 @@ function PrizeAdminRow({
 
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         <CompactMetric label="Подарок" value={prizeValue(prize)} />
-        <CompactMetric label="Шанс" value={formatChance(prize.chance)} />
+        <CompactMetric label="Шанс" value={formatPrizeChance(prize)} />
         <CompactMetric label="Вес" value={prize.weight} />
         <CompactMetric label="Выпало" value={`${prize.winsCount}/${prize.maxWins ?? '∞'}`} />
         <CompactMetric label="Себестоимость" value={`${(prize.estimatedCostKopecks / 100).toFixed(0)} ₽`} />

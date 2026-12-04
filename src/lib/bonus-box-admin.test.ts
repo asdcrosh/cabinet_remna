@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
 
-import { bonusBoxHistoryWhere, getBonusBoxAdminAnalytics, getBonusBoxCostByAudience } from './bonus-box-admin'
+import { bonusBoxHistoryWhere, bonusBoxPoolChances, getBonusBoxAdminAnalytics, getBonusBoxCostByAudience } from './bonus-box-admin'
 
 describe('bonus-box admin analytics', () => {
   beforeEach(() => {
@@ -91,31 +91,58 @@ describe('bonus-box admin analytics', () => {
 })
 
 describe('getBonusBoxCostByAudience', () => {
-  it('groups openings of the last 30 days by audience and sums cost', async () => {
+  it('groups openings of the last 30 days by audience, sums cost and counts unestimated prizes', async () => {
     const now = new Date('2026-12-04T12:00:00.000Z')
     mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
-      { audience: 'PAYING', prize: { estimatedCostKopecks: 1000 } },
-      { audience: 'PAYING', prize: { estimatedCostKopecks: 500 } },
-      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: 300 } },
-      { audience: null, prize: { estimatedCostKopecks: 200 } },
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 1000, type: 'SUBSCRIPTION_DAYS' } },
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 500, type: 'WHITELIST_DAYS' } },
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 0, type: 'DEVICE_SLOT_DAYS' } },
+      { audience: 'PAYING', prize: { estimatedCostKopecks: 0, type: 'BONUS_ATTEMPTS' } },
+      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: 300, type: 'PROMO_CODE_PERCENT' } },
+      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: 0, type: 'NO_PRIZE' } },
+      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: 0, type: 'SUBSCRIPTION_DAYS' } },
+      { audience: 'NON_PAYING', prize: { estimatedCostKopecks: -5, type: 'PROMO_CODE_PERCENT' } },
+      { audience: null, prize: { estimatedCostKopecks: 200, type: 'SUBSCRIPTION_DAYS' } },
     ])
     const rows = await getBonusBoxCostByAudience(now)
     expect(mocks.prisma.bonusBoxOpening.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { createdAt: { gte: new Date('2026-11-04T12:00:00.000Z') } },
     }))
     expect(rows).toEqual([
-      { audience: 'PAYING', openings: 2, costKopecks: 1500 },
-      { audience: 'NON_PAYING', openings: 1, costKopecks: 300 },
-      { audience: 'UNKNOWN', openings: 1, costKopecks: 200 },
+      { audience: 'PAYING', openings: 4, costKopecks: 1500, unestimatedOpenings: 1 },
+      { audience: 'NON_PAYING', openings: 4, costKopecks: 300, unestimatedOpenings: 2 },
+      { audience: 'UNKNOWN', openings: 1, costKopecks: 200, unestimatedOpenings: 0 },
     ])
   })
 
   it('returns zero rows for every audience when nothing was opened', async () => {
     mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
     expect(await getBonusBoxCostByAudience(new Date())).toEqual([
-      { audience: 'PAYING', openings: 0, costKopecks: 0 },
-      { audience: 'NON_PAYING', openings: 0, costKopecks: 0 },
-      { audience: 'UNKNOWN', openings: 0, costKopecks: 0 },
+      { audience: 'PAYING', openings: 0, costKopecks: 0, unestimatedOpenings: 0 },
+      { audience: 'NON_PAYING', openings: 0, costKopecks: 0, unestimatedOpenings: 0 },
+      { audience: 'UNKNOWN', openings: 0, costKopecks: 0, unestimatedOpenings: 0 },
     ])
+  })
+})
+
+describe('bonusBoxPoolChances', () => {
+  it('computes each chance within the audience pool, counting ALL prizes in both', () => {
+    const prizes = [
+      { audience: 'ALL' as const, weight: 100 },
+      { audience: 'PAYING' as const, weight: 300 },
+      { audience: 'NON_PAYING' as const, weight: 100 },
+      { audience: 'PAYING' as const, weight: 0 },
+    ]
+    expect(bonusBoxPoolChances(prizes, (prize) => prize.weight)).toEqual([
+      { PAYING: 0.25, NON_PAYING: 0.5 },
+      { PAYING: 0.75, NON_PAYING: 0 },
+      { PAYING: 0, NON_PAYING: 0.5 },
+      { PAYING: 0, NON_PAYING: 0 },
+    ])
+  })
+
+  it('returns zero chances for an empty pool', () => {
+    expect(bonusBoxPoolChances([{ audience: 'PAYING' as const, weight: 0 }], (prize) => prize.weight))
+      .toEqual([{ PAYING: 0, NON_PAYING: 0 }])
   })
 })
