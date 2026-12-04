@@ -2,7 +2,7 @@ import { Activity, CreditCard, RefreshCw, Repeat2, Timer, UsersRound, Wallet } f
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { formatPrice } from '@/lib/format'
-import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getDeviceUpsellFunnel, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Аналитика' }
@@ -66,6 +66,7 @@ export default async function AdminAnalyticsPage({
   )
   const abandonedCheckouts = await getAbandonedCheckoutSummary(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
   const checkoutShare = await getAutoRenewalCheckoutShare(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
+  const deviceUpsell = await getDeviceUpsellFunnel(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
   const registered = analytics.funnel[0]?.value ?? 0
   const paid = analytics.funnel.find((item) => item.key === 'paid')?.value ?? 0
 
@@ -242,6 +243,13 @@ export default async function AdminAnalyticsPage({
           <Breakdown title="Автопродление по каналам" icon={Repeat2} items={checkoutShare.byChannel.map((item) => ({ label: channelLabels[item.key] ?? item.key, value: item.total, valueLabel: `${item.withConsent} из ${item.total}` }))} empty="Оплат через ЮKassa за 30 дней нет" />
           <Breakdown title="Почему отключают" icon={Activity} items={analytics.retentionReasons.map((item) => ({ label: reasonLabels[item.reason] ?? item.reason, value: item.count }))} empty="Причины появятся после первых отключений" />
         </div>
+      </section>
+
+      <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025] sm:p-6">
+        <h2 className="text-base font-semibold text-slate-950 dark:text-white">Допы устройств</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">
+          {`Допы устройств: предложений ${deviceUpsell.offersSent} · куплено после предложения ${deviceUpsell.purchasesAfterOffer} (${formatPrice(deviceUpsell.revenueKopecks)}) · всего докупок ${deviceUpsell.purchasesTotal}`}
+        </p>
       </section>
 
       <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025] sm:p-6">

@@ -374,3 +374,53 @@ export async function getReferralFunnel(since: Date, now = new Date()): Promise<
     rewardDays: rewards._sum.bonusDays ?? 0,
   }
 }
+
+export type DeviceUpsellFunnel = {
+  offersSent: number
+  purchasesAfterOffer: number
+  revenueKopecks: number
+  purchasesTotal: number
+}
+
+const DEVICE_UPSELL_KEY_PREFIX = 'DEVICE_LIMIT_REACHED:device-full:'
+const DEVICE_UPSELL_WINDOW_MS = 14 * DAY_MS
+
+// Предложение лежит в двух таблицах и в нескольких строках по каналам: считаем пару (пользователь, ключ) один раз
+// по самому раннему времени. Покупка засчитывается один раз, если она в окне 14 дней после любого предложения.
+export async function getDeviceUpsellFunnel(since: Date, now = new Date()): Promise<DeviceUpsellFunnel> {
+  const offerWhere = { dedupeKey: { startsWith: DEVICE_UPSELL_KEY_PREFIX }, createdAt: { gte: since } }
+  const offerSelect = { userId: true, dedupeKey: true, createdAt: true } as const
+
+  const [notifications, logs, purchases] = await Promise.all([
+    prisma.userNotification.findMany({ where: offerWhere, select: offerSelect }),
+    prisma.notificationLog.findMany({ where: offerWhere, select: offerSelect }),
+    prisma.payment.findMany({
+      where: { purchaseType: 'DEVICE_LIMIT_ADDON', status: 'SUCCEEDED', createdAt: { gte: since, lte: now } },
+      select: { userId: true, amountKopecks: true, createdAt: true },
+    }),
+  ])
+
+  const offers = new Map<string, { userId: string; at: number }>()
+  for (const row of [...notifications, ...logs]) {
+    const id = `${row.userId}\u0000${row.dedupeKey}`
+    const at = row.createdAt.getTime()
+    const existing = offers.get(id)
+    if (!existing || at < existing.at) offers.set(id, { userId: row.userId, at })
+  }
+  const offersByUser = new Map<string, number[]>()
+  for (const offer of offers.values()) {
+    offersByUser.set(offer.userId, [...(offersByUser.get(offer.userId) ?? []), offer.at])
+  }
+
+  let purchasesAfterOffer = 0
+  let revenueKopecks = 0
+  for (const purchase of purchases) {
+    const at = purchase.createdAt.getTime()
+    const counted = (offersByUser.get(purchase.userId) ?? []).some((offerAt) => at >= offerAt && at - offerAt <= DEVICE_UPSELL_WINDOW_MS)
+    if (!counted) continue
+    purchasesAfterOffer += 1
+    revenueKopecks += purchase.amountKopecks
+  }
+
+  return { offersSent: offers.size, purchasesAfterOffer, revenueKopecks, purchasesTotal: purchases.length }
+}
