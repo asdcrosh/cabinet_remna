@@ -8,6 +8,7 @@ import { logError } from './logger'
 import { paymentErrorDetails, recordPaymentEvent } from './payment-events'
 import { refreshAutoRenewalSchedule } from './auto-renewal'
 import { trimUserDevicesToLimit } from './hwid-device-limit'
+import { remnawaveDeviceLimitFor, type RewardDeviceSlotsState } from './reward-device-slots'
 import { readPlanPurchaseSnapshot } from './plan-purchase'
 import { provisionWhitelistAddon, readBundledWhitelistAddonSnapshot } from './whitelist-addon'
 import { provisionDeviceLimitAddon } from './device-limit-addon'
@@ -85,6 +86,7 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
         paymentId: input.paymentId,
         userId: input.userId,
         deviceLimit: effectiveInput.plan.deviceLimit,
+        subscription: payment.subscription,
         enabled: purchaseSnapshot?.deviceLimitSelectionConfirmed === true,
       })
     }
@@ -169,6 +171,7 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
         paymentId: input.paymentId,
         userId: input.userId,
         deviceLimit: effectiveInput.plan.deviceLimit,
+        subscription: result.subscription,
         enabled: purchaseSnapshot?.deviceLimitSelectionConfirmed === true,
       })
     }
@@ -238,12 +241,14 @@ async function trimPurchasedDevices(input: {
   paymentId: string
   userId: string
   deviceLimit: number
+  subscription: RewardDeviceSlotsState | null
   enabled: boolean
 }) {
   if (!input.enabled) return
+  // Действующее временное устройство из рулетки не отвязываем: в Remnawave оно сверх оплаченного лимита.
   const result = await trimUserDevicesToLimit({
     localUserId: input.userId,
-    deviceLimit: input.deviceLimit,
+    deviceLimit: remnawaveDeviceLimitFor(input.deviceLimit, input.subscription),
   })
   if (result.removed > 0) {
     await recordPaymentEvent({

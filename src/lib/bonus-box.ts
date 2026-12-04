@@ -27,6 +27,7 @@ import { withDistributedLock } from './distributed-lock'
 import { buildWhitelistRewardGrant } from './whitelist-addon-rewards'
 import { updateWhitelistSquads } from './whitelist-addon-squads'
 import { isWhitelistAddonCurrentlyActive } from './whitelist-addon-policy'
+import { activeRewardDeviceSlots, remnawaveDeviceLimitFor } from './reward-device-slots'
 import {
   buildOpeningStreak,
   buildPityProgress,
@@ -757,6 +758,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
           | ({ type: 'WHITELIST_DAYS'; subscriptionId: string; previousInternalSquads: string[] } & { reference: RemnawaveUserReference })
           | ({ type: 'SUBSCRIPTION_DAYS'; subscriptionId: string; expireAt: Date } & { reference: RemnawaveUserReference })
           | ({ type: 'TRAFFIC_GB'; subscriptionId: string; trafficLimitBytes: bigint } & { reference: RemnawaveUserReference })
+          | ({ type: 'DEVICE_SLOT_DAYS'; subscriptionId: string; hwidDeviceLimit: number } & { reference: RemnawaveUserReference })
           | null
       }
     | undefined
@@ -1055,12 +1057,7 @@ export async function loadBonusBoxPrizeContext(
     { subscription: hasActiveSubscription ? subscription : null, hasPaidPayment: paidCount > 0 },
     now
   )
-  const hasActiveDeviceReward = Boolean(
-    subscription &&
-      subscription.rewardDeviceSlots > 0 &&
-      subscription.rewardDeviceExpireAt != null &&
-      subscription.rewardDeviceExpireAt.getTime() > now.getTime()
-  )
+  const hasActiveDeviceReward = activeRewardDeviceSlots(subscription, now) > 0
   const deviceSlotAvailable = Boolean(
     hasActiveSubscription &&
       subscription &&
@@ -1118,6 +1115,7 @@ async function applyPrizeInTransaction(
       id: string
       expireAt: Date
       trafficLimitBytes: bigint | null
+      deviceLimit: number | null
       whitelistAddonActive: boolean
       whitelistAddonExpireAt: Date | null
       whitelistAddonRemainingSeconds: bigint | null
@@ -1202,9 +1200,34 @@ async function applyPrizeInTransaction(
     return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
   }
 
-  // Временное устройство: поведение появится в следующей задаче, пока ничего не начисляем.
+  // Временное устройство: оплаченный deviceLimit не трогаем, +1 живёт в отдельных полях и кончается не позже подписки.
   if (input.prize.type === 'DEVICE_SLOT_DAYS') {
-    return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
+    const deviceLimit = input.subscription?.deviceLimit ?? 0
+    if (!input.subscription || deviceLimit <= 0) {
+      throw new BonusBoxError('Подарок недоступен для текущего тарифа', 409, 'PRIZE_NOT_APPLICABLE')
+    }
+    const prizeEnd = input.now.getTime() + input.prize.value * 24 * 60 * 60 * 1000
+    const reward = {
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date(Math.min(prizeEnd, input.subscription.expireAt.getTime())),
+    }
+    await tx.subscription.update({
+      where: { id: input.subscription.id },
+      data: { ...reward, pendingSync: true, lastSyncedAt: new Date() },
+    })
+    return {
+      promoCodeId: null,
+      subscriptionId: input.subscription.id,
+      remoteUpdate: {
+        type: 'DEVICE_SLOT_DAYS' as const,
+        subscriptionId: input.subscription.id,
+        hwidDeviceLimit: remnawaveDeviceLimitFor(
+          deviceLimit,
+          { ...reward, expireAt: input.subscription.expireAt },
+          input.now
+        ),
+      },
+    }
   }
 
   if (!input.subscription) {
@@ -1270,8 +1293,18 @@ async function syncPrizeToRemnawave(
     | { type: 'WHITELIST_DAYS'; reference: RemnawaveUserReference; subscriptionId: string; previousInternalSquads: string[] }
     | { type: 'SUBSCRIPTION_DAYS'; reference: RemnawaveUserReference; subscriptionId: string; expireAt: Date }
     | { type: 'TRAFFIC_GB'; reference: RemnawaveUserReference; subscriptionId: string; trafficLimitBytes: bigint }
+    | { type: 'DEVICE_SLOT_DAYS'; reference: RemnawaveUserReference; subscriptionId: string; hwidDeviceLimit: number }
 ) {
   try {
+    if (input.type === 'DEVICE_SLOT_DAYS') {
+      // Только лимит устройств: статус и срок подписки этот подарок не меняет.
+      await remnawave.updateUser(input.reference, { hwidDeviceLimit: input.hwidDeviceLimit })
+      await prisma.subscription.update({
+        where: { id: input.subscriptionId },
+        data: { pendingSync: false, lastSyncedAt: new Date() },
+      })
+      return true
+    }
     if (input.type === 'WHITELIST_DAYS') {
       // Read current entitlement, never replay a historic prize's squads after a refund or expiry.
       const awardedSubscription = await prisma.subscription.findUniqueOrThrow({
@@ -1369,6 +1402,37 @@ export async function retryPendingBonusBoxSyncsForUser(
         const ok = await syncPrizeToRemnawave({
           type: 'WHITELIST_DAYS', reference: remnawaveUserReference(user), subscriptionId: opening.awardedSubscriptionId!,
           previousInternalSquads: readPreviousWhitelistSquads(opening.prizeSnapshot),
+        })
+        await updateBonusBoxSyncState(opening.id, ok, attemptNumber)
+        return ok
+      })
+      if (locked.acquired && locked.value) {
+        synced += 1
+        await notifyBonusSyncRestored(userId, opening.id, opening.prize.title)
+      }
+      continue
+    }
+    if (prizeType === 'DEVICE_SLOT_DAYS' && opening.awardedSubscriptionId) {
+      const attemptNumber = opening.syncAttempts + 1
+      const locked = await withDistributedLock(`payment-provisioning:${userId}`, async () => {
+        // Лимит считаем по текущей строке: доп мог быть куплен, а награда — закончиться.
+        const current = await prisma.subscription.findUnique({
+          where: { id: opening.awardedSubscriptionId! },
+          select: { id: true, expireAt: true, deviceLimit: true, rewardDeviceSlots: true, rewardDeviceExpireAt: true },
+        })
+        if (!current) {
+          await updateBonusBoxSyncState(opening.id, false, attemptNumber, 'Локальная подписка не найдена')
+          return false
+        }
+        if (current.deviceLimit == null || current.deviceLimit <= 0) {
+          await updateBonusBoxSyncState(opening.id, true, attemptNumber)
+          return true
+        }
+        const ok = await syncPrizeToRemnawave({
+          type: 'DEVICE_SLOT_DAYS',
+          reference: remnawaveUserReference(user),
+          subscriptionId: current.id,
+          hwidDeviceLimit: remnawaveDeviceLimitFor(current.deviceLimit, current, new Date()),
         })
         await updateBonusBoxSyncState(opening.id, ok, attemptNumber)
         return ok

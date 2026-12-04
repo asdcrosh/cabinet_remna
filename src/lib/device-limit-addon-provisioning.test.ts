@@ -91,6 +91,52 @@ describe('provisionDeviceLimitAddon', () => {
     })
   })
 
+  it('keeps an active temporary device on top of a purchased device', async () => {
+    const current = await mocks.paymentFindUnique()
+    const rewarded = {
+      ...current.subscription,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date(Date.now() + 3 * 86_400_000),
+    }
+    mocks.paymentFindUnique.mockResolvedValue({
+      ...current,
+      addonSnapshot: { ...current.addonSnapshot, toLimit: 4, additionalDevices: 1 },
+      subscription: rewarded,
+    })
+    mocks.subscriptionUpdate.mockResolvedValue({ ...rewarded, deviceLimit: 4 })
+
+    await provisionDeviceLimitAddon('pay-1')
+
+    expect(mocks.updateUser).toHaveBeenCalledWith({ id: 42 }, { hwidDeviceLimit: 5 })
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { deviceLimit: 4, lastSyncedAt: expect.any(Date) },
+    })
+  })
+
+  it('keeps an active temporary device when a refunded add-on is reverted', async () => {
+    const { revokeDeviceLimitAddonForPayment } = await import('./device-limit-addon')
+    const current = await mocks.paymentFindUnique()
+    mocks.paymentFindUnique.mockResolvedValue({
+      ...current,
+      subscriptionProvisionedAt: new Date(),
+      subscription: {
+        ...current.subscription,
+        deviceLimit: 5,
+        rewardDeviceSlots: 1,
+        rewardDeviceExpireAt: new Date(Date.now() + 3 * 86_400_000),
+      },
+    })
+
+    await expect(revokeDeviceLimitAddonForPayment('pay-1')).resolves.toEqual({ revoked: true })
+
+    expect(mocks.updateUser).toHaveBeenCalledWith({ id: 42 }, { hwidDeviceLimit: 4 })
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'sub-1', deviceLimit: 5, status: { in: ['ACTIVE', 'LIMITED'] } },
+      data: { deviceLimit: 3, lastSyncedAt: expect.any(Date) },
+    })
+  })
+
   it('does not undo a later device-limit change', async () => {
     const { revokeDeviceLimitAddonForPayment } = await import('./device-limit-addon')
     const current = await mocks.paymentFindUnique()

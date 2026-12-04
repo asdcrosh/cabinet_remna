@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import type { UserResponse } from './remnawave'
 import { prisma } from './prisma'
 import { readRemnawaveBigInt } from './remnawave-usage'
+import { localDeviceLimitFromRemote } from './reward-device-slots'
 import { getWhitelistAddonPauseAt, getWhitelistAddonRemainingSeconds, isWhitelistAddonCurrentlyActive } from './whitelist-addon-policy'
 
 export async function upsertLocalSubscriptionFromRemnawave(input: {
@@ -71,7 +72,11 @@ export async function upsertLocalSubscriptionFromRemnawave(input: {
     trafficLimitBytes: trafficLimit === 0n ? null : trafficLimit,
     trafficUsedBytes: trafficUsed,
     lifetimeUsedBytes: lifetimeUsed,
-    deviceLimit: normalizeRemnawaveDeviceLimit(input.remnawaveUser.hwidDeviceLimit),
+    deviceLimit: paidDeviceLimitFromRemnawave(
+      normalizeRemnawaveDeviceLimit(input.remnawaveUser.hwidDeviceLimit),
+      existing,
+      now
+    ),
     lastSyncedAt: new Date(),
     pendingSync: false,
   }
@@ -113,6 +118,29 @@ export function shouldReplacePlanFromExternalSync(
   incomingPlanId: string | null | undefined
 ): incomingPlanId is string {
   return Boolean(incomingPlanId && !existing?.planManagedByCabinet)
+}
+
+// В Remnawave лежит оплаченный лимит плюс временные устройства из рулетки; локально храним только оплаченный.
+// Пока истёкшее временное устройство ещё не снято в Remnawave, его +1 тоже не считаем оплаченным.
+function paidDeviceLimitFromRemnawave(
+  remoteLimit: number | null,
+  existing: {
+    deviceLimit: number | null
+    rewardDeviceSlots: number
+    rewardDeviceExpireAt: Date | null
+    expireAt: Date
+  } | null,
+  now: Date
+) {
+  if (
+    existing &&
+    existing.rewardDeviceSlots > 0 &&
+    existing.deviceLimit != null &&
+    remoteLimit === existing.deviceLimit + existing.rewardDeviceSlots
+  ) {
+    return existing.deviceLimit
+  }
+  return localDeviceLimitFromRemote(remoteLimit, existing, now)
 }
 
 export function normalizeRemnawaveDeviceLimit(value: number | null | undefined) {

@@ -63,7 +63,9 @@ export function scoreOpening(prize: Pick<BonusBoxPrize, 'rarity' | 'type' | 'val
             ? value * 35
             : prize.type === 'NEXT_PURCHASE_DISCOUNT'
               ? value * 40
-              : 0
+              : prize.type === 'DEVICE_SLOT_DAYS'
+                ? value * 30
+                : 0
 
   return rarityRank(prize.rarity) * 100_000 + typeScore
 }
@@ -75,6 +77,7 @@ export function prizeValueLabel(prize: Pick<BonusBoxPrize, 'type' | 'value'>) {
   if (prize.type === 'BONUS_ATTEMPTS') return `+${prize.value} открытий`
   if (prize.type === 'PROMO_CODE_PERCENT') return `-${prize.value}%`
   if (prize.type === 'NEXT_PURCHASE_DISCOUNT') return `−${prize.value}% на продление`
+  if (prize.type === 'DEVICE_SLOT_DAYS') return `+1 устройство на ${prize.value} дн.`
   return 'Без начисления'
 }
 

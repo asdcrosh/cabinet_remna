@@ -189,6 +189,61 @@ describe('ensureRemnawaveSubscription', () => {
     }))
   })
 
+  it('keeps an active temporary device in Remnawave on renewal without storing it as paid', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(null)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{
+        id: 'sub-1',
+        planId: plan.id,
+        expireAt: new Date('2026-01-15T00:00:00.000Z'),
+        status: 'ACTIVE',
+        deviceLimit: 5,
+        rewardDeviceSlots: 1,
+        rewardDeviceExpireAt: new Date('2026-01-05T00:00:00.000Z'),
+      }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+
+    await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', plan })
+
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      expect.objectContaining({ hwidDeviceLimit: 6 })
+    )
+    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deviceLimit: 5 }),
+    }))
+  })
+
+  it('keeps unlimited devices unlimited on renewal during a temporary device', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue(null)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: 'rw-1',
+      subscriptions: [{
+        id: 'sub-1',
+        planId: plan.id,
+        expireAt: new Date('2026-01-15T00:00:00.000Z'),
+        status: 'ACTIVE',
+        deviceLimit: 5,
+        rewardDeviceSlots: 1,
+        rewardDeviceExpireAt: new Date('2026-01-05T00:00:00.000Z'),
+      }],
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue({ id: 'sub-1' })
+
+    await ensureRemnawaveSubscription({ userId: 'user-1', email: 'user@example.com', plan: { ...plan, unlimitedDevices: true } })
+
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      expect.objectContaining({ hwidDeviceLimit: 0 })
+    )
+  })
+
   it('reapplies the same target after external success and local commit failure', async () => {
     const currentExpireAt = new Date('2026-01-15T00:00:00.000Z')
     mocks.prisma.payment.findUnique.mockResolvedValue({

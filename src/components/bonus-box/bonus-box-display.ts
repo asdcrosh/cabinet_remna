@@ -7,11 +7,17 @@ export function prizeLabel(prize: BonusBoxPrizeView) {
   if (prize.type === "TRAFFIC_GB") return `+${prize.value} ГБ`;
   if (prize.type === "BONUS_ATTEMPTS") return `+${prize.value} попыток`;
   if (prize.type === "NEXT_PURCHASE_DISCOUNT") return `−${prize.value}% на продление`;
+  if (prize.type === "DEVICE_SLOT_DAYS") return `+1 устройство на ${prize.value} дн.`;
   return `-${prize.value}%`;
 }
 
 export function prizeRequiresSubscription(prize: BonusBoxPrizeView) {
-  return prize.type === "WHITELIST_DAYS" || prize.type === "SUBSCRIPTION_DAYS" || prize.type === "TRAFFIC_GB";
+  return (
+    prize.type === "WHITELIST_DAYS" ||
+    prize.type === "SUBSCRIPTION_DAYS" ||
+    prize.type === "TRAFFIC_GB" ||
+    prize.type === "DEVICE_SLOT_DAYS"
+  );
 }
 
 export function getDisabledCtaLabel(reason: string) {

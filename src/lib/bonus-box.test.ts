@@ -957,6 +957,59 @@ describe('roulette audience', () => {
         )
       ).toEqual(['attempts'])
     })
+
+    async function winDevice(sub: Record<string, unknown>, spin: string) {
+      setupUser([subscription(sub)], true)
+      setupOpen([devicePrize()])
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 4 } })
+      return openBonusBox('user-1', spin)
+    }
+
+    it('grants one slot for the prize days and raises the Remnawave limit by one', async () => {
+      const result = await winDevice({}, '00000000-0000-4000-8000-000000000117')
+
+      expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({
+          rewardDeviceSlots: 1,
+          rewardDeviceExpireAt: new Date('2026-07-01T12:00:00.000Z'),
+          pendingSync: true,
+        }),
+      })
+      expect(mocks.prisma.subscription.update.mock.calls[0]![0].data).not.toHaveProperty('deviceLimit')
+      expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: 'rw-1' }),
+        { hwidDeviceLimit: 4 }
+      )
+      expect(mocks.prisma.bonusBoxOpening.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ awardedSubscriptionId: 'sub-1', remoteSynced: false }),
+      }))
+      expect(result.remoteSynced).toBe(true)
+    })
+
+    it('ends the slot together with a subscription that ends sooner', async () => {
+      const subscriptionEnd = new Date('2026-06-27T12:00:00.000Z')
+      await winDevice({ expireAt: subscriptionEnd }, '00000000-0000-4000-8000-000000000118')
+
+      expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({ rewardDeviceSlots: 1, rewardDeviceExpireAt: subscriptionEnd }),
+      })
+    })
+
+    it('keeps the slot pending when Remnawave fails', async () => {
+      setupUser([subscription()], true)
+      setupOpen([devicePrize()])
+      mocks.remnawave.updateUser.mockRejectedValue(new Error('down'))
+
+      const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000119')
+
+      expect(result.remoteSynced).toBe(false)
+      expect(mocks.prisma.subscription.update).toHaveBeenLastCalledWith({
+        where: { id: 'sub-1' },
+        data: { pendingSync: true },
+      })
+    })
   })
 })
 
@@ -1041,6 +1094,49 @@ describe('retryPendingBonusBoxSyncsForUser', () => {
         nextSyncAt: new Date('2026-06-24T12:04:00.000Z'),
       },
     })
+  })
+
+  it('retries a temporary device from the current paid limit and reward', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: 4,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z'),
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 5 } })
+
+    const result = await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(result).toEqual({ attempted: 1, synced: 1 })
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      { hwidDeviceLimit: 5 }
+    )
+  })
+
+  it('does not apply a stale extra device when the reward ended before the retry', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: 3,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-24T00:00:00.000Z'),
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 3 } })
+
+    await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      { hwidDeviceLimit: 3 }
+    )
   })
 
   it('ignores the retry delay when an administrator forces recovery', async () => {

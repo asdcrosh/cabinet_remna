@@ -18,6 +18,7 @@ import {
 } from '@/lib/remnawave'
 import { hasWhitelistAddonEntitlement, isWhitelistAddonCurrentlyActive } from '@/lib/whitelist-addon-policy'
 import { isTrialDeviceUsed } from '@/lib/mobile-trial'
+import { localDeviceLimitFromRemote } from '@/lib/reward-device-slots'
 
 export interface PlanCatalogOptions {
   userId: string | null
@@ -99,7 +100,8 @@ export async function buildPlanCatalog(options: PlanCatalogOptions) {
   if (currentDeviceLimit == null && user && hasRemnawaveUserReference(user)) {
     try {
       const remote = await remnawave.getUser(remnawaveUserReference(user))
-      currentDeviceLimit = remote.response.hwidDeviceLimit ?? null
+      // Оплаченный лимит: временное устройство из рулетки не считаем.
+      currentDeviceLimit = localDeviceLimitFromRemote(remote.response.hwidDeviceLimit ?? null, currentSubscription)
     } catch {
       // Витрина остаётся доступной; сервер всё равно проверит выбранное значение перед оплатой.
     }

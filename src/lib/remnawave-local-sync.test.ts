@@ -85,6 +85,53 @@ describe('upsertLocalSubscriptionFromRemnawave', () => {
     })
   })
 
+  describe('temporary device from the roulette', () => {
+    const remoteUser = (hwidDeviceLimit: number) => ({
+      uuid: 'remote', status: 'ACTIVE', expireAt: '2026-09-30T00:00:00Z', createdAt: '2026-01-01T00:00:00Z', hwidDeviceLimit,
+    }) as any
+    const rewarded = (rewardDeviceExpireAt: Date) => ({
+      id: 'subscription-1',
+      expireAt: new Date('2026-09-30T00:00:00Z'),
+      status: 'ACTIVE',
+      deviceLimit: 3,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt,
+    })
+    const savedDeviceLimit = () => mocks.subscriptionUpdate.mock.calls[0]![0].data.deviceLimit
+
+    it('keeps the paid limit while the temporary device is active', async () => {
+      mocks.subscriptionFindFirst.mockResolvedValue(rewarded(new Date('2026-09-02T00:00:00Z')))
+
+      await upsertLocalSubscriptionFromRemnawave({ localUserId: 'user-1', remnawaveUser: remoteUser(4) })
+
+      expect(savedDeviceLimit()).toBe(3)
+    })
+
+    it('keeps a limit changed in Remnawave, minus the active temporary device', async () => {
+      mocks.subscriptionFindFirst.mockResolvedValue(rewarded(new Date('2026-09-02T00:00:00Z')))
+
+      await upsertLocalSubscriptionFromRemnawave({ localUserId: 'user-1', remnawaveUser: remoteUser(6) })
+
+      expect(savedDeviceLimit()).toBe(5)
+    })
+
+    it('does not make an expired, not yet removed temporary device permanent', async () => {
+      mocks.subscriptionFindFirst.mockResolvedValue(rewarded(new Date('2026-08-30T11:00:00Z')))
+
+      await upsertLocalSubscriptionFromRemnawave({ localUserId: 'user-1', remnawaveUser: remoteUser(4) })
+
+      expect(savedDeviceLimit()).toBe(3)
+    })
+
+    it('takes the Remnawave limit as is without a temporary device', async () => {
+      mocks.subscriptionFindFirst.mockResolvedValue({ ...rewarded(new Date('2026-08-30T11:00:00Z')), rewardDeviceSlots: 0 })
+
+      await upsertLocalSubscriptionFromRemnawave({ localUserId: 'user-1', remnawaveUser: remoteUser(4) })
+
+      expect(savedDeviceLimit()).toBe(4)
+    })
+  })
+
   it('preserves unused add-on time when a gift renews an expired main subscription before the pause worker', async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       id: 'subscription-1', expireAt: new Date('2026-08-20T00:00:00Z'), status: 'EXPIRED',

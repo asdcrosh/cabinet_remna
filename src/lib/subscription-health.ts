@@ -13,6 +13,11 @@ import {
 import { syncLocalDevicesFromRemnawave } from './remnawave-device-sync'
 import { upsertLocalSubscriptionFromRemnawave } from './remnawave-local-sync'
 import { readRemnawaveBigInt } from './remnawave-usage'
+import {
+  localDeviceLimitFromRemote,
+  remnawaveDeviceLimitFor,
+  type RewardDeviceSlotsState,
+} from './reward-device-slots'
 import { describeSyncError } from './sync-error'
 import { resolvePlanActiveInternalSquads } from './subscription'
 import { isWhitelistAddonCurrentlyActive } from './whitelist-addon-policy'
@@ -270,7 +275,17 @@ async function loadUser(userId: string) {
   })
 }
 
-function compareCabinetAndRemnawave(user: LoadedUser, remote: UserResponse, issues: SubscriptionHealthIssue[]) {
+// В Remnawave ожидаем оплаченный лимит плюс действующее временное устройство из рулетки.
+export function expectedRemnawaveDeviceLimit(
+  local: RewardDeviceSlotsState & { deviceLimit: number | null },
+  plan: { unlimitedDevices: boolean; deviceLimit: number },
+  now: Date = new Date()
+) {
+  if (plan.unlimitedDevices) return 0
+  return remnawaveDeviceLimitFor(local.deviceLimit ?? plan.deviceLimit, local, now)
+}
+
+export function compareCabinetAndRemnawave(user: LoadedUser, remote: UserResponse, issues: SubscriptionHealthIssue[]) {
   const local = user.subscriptions[0]
   if (!local) {
     issues.push(issue('CABINET_SUBSCRIPTION_MISSING', 'WARNING', 'CABINET', 'Нет локальной подписки', 'Профиль есть в Remnawave, но подписка отсутствует в Cabinet.', 'AUTO'))
@@ -296,7 +311,7 @@ function compareCabinetAndRemnawave(user: LoadedUser, remote: UserResponse, issu
     if (expectedTraffic !== remoteLimit) {
       issues.push(issue('PLAN_TRAFFIC_MISMATCH', 'WARNING', 'REMNAWAVE', 'Тариф и Remnawave расходятся', `По тарифу лимит ${expectedTraffic.toString()} байт, в Remnawave ${remoteLimit.toString()} байт.`, 'MANUAL'))
     }
-    const expectedDeviceLimit = plan.unlimitedDevices ? 0 : local.deviceLimit ?? plan.deviceLimit
+    const expectedDeviceLimit = expectedRemnawaveDeviceLimit(local, plan)
     if ((remote.hwidDeviceLimit ?? 0) !== expectedDeviceLimit) {
       issues.push(issue('PLAN_DEVICE_MISMATCH', 'WARNING', 'REMNAWAVE', 'Не совпадает лимит устройств', `По подписке: ${expectedDeviceLimit}, в Remnawave: ${remote.hwidDeviceLimit ?? 0}.`, 'MANUAL'))
     }
@@ -325,7 +340,8 @@ function compareRemnashop(
   if (remote?.uuid && shop.remnawaveUuid && shop.remnawaveUuid !== remote.uuid) {
     issues.push(issue('REMNASHOP_UUID_MISMATCH', 'ERROR', 'REMNASHOP', 'Remnashop связан с другим профилем', `Remnawave UUID: ${remote.uuid}, в Remnashop: ${shop.remnawaveUuid}.`, 'MANUAL'))
   }
-  const expectedDeviceLimit = local?.deviceLimit ?? remote?.hwidDeviceLimit ?? null
+  // Remnashop хранит оплаченный лимит, поэтому временное устройство из лимита Remnawave вычитаем.
+  const expectedDeviceLimit = local?.deviceLimit ?? localDeviceLimitFromRemote(remote?.hwidDeviceLimit ?? null, local) ?? null
   if (
     expectedDeviceLimit != null
     && shop.deviceLimit != null
@@ -377,7 +393,7 @@ async function applyManualRepairs(state: Awaited<ReturnType<typeof inspect>>) {
     status: local.status === 'PAUSED' ? 'DISABLED' : local.status,
     expireAt: local.expireAt.toISOString(),
     trafficLimitBytes: plan.trafficLimitGb == null ? 0 : Number(gbToBytes(plan.trafficLimitGb)),
-    hwidDeviceLimit: plan.unlimitedDevices ? 0 : local.deviceLimit ?? plan.deviceLimit,
+    hwidDeviceLimit: expectedRemnawaveDeviceLimit(local, plan),
     activeInternalSquads,
   })
   await upsertLocalSubscriptionFromRemnawave({
