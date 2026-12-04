@@ -25,8 +25,12 @@ export const POST = withAuth(async (req: Request) => {
   if (provider === 'TELEGRAM_STARS' && !starsEnabled()) {
     return jsonResponse({ error: 'Оплата Stars сейчас недоступна' }, { status: 404 })
   }
-  if (Reflect.get(body, 'purchaseType') !== 'SUBSCRIPTION') {
+  const purchaseType = Reflect.get(body, 'purchaseType')
+  if (purchaseType !== 'SUBSCRIPTION' && purchaseType !== 'DEVICE_LIMIT_ADDON') {
     return jsonResponse({ error: 'Неверный способ оплаты' }, { status: 400 })
+  }
+  if (purchaseType === 'DEVICE_LIMIT_ADDON' && provider !== 'YOOKASSA') {
+    return jsonResponse({ error: 'Для Stars доступна покупка подписки без автопродления и дополнений' }, { status: 400 })
   }
   let paymentMethodType: 'bank_card' | 'sbp' | undefined
   let channel: 'MINIAPP' | 'BOT' = 'MINIAPP'

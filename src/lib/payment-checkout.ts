@@ -99,7 +99,9 @@ export async function createPaymentForUser(
   const miniAppCardSubscription = options.telegramBot && provider === 'YOOKASSA'
     && purchaseType === 'SUBSCRIPTION' && !whitelistAddon
     && (!autoRenewalConsent || options.paymentMethodType === 'bank_card')
-  if (options.telegramBot && provider !== 'TELEGRAM_STARS' && !miniAppCardSubscription && (
+  const miniAppDeviceAddon = options.telegramBot && provider === 'YOOKASSA'
+    && purchaseType === 'DEVICE_LIMIT_ADDON' && !promoCode && !autoRenewalConsent && !whitelistAddon
+  if (options.telegramBot && provider !== 'TELEGRAM_STARS' && !miniAppCardSubscription && !miniAppDeviceAddon && (
     purchaseType !== 'WHITELIST_ADDON' || provider === 'PAYANYWAY'
     || promoCode || whitelistAddon || autoRenewalConsent
   )) {
