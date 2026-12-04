@@ -3,11 +3,9 @@ import type {
   SubscriptionAccessType,
   SubscriptionStatus,
 } from '@prisma/client'
-import { isPayingSubscription } from './paying-user'
+import { ACTIVE_STATUSES, isPayingSubscription } from './paying-user'
 
 export type BonusBoxAudience = 'PAYING' | 'NON_PAYING'
-
-const ACTIVE_STATUSES: SubscriptionStatus[] = ['ACTIVE', 'LIMITED']
 
 // Платящий для рулетки: платная подписка с оплатой, а также бесплатные (FREE) и тестовые (TEST) активные подписки.
 export function bonusBoxAudienceFor(

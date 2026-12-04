@@ -560,6 +560,36 @@ describe('openBonusBox', () => {
     expect(mocks.prisma.bonusBoxPrize.updateMany).not.toHaveBeenCalled()
   })
 
+  it.each(['NEXT_PURCHASE_DISCOUNT', 'DEVICE_SLOT_DAYS'] as const)(
+    'replays a stored opening whose reel contains a %s prize',
+    async (type) => {
+      const reelPrize = {
+        id: 'prize-new',
+        title: 'Новый приз',
+        description: null,
+        type,
+        value: 10,
+        weight: 10,
+        rarity: 'COMMON' as const,
+        chance: 1,
+      }
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue({
+        id: 'opening-2',
+        reelSnapshot: [reelPrize],
+        winningIndex: 0,
+        stopOffsetRatio: 0.5,
+        remoteSynced: true,
+        promoCode: null,
+      })
+      mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+
+      const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000010')
+
+      expect(result).toMatchObject({ id: 'opening-2', prize: reelPrize })
+      expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
   it('recovers the committed opening after a serializable transaction conflict', async () => {
     const reelPrize = {
       id: 'prize-1',

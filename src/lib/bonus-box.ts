@@ -155,6 +155,8 @@ function parseOpeningReel(value: Prisma.JsonValue | null): BonusBoxPublicPrize[]
     'PROMO_CODE_PERCENT',
     'BONUS_ATTEMPTS',
     'NO_PRIZE',
+    'NEXT_PURCHASE_DISCOUNT',
+    'DEVICE_SLOT_DAYS',
   ])
   const validRarities = new Set(['COMMON', 'RARE', 'EPIC', 'LEGENDARY'])
   const valid = value.every((item) => {
