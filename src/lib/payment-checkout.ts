@@ -33,6 +33,7 @@ import {
 import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from '@/lib/remnawave'
 import {
   calculateUserDiscount,
+  consumeNextPurchaseDiscount,
   preferUserDiscount,
   restoreNextPurchaseDiscountBestEffort,
   type CalculatedUserDiscount,
@@ -642,14 +643,8 @@ export async function createPaymentForUser(
         const userDiscount = selectedDiscount.userDiscount
 
         if (userDiscount?.source === 'NEXT_PURCHASE') {
-          const consumed = await tx.user.updateMany({
-            where: {
-              id: user.id,
-              nextPurchaseDiscountPercent: userDiscount.discountPercent,
-            },
-            data: { nextPurchaseDiscountPercent: 0 },
-          })
-          if (consumed.count !== 1) throw new NextPurchaseDiscountConflictError()
+          const consumed = await consumeNextPurchaseDiscount(tx, user.id, userDiscount.discountPercent)
+          if (!consumed) throw new NextPurchaseDiscountConflictError()
         }
 
         const selectedPricing = discount ?? userDiscount

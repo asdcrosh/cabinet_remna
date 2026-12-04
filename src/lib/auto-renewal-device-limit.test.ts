@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   transactionAutoRenewalUpdate: vi.fn(),
   notifyUser: vi.fn(),
   withDistributedLock: vi.fn(),
+  transactionUserUpdateMany: vi.fn(),
+  restoreDiscount: vi.fn(),
 }))
 
 vi.mock('./prisma', () => ({
@@ -35,6 +37,7 @@ vi.mock('./prisma', () => ({
     $transaction: (callback: (tx: unknown) => unknown) => callback({
       payment: { create: mocks.paymentCreate },
       autoRenewal: { update: mocks.transactionAutoRenewalUpdate },
+      user: { updateMany: mocks.transactionUserUpdateMany },
     }),
   },
 }))
@@ -47,6 +50,10 @@ vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('./logger', () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }))
 vi.mock('./app-url', () => ({ getAppUrl: () => 'https://cabinet.example' }))
 vi.mock('./distributed-lock', () => ({ withDistributedLock: mocks.withDistributedLock }))
+vi.mock('./user-discounts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./user-discounts')>(),
+  restoreNextPurchaseDiscountBestEffort: mocks.restoreDiscount,
+}))
 
 import { processDueAutoRenewals, refreshAutoRenewalSchedule } from './auto-renewal'
 import { AUTO_RENEWAL_CONSENT_VERSION } from './auto-renewal-consent'
@@ -60,6 +67,8 @@ describe('automatic renewal device pricing', () => {
     mocks.paymentUpdate.mockResolvedValue({})
     mocks.transactionAutoRenewalUpdate.mockResolvedValue({})
     mocks.createPayment.mockResolvedValue({ id: 'yoo-1', status: 'pending' })
+    mocks.transactionUserUpdateMany.mockResolvedValue({ count: 1 })
+    mocks.restoreDiscount.mockResolvedValue(true)
     const setting = {
       id: 'renewal-1',
       userId: 'user-1',
@@ -242,5 +251,112 @@ describe('automatic renewal device pricing', () => {
       data: expect.objectContaining({ status: 'PAUSED', nextChargeAt: null }),
     })
     expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
+  describe('roulette next-purchase discount', () => {
+    async function withDiscount(percent: number, expiresAt: Date | null, personal = 0) {
+      const [setting] = await mocks.autoRenewalFindMany()
+      setting.user = {
+        ...setting.user,
+        personalDiscountPercent: personal,
+        nextPurchaseDiscountPercent: percent,
+        nextPurchaseDiscountExpiresAt: expiresAt,
+      }
+      mocks.autoRenewalFindMany.mockResolvedValue([setting])
+      return setting
+    }
+    const future = () => new Date(Date.now() + 10 * 86400_000)
+
+    it('charges the discounted amount and consumes the discount with the payment', async () => {
+      await withDiscount(15, future())
+      mocks.paymentCreate.mockResolvedValue({ id: 'payment-1', amountKopecks: 99500 })
+
+      await expect(processDueAutoRenewals()).resolves.toEqual({ checked: 1, created: 1, failed: 0 })
+
+      expect(mocks.paymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          amountKopecks: 99500,
+          originalAmountKopecks: 110000,
+          discountPercent: 15,
+          discountKopecks: 10500,
+          userDiscountType: 'NEXT_PURCHASE',
+        }),
+      })
+      expect(mocks.transactionUserUpdateMany).toHaveBeenCalledWith({
+        where: { id: 'user-1', nextPurchaseDiscountPercent: 15 },
+        data: { nextPurchaseDiscountPercent: 0 },
+      })
+      expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({ amount: 995 }))
+      expect(mocks.restoreDiscount).not.toHaveBeenCalled()
+    })
+
+    it('keeps the larger personal discount and leaves the roulette discount alone', async () => {
+      const setting = await withDiscount(10, future(), 20)
+      setting.consentPriceKopecks = 96000
+      mocks.paymentCreate.mockResolvedValue({ id: 'payment-1', amountKopecks: 96000 })
+
+      await processDueAutoRenewals()
+
+      expect(mocks.paymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ amountKopecks: 96000, discountPercent: 20, userDiscountType: 'PERSONAL' }),
+      })
+      expect(mocks.transactionUserUpdateMany).not.toHaveBeenCalled()
+    })
+
+    it('ignores an expired discount', async () => {
+      await withDiscount(15, new Date(Date.now() - 1000))
+
+      await processDueAutoRenewals()
+
+      expect(mocks.paymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ amountKopecks: 110000, discountKopecks: 0 }),
+      })
+      expect(mocks.paymentCreate.mock.calls[0]![0].data.userDiscountType).toBeUndefined()
+      expect(mocks.transactionUserUpdateMany).not.toHaveBeenCalled()
+    })
+
+    it('checks the consent against the undiscounted price', async () => {
+      const setting = await withDiscount(15, future())
+      setting.plan.priceKopecks = 75000
+      setting.consentPriceKopecks = 110000
+
+      await expect(processDueAutoRenewals()).resolves.toEqual({ checked: 1, created: 0, failed: 0 })
+
+      expect(mocks.autoRenewalUpdate).toHaveBeenCalledWith({
+        where: { id: 'renewal-1' },
+        data: expect.objectContaining({ status: 'PAUSED', nextChargeAt: null }),
+      })
+      expect(mocks.transactionUserUpdateMany).not.toHaveBeenCalled()
+      expect(mocks.createPayment).not.toHaveBeenCalled()
+    })
+
+    it('does not charge when the discount changed before it could be consumed', async () => {
+      await withDiscount(15, future())
+      mocks.transactionUserUpdateMany.mockResolvedValue({ count: 0 })
+
+      await expect(processDueAutoRenewals()).resolves.toEqual({ checked: 1, created: 0, failed: 1 })
+
+      expect(mocks.createPayment).not.toHaveBeenCalled()
+    })
+
+    it('returns the discount when the provider rejects the charge', async () => {
+      await withDiscount(15, future())
+      mocks.paymentCreate.mockResolvedValue({ id: 'payment-1', amountKopecks: 99500 })
+      mocks.createPayment.mockResolvedValue({ id: 'yoo-1', status: 'canceled', cancellation_details: { reason: 'insufficient_funds' } })
+
+      await processDueAutoRenewals()
+
+      expect(mocks.restoreDiscount).toHaveBeenCalledWith('payment-1')
+    })
+
+    it('returns the discount when the charge cannot be created', async () => {
+      await withDiscount(15, future())
+      mocks.paymentCreate.mockResolvedValue({ id: 'payment-1', amountKopecks: 99500 })
+      mocks.createPayment.mockRejectedValue(new Error('provider down'))
+
+      await expect(processDueAutoRenewals()).resolves.toEqual({ checked: 1, created: 0, failed: 1 })
+
+      expect(mocks.restoreDiscount).toHaveBeenCalledWith('payment-1')
+    })
   })
 })

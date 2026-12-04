@@ -22,13 +22,26 @@ import {
 import { isWhitelistAddonCurrentlyActive } from './whitelist-addon-policy'
 import { withDistributedLock } from './distributed-lock'
 import { calculateRenewalPricing, tryCalculateRenewalPricing } from './renewal-pricing'
+import {
+  calculateUserDiscount,
+  consumeNextPurchaseDiscount,
+  restoreNextPurchaseDiscountBestEffort,
+} from './user-discounts'
 
 const HOUR_MS = 60 * 60 * 1000
 const DEFAULT_LEAD_HOURS = 24
 const RETRY_DELAYS_HOURS = [6, 24, 48]
 
+const dueUserSelect = {
+  id: true,
+  email: true,
+  personalDiscountPercent: true,
+  nextPurchaseDiscountPercent: true,
+  nextPurchaseDiscountExpiresAt: true,
+} as const
+
 type DueAutoRenewal = Prisma.AutoRenewalGetPayload<{
-  include: { user: { select: { id: true; email: true; personalDiscountPercent: true } }; plan: true }
+  include: { user: { select: typeof dueUserSelect }; plan: true }
 }>
 
 export async function getAutoRenewalState(userId: string) {
@@ -523,7 +536,7 @@ export async function processDueAutoRenewals(options?: { limit?: number; shouldS
     orderBy: { nextChargeAt: 'asc' },
     take: options?.limit ?? 20,
     include: {
-      user: { select: { id: true, email: true, personalDiscountPercent: true } },
+      user: { select: dueUserSelect },
       plan: true,
     },
   })
@@ -547,7 +560,7 @@ export async function processDueAutoRenewals(options?: { limit?: number; shouldS
               consentDurationDays: { not: null },
             },
             include: {
-              user: { select: { id: true, email: true, personalDiscountPercent: true } },
+              user: { select: dueUserSelect },
               plan: true,
             },
           })
@@ -583,20 +596,35 @@ async function createAutoRenewalPayment(setting: DueAutoRenewal) {
     && setting.plan.whitelistAddonPriceKopecks > 0
     && setting.plan.whitelistAddonInternalSquads.length > 0
   )
-  const pricing = tryCalculateRenewalPricing(
+  const addonPriceKopecks = setting.whitelistAddonEnabled ? setting.plan.whitelistAddonPriceKopecks : 0
+  // Согласие проверяем по обычной цене (с постоянной скидкой): разовая скидка из рулетки
+  // только уменьшает списание и не должна прятать подорожание тарифа.
+  const consentPricing = tryCalculateRenewalPricing(
     setting.plan,
     setting.deviceLimit,
     setting.user.personalDiscountPercent,
-    setting.whitelistAddonEnabled ? setting.plan.whitelistAddonPriceKopecks : 0
+    addonPriceKopecks
   )
+  // Скидку выбираем как в обычной оплате: большая из постоянной и скидки на следующую покупку.
+  const userDiscount = calculateUserDiscount(setting.plan.priceKopecks, setting.user)
+  const discountedPricing = userDiscount?.source === 'NEXT_PURCHASE'
+    ? tryCalculateRenewalPricing(setting.plan, setting.deviceLimit, userDiscount.discountPercent, addonPriceKopecks)
+    : null
+  const nextPurchaseApplied = Boolean(
+    discountedPricing
+    && consentPricing
+    && discountedPricing.totalAmountKopecks < consentPricing.totalAmountKopecks
+  )
+  const pricing = nextPurchaseApplied ? discountedPricing : consentPricing
   const totalAmountKopecks = pricing?.totalAmountKopecks ?? null
   if (
     !pricing
+    || !consentPricing
     || setting.plan.unlimitedDuration
     || !addonConfigurationValid
     || setting.consentPriceKopecks == null
     || totalAmountKopecks == null
-    || setting.consentPriceKopecks < totalAmountKopecks
+    || setting.consentPriceKopecks < consentPricing.totalAmountKopecks
     || setting.consentDurationDays !== setting.plan.durationDays
   ) {
     await prisma.autoRenewal.update({
@@ -626,6 +654,10 @@ async function createAutoRenewalPayment(setting: DueAutoRenewal) {
   if (existing) return existing
 
   const localPayment = await prisma.$transaction(async (tx) => {
+    // Скидку списываем вместе с платежом, как в обычной оплате; при отмене платежа она вернётся.
+    if (nextPurchaseApplied && !(await consumeNextPurchaseDiscount(tx, setting.userId, pricing.discountPercent))) {
+      throw new Error('Скидка на следующую покупку изменилась. Повторим автопродление позже.')
+    }
     const planSnapshot = buildPlanPurchaseSnapshot(setting.plan, pricing)
     const addonSnapshot = setting.whitelistAddonEnabled
       ? buildBundledWhitelistAddonSnapshot({
@@ -643,7 +675,7 @@ async function createAutoRenewalPayment(setting: DueAutoRenewal) {
         originalAmountKopecks: pricing.totalOriginalAmountKopecks,
         discountPercent: pricing.discountKopecks > 0 ? pricing.discountPercent : undefined,
         discountKopecks: pricing.discountKopecks,
-        userDiscountType: pricing.discountKopecks > 0 ? 'PERSONAL' : undefined,
+        userDiscountType: pricing.discountKopecks > 0 ? (nextPurchaseApplied ? 'NEXT_PURCHASE' : 'PERSONAL') : undefined,
         deviceLimit: pricing.selectedDeviceLimit,
         planSnapshot: planSnapshot as unknown as Prisma.InputJsonValue,
         ...(addonSnapshot
@@ -689,6 +721,7 @@ async function createAutoRenewalPayment(setting: DueAutoRenewal) {
     })
     if (providerPayment.status === 'canceled') {
       await prisma.payment.update({ where: { id: localPayment.id }, data: { status: 'CANCELED' } })
+      await restoreNextPurchaseDiscountBestEffort(localPayment.id)
       await registerAutoRenewalFailure(
         localPayment.id,
         providerPayment.cancellation_details?.reason ?? 'ЮKassa отклонила автоплатёж'
@@ -701,6 +734,7 @@ async function createAutoRenewalPayment(setting: DueAutoRenewal) {
       where: { id: localPayment.id },
       data: { status: 'CANCELED', providerStatus: 'create_failed', provisioningError: errorMessage(error) },
     })
+    await restoreNextPurchaseDiscountBestEffort(localPayment.id)
     await registerAutoRenewalFailure(localPayment.id, errorMessage(error))
     throw error
   }

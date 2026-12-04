@@ -102,6 +102,20 @@ export async function grantNextPurchaseDiscount(
   return { applied: result.count > 0 }
 }
 
+// Списывает скидку на следующую покупку вместе с созданием платежа: только если она ещё та же.
+// При отмене платежа её возвращает restoreNextPurchaseDiscount.
+export async function consumeNextPurchaseDiscount(
+  db: Pick<Prisma.TransactionClient, 'user'>,
+  userId: string,
+  percent: number
+) {
+  const consumed = await db.user.updateMany({
+    where: { id: userId, nextPurchaseDiscountPercent: percent },
+    data: { nextPurchaseDiscountPercent: 0 },
+  })
+  return consumed.count === 1
+}
+
 export async function restoreNextPurchaseDiscount(paymentId: string) {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
