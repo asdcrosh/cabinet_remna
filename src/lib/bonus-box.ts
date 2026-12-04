@@ -20,6 +20,7 @@ import {
   runBonusBoxLifecycleNotifications,
 } from './bonus-box-engagement'
 import { notifyUser } from './notifications'
+import { effectiveNextPurchaseDiscountPercent, grantNextPurchaseDiscount } from './user-discounts'
 import { bonusBoxAudienceFor, prizeMatchesAudience, type BonusBoxAudience } from './bonus-box-audience'
 import { getEffectiveReferralSettings } from './referral-settings'
 import { withDistributedLock } from './distributed-lock'
@@ -38,6 +39,8 @@ import {
   maskEmail,
   prizeValueLabel,
   scoreOpening,
+  buildActiveDiscountView,
+  type ActiveDiscountView,
 } from './bonus-box-overview'
 
 const DEFAULT_RUB_PER_ATTEMPT = 300
@@ -60,6 +63,7 @@ const REEL_WINNING_BASE_INDEX = 72
 const REEL_WINNING_SPREAD = 4
 const WELCOME_ATTEMPT_PREFIX = 'welcome:'
 const OPEN_TRANSACTION_ATTEMPTS = 3
+export const BONUS_BOX_DISCOUNT_DAYS = 60
 
 const RARITY_VISUAL_WEIGHT: Record<BonusBoxPublicPrize['rarity'], number> = {
   COMMON: 1,
@@ -105,6 +109,7 @@ export type BonusBoxOpeningResult = {
   promoCodeExpiresAt: string | null
   remainingAttempts: number
   remoteSynced: boolean
+  activeDiscount: ActiveDiscountView | null
 }
 
 export type BonusBoxSettings = {
@@ -134,6 +139,8 @@ const openingReplaySelect = Prisma.validator<Prisma.BonusBoxOpeningSelect>()({
   winningIndex: true,
   stopOffsetRatio: true,
   remoteSynced: true,
+  audience: true,
+  prize: { select: { type: true } },
   promoCode: {
     select: {
       code: true,
@@ -220,7 +227,28 @@ async function replayOpeningResult(
     promoCodeExpiresAt: opening.promoCode?.expiresAt?.toISOString() ?? null,
     remainingAttempts: await countAvailableAttempts(userId),
     remoteSynced: opening.remoteSynced,
+    activeDiscount:
+      reel[winningIndex]!.type === 'NEXT_PURCHASE_DISCOUNT'
+        ? await readActiveDiscount(prisma, userId, new Date(), opening.audience)
+        : null,
   }
+}
+
+// Фактическая скидка пользователя: может быть больше выигранной, просроченная не показывается.
+async function readActiveDiscount(
+  db: Pick<BonusBoxTx, 'user'>,
+  userId: string,
+  now: Date,
+  audience: string | null | undefined
+): Promise<ActiveDiscountView | null> {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { nextPurchaseDiscountPercent: true, nextPurchaseDiscountExpiresAt: true },
+  })
+  if (!user) return null
+  const percent = effectiveNextPurchaseDiscountPercent(user, now)
+  if (percent <= 0) return null
+  return buildActiveDiscountView({ percent, expiresAt: user.nextPurchaseDiscountExpiresAt ?? null }, audience)
 }
 
 function isRetryableOpenConflict(error: unknown) {
@@ -380,6 +408,7 @@ export async function getBonusBoxOverview(userId: string) {
   ])
   const prizeContext = await loadBonusBoxPrizeContext(prisma, userId, now)
   const hasActiveSubscription = prizeContext.hasActiveSubscription
+  const activeDiscount = await readActiveDiscount(prisma, userId, now, prizeContext.audience)
   const eventPrizeIds = new Set(activeEvents.flatMap((event) => event.prizeIds))
   const eligiblePrizeRows = applyActiveEventWeights(
     prizeRows
@@ -394,6 +423,7 @@ export async function getBonusBoxOverview(userId: string) {
   return {
     config,
     hasActiveSubscription,
+    activeDiscount,
     attempts: attempts.map((attempt) => ({
       ...attempt,
       expiresAt: attempt.expiresAt?.toISOString() ?? null,
@@ -722,6 +752,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
         promoCodeId: string | null
         promoCode: string | null
         promoCodeExpiresAt: string | null
+        activeDiscount: ActiveDiscountView | null
         remoteUpdate:
           | ({ type: 'WHITELIST_DAYS'; subscriptionId: string; previousInternalSquads: string[] } & { reference: RemnawaveUserReference })
           | ({ type: 'SUBSCRIPTION_DAYS'; subscriptionId: string; expireAt: Date } & { reference: RemnawaveUserReference })
@@ -873,7 +904,11 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
         subscription,
         prize,
         config,
+        now,
       })
+      const activeDiscount = prize.type === 'NEXT_PURCHASE_DISCOUNT'
+        ? await readActiveDiscount(tx, userId, now, prizeContext.audience)
+        : null
 
       const opening = await tx.bonusBoxOpening.create({
         data: {
@@ -910,6 +945,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
         promoCodeId: application.promoCodeId,
         promoCode: opening.promoCode?.code ?? null,
         promoCodeExpiresAt: opening.promoCode?.expiresAt?.toISOString() ?? null,
+        activeDiscount,
         remoteUpdate:
           application.remoteUpdate
             ? { ...application.remoteUpdate, reference: remnawaveUserReference(user) }
@@ -960,6 +996,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
     promoCodeExpiresAt: txResult.promoCodeExpiresAt,
     remainingAttempts,
     remoteSynced,
+    activeDiscount: txResult.activeDiscount,
   }
 }
 
@@ -1090,6 +1127,7 @@ async function applyPrizeInTransaction(
     }
     prize: BonusBoxPrize
     config: ReturnType<typeof getBonusBoxConfig>
+    now: Date
   }
 ) {
   if (input.prize.type === 'NO_PRIZE') {
@@ -1151,8 +1189,21 @@ async function applyPrizeInTransaction(
     }
   }
 
-  // Скидка на покупку и временное устройство: поведение появится в следующих задачах, пока ничего не начисляем.
-  if (input.prize.type === 'NEXT_PURCHASE_DISCOUNT' || input.prize.type === 'DEVICE_SLOT_DAYS') {
+  if (input.prize.type === 'NEXT_PURCHASE_DISCOUNT') {
+    await grantNextPurchaseDiscount(
+      {
+        userId: input.userId,
+        percent: input.prize.value,
+        expiresAt: new Date(input.now.getTime() + BONUS_BOX_DISCOUNT_DAYS * 24 * 60 * 60 * 1000),
+      },
+      input.now,
+      tx
+    )
+    return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
+  }
+
+  // Временное устройство: поведение появится в следующей задаче, пока ничего не начисляем.
+  if (input.prize.type === 'DEVICE_SLOT_DAYS') {
     return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
   }
 

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
     user: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     bonusBoxAttempt: {
       count: vi.fn(),
@@ -796,6 +797,9 @@ describe('roulette audience', () => {
     mocks.prisma.bonusBoxOpening.create.mockResolvedValue({ id: 'opening-1', promoCode: null })
     mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
     mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.subscription.update.mockResolvedValue({})
+    mocks.prisma.bonusBoxOpening.update.mockResolvedValue({})
   }
 
   async function drawnPool(spin: string) {
@@ -1292,3 +1296,127 @@ function history(rarities: BonusBoxRarity[]) {
 function ids(prizes: BonusBoxPrize[]) {
   return prizes.map((prize) => prize.id)
 }
+
+describe('next-purchase discount prize', () => {
+  const future = new Date('2026-07-24T00:00:00.000Z')
+
+  function setup(userExtra: Record<string, unknown>, audienceSub = true) {
+    mocks.prisma.bonusBoxAttempt.findFirst.mockResolvedValue(
+      audienceSub
+        ? { id: 'attempt-1', source: 'PAYMENT', sourceKey: 'payment-1:1' }
+        : { id: 'attempt-1', source: 'MANUAL', sourceKey: 'welcome:setting-1:1' }
+    )
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: audienceSub ? 'rw-1' : null,
+      subscriptions: audienceSub
+        ? [{
+            id: 'sub-1',
+            accessType: 'PAID',
+            status: 'ACTIVE',
+            expireAt: future,
+            trafficLimitBytes: null,
+            deviceLimit: 3,
+            rewardDeviceSlots: 0,
+            rewardDeviceExpireAt: null,
+            plan: { extraDevicePriceKopecks: 0, unlimitedDevices: false },
+          }]
+        : [],
+      ...userExtra,
+    })
+    mocks.prisma.payment.count.mockResolvedValue(audienceSub ? 1 : 0)
+    mocks.prisma.bonusBoxPrize.findMany.mockResolvedValue([prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 15)])
+    mocks.prisma.bonusBoxPrize.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxOpening.create.mockResolvedValue({ id: 'opening-1', promoCode: null })
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-24T12:00:00.000Z'))
+    mocks.prisma.$transaction.mockImplementation(async (fn) => fn(mocks.prisma))
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+    mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('grants the discount for 60 days inside the transaction', async () => {
+    setup({ nextPurchaseDiscountPercent: 15, nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z') })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000021')
+
+    expect(mocks.prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'user-1' }),
+      data: {
+        nextPurchaseDiscountPercent: 15,
+        nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z'),
+      },
+    }))
+    expect(result.activeDiscount).toEqual({
+      percent: 15,
+      expiresAt: '2026-08-23T12:00:00.000Z',
+      text: 'Скидка 15% на следующее продление до 23.08.2026',
+    })
+  })
+
+  it('shows the larger existing discount and its expiry instead of the won one', async () => {
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-07-10T09:00:00.000Z') })
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 0 })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000022')
+
+    expect(result.activeDiscount).toMatchObject({ percent: 20, expiresAt: '2026-07-10T09:00:00.000Z' })
+    expect(result.activeDiscount?.text).toBe('Скидка 20% на следующее продление до 10.07.2026')
+  })
+
+  it('uses purchase wording for a non-paying user', async () => {
+    setup({ nextPurchaseDiscountPercent: 15, nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z') }, false)
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000023')
+
+    expect(result.activeDiscount?.text).toBe('Скидка 15% на покупку до 23.08.2026')
+  })
+
+  it('treats an expired stored discount as absent', async () => {
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-06-01T00:00:00.000Z') })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000024')
+
+    expect(result.activeDiscount).toBeNull()
+  })
+
+  it('renders a discount without expiry without a date', async () => {
+    setup({ nextPurchaseDiscountPercent: 25, nextPurchaseDiscountExpiresAt: null })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000025')
+
+    expect(result.activeDiscount).toEqual({ percent: 25, expiresAt: null, text: 'Скидка 25% на следующее продление' })
+  })
+
+  it('exposes the active discount in the overview', async () => {
+    process.env.BONUS_BOX_WEEKLY_ENABLED = 'false'
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-07-10T09:00:00.000Z') })
+    mocks.prisma.bonusBoxAttempt.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxEvent.findMany.mockResolvedValue([])
+    mocks.prisma.promoCode.findMany.mockResolvedValue([])
+    mocks.prisma.promoCodeMerge.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue({
+      pityEnabled: true,
+      pityOpenings: 3,
+      showBestRecentOpening: false,
+      activePromoRewardsLimit: 0,
+    })
+
+    const overview = await getBonusBoxOverview('user-1')
+    delete process.env.BONUS_BOX_WEEKLY_ENABLED
+
+    expect(overview.activeDiscount?.text).toBe('Скидка 20% на следующее продление до 10.07.2026')
+  })
+})

@@ -6,6 +6,7 @@ export function prizeLabel(prize: BonusBoxPrizeView) {
   if (prize.type === "SUBSCRIPTION_DAYS") return `+${prize.value} дн.`;
   if (prize.type === "TRAFFIC_GB") return `+${prize.value} ГБ`;
   if (prize.type === "BONUS_ATTEMPTS") return `+${prize.value} попыток`;
+  if (prize.type === "NEXT_PURCHASE_DISCOUNT") return `−${prize.value}% на продление`;
   return `-${prize.value}%`;
 }
 

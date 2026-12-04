@@ -76,6 +76,19 @@ describe('next-purchase discount expiry', () => {
     expect(mocks.updateMany).not.toHaveBeenCalled()
   })
 
+  it('writes through the passed transaction client instead of the global prisma', async () => {
+    const txUpdateMany = vi.fn().mockResolvedValue({ count: 1 })
+    const expiresAt = new Date('2026-12-04T12:00:00Z')
+
+    await expect(grantNextPurchaseDiscount(
+      { userId: 'u1', percent: 20, expiresAt },
+      now,
+      { user: { updateMany: txUpdateMany } } as never
+    )).resolves.toEqual({ applied: true })
+    expect(txUpdateMany).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMany).not.toHaveBeenCalled()
+  })
+
   it('keeps a larger active discount', async () => {
     mocks.updateMany.mockResolvedValue({ count: 0 })
     await expect(grantNextPurchaseDiscount({ userId: 'u1', percent: 10, expiresAt: null }, now))

@@ -21,6 +21,12 @@ export type BonusBoxPrizeView = {
   chance: number;
 };
 
+export type ActiveDiscountView = {
+  percent: number;
+  expiresAt: string | null;
+  text: string;
+};
+
 export type BonusBoxOpeningView = {
   id: string;
   createdAt: string;
@@ -111,6 +117,7 @@ export type BonusBoxEventView = {
 export type BonusBoxOverview = {
   config: BonusBoxConfigView;
   hasActiveSubscription: boolean;
+  activeDiscount: ActiveDiscountView | null;
   attemptsCount: number;
   welcomeAttemptsCount: number;
   canOpenReason: string | null;
@@ -135,6 +142,7 @@ export type OpenBoxResponse = {
   promoCodeExpiresAt: string | null;
   remainingAttempts: number;
   remoteSynced: boolean;
+  activeDiscount?: ActiveDiscountView | null;
 };
 
 export type BonusBoxTab = "missions" | "outcomes" | "history";
