@@ -154,7 +154,9 @@ export function buildRichScreen(input: RichScreenInput) {
           parts.push(row(cb(`${deviceEmoji(device.platform)} ${device.title.slice(0, 20)}`, `dev:${device.id}`)))
         }
       }
-      parts.push(row(cb('➕ Добавить устройство', 'connect', 'success')))
+      const addonOption = data.deviceAddon?.options[0]
+      if (addonOption) parts.push(row(cb(`➕ Добавить устройство — ${formatPrice(addonOption.priceKopecks)}`, 'addev', 'success')))
+      parts.push(row(cb('📲 Подключить устройство', 'connect', addonOption ? 'primary' : 'success')))
       break
     }
     case 'connect': {
@@ -584,6 +586,30 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
     parts.push(row(cb(label, promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`)))
   }
   parts.push('<hr><p>Бот и кабинет используют один аккаунт: оплата из любого места продлит ту же подписку.</p>', row(cb('💎 К тарифам', 'plans')))
+  return parts.join('')
+}
+
+// Докупка устройства: оплата открывается в мини-приложении на вкладке устройств с выбранным лимитом.
+export function buildDeviceAddonScreen(input: RichScreenInput, botCheckoutGrant: string | null) {
+  const header = `${brandHeader(input.bannerUrl, input.brandName)}<h3>➕ Добавить устройство</h3>`
+  const back = row(cb('◀️ К устройствам', 'devices'))
+  const addon = input.overview?.deviceAddon
+  const option = addon?.options[0]
+  if (!addon || !option) {
+    return `${header}<p>Сейчас докупить устройство нельзя: тариф не поддерживает доп или достигнут максимум.</p>${back}`
+  }
+  const parts = [header, `<p>Ещё одно устройство — ${escape(formatPrice(option.priceKopecks))} до конца подписки. Новый лимит: ${option.targetLimit}.</p>`]
+  if (botCheckoutGrant) {
+    const checkoutUrl = new URL(input.appUrl)
+    checkoutUrl.searchParams.set('deviceAddon', '1')
+    checkoutUrl.searchParams.set('plan', addon.planId)
+    checkoutUrl.searchParams.set('botCheckout', botCheckoutGrant)
+    checkoutUrl.searchParams.set('devices', String(option.targetLimit))
+    parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">💳 Выбрать способ оплаты</tg-button>`))
+  } else {
+    parts.push(row(urlBtn('🌐 Оплата на сайте', new URL('/dashboard#device-addon', input.appUrl).toString())))
+  }
+  parts.push(back)
   return parts.join('')
 }
 
