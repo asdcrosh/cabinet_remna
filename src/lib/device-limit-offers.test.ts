@@ -93,14 +93,14 @@ describe('reconcileDeviceLimitOffers', () => {
       deviceLimit: 2,
       priceKopecks: 10_000,
     })
-    expect(result).toEqual({ checked: 1, offered: 1, failed: 0 })
+    expect(result).toEqual({ checked: 1, offered: 1, failed: 0, nextAfterId: null })
   })
 
   it('stays silent while a slot is free', async () => {
     mocks.prisma.device.count.mockResolvedValue(1)
     const result = await reconcileDeviceLimitOffers({ now })
     expect(mocks.notify).not.toHaveBeenCalled()
-    expect(result).toEqual({ checked: 1, offered: 0, failed: 0 })
+    expect(result).toEqual({ checked: 1, offered: 0, failed: 0, nextAfterId: null })
   })
 
   it.each([
@@ -124,7 +124,7 @@ describe('reconcileDeviceLimitOffers', () => {
       where: { dedupeKey: { in: [key] } },
     }))
     expect(mocks.sync).not.toHaveBeenCalled()
-    expect(result).toEqual({ checked: 0, offered: 0, failed: 0 })
+    expect(result).toEqual({ checked: 0, offered: 0, failed: 0, nextAfterId: null })
   })
 
   it('also honours a delivery log row', async () => {
@@ -160,7 +160,7 @@ describe('reconcileDeviceLimitOffers', () => {
     expect(mocks.logError).toHaveBeenCalledWith('device_limit_offers.sync_failed', expect.any(Error), expect.anything())
     expect(mocks.notify).toHaveBeenCalledTimes(1)
     expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ subscriptionId: 'sub-2' }))
-    expect(result).toEqual({ checked: 2, offered: 1, failed: 1 })
+    expect(result).toEqual({ checked: 2, offered: 1, failed: 1, nextAfterId: null })
   })
 
   it('limits syncs per pass with batchSize applied after filtering', async () => {
@@ -173,6 +173,26 @@ describe('reconcileDeviceLimitOffers', () => {
     const result = await reconcileDeviceLimitOffers({ now, batchSize: 2 })
     expect(mocks.sync).toHaveBeenCalledTimes(2)
     expect(result.checked).toBe(2)
+  })
+
+  const ref = (id: string) => row({ id, userId: `u-${id}`, user: { id: `u-${id}`, remnawaveUuid: `rw-${id}` } })
+  const syncedIds = () => mocks.sync.mock.calls.map((call) => call[0].localUserId)
+
+  it('rotates through all subscriptions with a cursor and wraps around', async () => {
+    mocks.prisma.subscription.findMany.mockResolvedValue([ref('a'), ref('b'), ref('c')])
+    const first = await reconcileDeviceLimitOffers({ now, batchSize: 2 })
+    expect(syncedIds()).toEqual(['u-a', 'u-b'])
+    expect(first.nextAfterId).toBe('b')
+    mocks.sync.mockClear()
+    const second = await reconcileDeviceLimitOffers({ now, batchSize: 2, afterId: 'b' })
+    expect(syncedIds()).toEqual(['u-c', 'u-a'])
+    expect(second.nextAfterId).toBe('a')
+  })
+
+  it('does not spend a batch slot on a user without a Remnawave reference', async () => {
+    mocks.prisma.subscription.findMany.mockResolvedValue([row({ id: 'a', user: { id: 'user-1' } }), ref('b')])
+    await reconcileDeviceLimitOffers({ now, batchSize: 1 })
+    expect(syncedIds()).toEqual(['u-b'])
   })
 
   it('stops when asked', async () => {

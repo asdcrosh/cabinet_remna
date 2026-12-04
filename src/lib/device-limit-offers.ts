@@ -18,13 +18,15 @@ export function deviceLimitOfferDedupeKey(subscriptionId: string, expireAt: Date
 export async function reconcileDeviceLimitOffers(input: {
   now?: Date
   batchSize?: number
+  afterId?: string | null
   shouldStop?: () => boolean
-} = {}): Promise<{ checked: number; offered: number; failed: number }> {
+} = {}): Promise<{ checked: number; offered: number; failed: number; nextAfterId: string | null }> {
   const now = input.now ?? new Date()
   const take = input.batchSize ?? 25
   let checked = 0
   let offered = 0
   let failed = 0
+  let lastId: string | null = null
 
   const candidates = await prisma.subscription.findMany({
     where: {
@@ -34,13 +36,13 @@ export async function reconcileDeviceLimitOffers(input: {
       plan: { deviceAddonEnabled: true },
       deviceLimit: { not: null },
     },
-    orderBy: { expireAt: 'asc' },
+    orderBy: { id: 'asc' },
     include: { user: true, plan: true },
   })
 
   const eligible = candidates
     .map((sub) => ({ sub, quote: quoteDeviceAddon(sub, now) }))
-    .filter(({ sub, quote }) => quote != null && activeRewardDeviceSlots(sub, now) === 0)
+    .filter(({ sub, quote }) => quote != null && activeRewardDeviceSlots(sub, now) === 0 && hasRemnawaveUserReference(sub.user))
 
   // notifyUser хранит ключ как `${type}:${dedupeKey}`. Уже предложенное отбрасываем до обращения к Remnawave.
   const keyOf = (sub: { id: string; expireAt: Date }) =>
@@ -55,11 +57,18 @@ export async function reconcileDeviceLimitOffers(input: {
     for (const record of [...inApp, ...logs]) alreadyOffered.add(record.dedupeKey)
   }
 
-  const batch = eligible.filter(({ sub }) => !alreadyOffered.has(keyOf(sub))).slice(0, take)
+  // Очередь по id с курсором: каждый проход берёт следующие take строк после afterId и, дойдя до конца, продолжает с начала.
+  const pending = eligible.filter(({ sub }) => !alreadyOffered.has(keyOf(sub)))
+  const after = input.afterId ?? null
+  const ordered = after == null
+    ? pending
+    : [...pending.filter(({ sub }) => sub.id > after), ...pending.filter(({ sub }) => sub.id <= after)]
+  const batch = ordered.slice(0, take)
   for (const { sub, quote } of batch) {
     if (input.shouldStop?.()) break
-    if (!quote || !sub.deviceLimit || !hasRemnawaveUserReference(sub.user)) continue
+    if (!quote || !sub.deviceLimit) continue
     checked += 1
+    lastId = sub.id
     try {
       await syncLocalDevicesFromRemnawave({ localUserId: sub.userId, reference: remnawaveUserReference(sub.user) })
     } catch (error) {
@@ -84,5 +93,8 @@ export async function reconcileDeviceLimitOffers(input: {
       failed += 1
     }
   }
-  return { checked, offered, failed }
+  // Конец списка — курсор сбрасывается; иначе следующий проход продолжит после последней обработанной строки.
+  const finalId = pending.length > 0 ? pending[pending.length - 1]!.sub.id : null
+  const nextAfterId = lastId == null ? after : lastId === finalId ? null : lastId
+  return { checked, offered, failed, nextAfterId }
 }

@@ -57,6 +57,7 @@ let lastRemnashopUsersSyncAt = 0
 let lastSubscriptionHealthAt = 0
 let lastVpnConnectionSyncAt = 0
 let lastDeviceLimitOffersAt = 0
+let deviceLimitOffersAfterId: string | null = null
 let lastReleaseCheckAt = 0
 let promoReminderRun: Promise<void> | undefined
 
@@ -319,7 +320,8 @@ async function syncVpnConnectionsIfDue() {
 async function reconcileDeviceLimitOffersIfDue() {
   if (Date.now() - lastDeviceLimitOffersAt < deviceLimitOffersIntervalMs) return
   lastDeviceLimitOffersAt = Date.now()
-  const result = await reconcileDeviceLimitOffers({ shouldStop: () => stopped })
+  const result = await reconcileDeviceLimitOffers({ afterId: deviceLimitOffersAfterId, shouldStop: () => stopped })
+  deviceLimitOffersAfterId = result.nextAfterId
   if (result.offered > 0 || result.failed > 0) logInfo('device_limit_offers.completed', result)
 }
 
