@@ -1,9 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-const { findFirst } = vi.hoisted(() => ({ findFirst: vi.fn() }))
-vi.mock('./prisma', () => ({ prisma: { subscription: { findFirst } } }))
-
-import { getDeviceAddonQuote, quoteDeviceAddon, type DeviceAddonQuoteSubscription } from './device-addon-quote'
+import { quoteDeviceAddon, type DeviceAddonQuoteSubscription } from './device-addon-quote'
 
 const now = new Date('2026-12-04T12:00:00.000Z')
 const day = 24 * 60 * 60 * 1000
@@ -59,25 +56,5 @@ describe('quoteDeviceAddon', () => {
     const quote = quoteDeviceAddon(subscription({ rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date(now.getTime() + 2 * day) }), now)
     expect(quote?.currentLimit).toBe(2)
     expect(quote?.options[0]?.targetLimit).toBe(3)
-  })
-})
-
-describe('getDeviceAddonQuote', () => {
-  beforeEach(() => findFirst.mockReset())
-
-  it('uses the active subscription with the latest expiry', async () => {
-    findFirst.mockResolvedValue(subscription())
-    const quote = await getDeviceAddonQuote('user-1', now)
-    expect(quote?.options).toHaveLength(5)
-    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: 'user-1', status: { in: ['ACTIVE', 'LIMITED'] }, expireAt: { gt: now } },
-      orderBy: { expireAt: 'desc' },
-      include: { plan: true },
-    }))
-  })
-
-  it('returns null without a subscription', async () => {
-    findFirst.mockResolvedValue(null)
-    expect(await getDeviceAddonQuote('user-1', now)).toBeNull()
   })
 })

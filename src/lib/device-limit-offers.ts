@@ -69,15 +69,16 @@ export async function reconcileDeviceLimitOffers(input: {
     if (!quote || !sub.deviceLimit) continue
     checked += 1
     lastId = sub.id
+    let deviceCount: number
     try {
-      await syncLocalDevicesFromRemnawave({ localUserId: sub.userId, reference: remnawaveUserReference(sub.user) })
+      const synced = await syncLocalDevicesFromRemnawave({ localUserId: sub.userId, reference: remnawaveUserReference(sub.user) })
+      deviceCount = synced.total
     } catch (error) {
       logError('device_limit_offers.sync_failed', error, { subscriptionId: sub.id, userId: sub.userId })
       failed += 1
       continue
     }
     try {
-      const deviceCount = await prisma.device.count({ where: { userId: sub.userId } })
       if (deviceCount < sub.deviceLimit) continue
       await notifyDeviceLimitReached({
         userId: sub.userId,

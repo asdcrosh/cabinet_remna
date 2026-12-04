@@ -252,6 +252,7 @@ describe('payment create route', () => {
     expect(response.status).toBe(200)
     expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
       metadata: expect.objectContaining({ purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: '6' }),
+      returnUrl: `https://cabinet.example/miniapp?tab=devices&paid=1&payment=${localPayment.id}`,
     }))
     mocks.createPayment.mockClear()
     for (const extra of [{ promoCode: 'SALE' }, { autoRenewalConsent: true }, { whitelistAddon: true }]) {

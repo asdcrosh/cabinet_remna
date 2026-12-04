@@ -43,7 +43,7 @@ export const POST = withAuth(async (req: Request) => {
     const planId = Reflect.get(body, 'planId')
     if (grant !== undefined && (typeof grant !== 'string' || typeof planId !== 'string'
       || !verifyBotCheckoutGrant(grant, session.uid, planId))) {
-      return jsonResponse({ error: 'Ссылка на оплату устарела. Откройте тариф заново.' }, { status: 403 })
+      return jsonResponse({ error: 'Ссылка на оплату устарела. Откройте оплату заново из бота.' }, { status: 403 })
     }
     const methods = telegramRubleMethods(grant === undefined ? 'miniapp' : 'bot')
     if ((method !== 'bank_card' && method !== 'sbp') || !methods.includes(method)) {

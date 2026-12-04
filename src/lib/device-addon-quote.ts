@@ -1,6 +1,5 @@
 // Только для сервера: импортирует Prisma. Клиентский код берёт отсюда лишь тип (import type).
 import { calculateDeviceLimitAddon } from './device-limit-addon'
-import { prisma } from './prisma'
 import { buildDeviceAddonOffer } from './subscription-addon-offers'
 
 export type DeviceAddonQuote = {
@@ -68,13 +67,4 @@ export function quoteDeviceAddon(subscription: DeviceAddonQuoteSubscription, now
     expireAt: offer.expireAt,
     options,
   }
-}
-
-export async function getDeviceAddonQuote(userId: string, now: Date = new Date()): Promise<DeviceAddonQuote | null> {
-  const subscription = await prisma.subscription.findFirst({
-    where: { userId, status: { in: ['ACTIVE', 'LIMITED'] }, expireAt: { gt: now } },
-    orderBy: { expireAt: 'desc' },
-    include: { plan: true },
-  })
-  return subscription ? quoteDeviceAddon(subscription, now) : null
 }

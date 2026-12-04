@@ -765,7 +765,7 @@ export async function createPaymentForUser(
   const returnUrl = options.returnUrl ?? (options.mobileApp
     ? `${baseUrl}/app/payment-return?payment=${localPayment.id}`
     : options.telegramBot
-      ? `${baseUrl}/miniapp?tab=plans&paid=1&payment=${localPayment.id}`
+      ? `${baseUrl}/miniapp?tab=${isDeviceLimitAddon ? 'devices' : 'plans'}&paid=1&payment=${localPayment.id}`
       : `${baseUrl}/dashboard/billing?paid=1&payment=${localPayment.id}`)
   const description = isWhitelistAddon
     ? WHITELIST_ADDON_RECEIPT_NAME

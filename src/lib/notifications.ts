@@ -1023,6 +1023,7 @@ export async function notifyDeviceLimitReached(input: {
   priceKopecks: number
 }) {
   const title = 'Заняты все устройства'
+  const addonUrl = `${getAppUrl()}/dashboard#device-addon`
   const body = `Занято ${input.deviceCount} из ${input.deviceLimit} устройств. Добавить ещё одно — ${formatPrice(input.priceKopecks)} до конца подписки.`
   await notifyUser({
     userId: input.userId,
@@ -1034,7 +1035,19 @@ export async function notifyDeviceLimitReached(input: {
     actionLabel: 'Добавить устройство',
     telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
     telegramBotButtons: [{ label: '➕ Добавить устройство', data: 'avp:addev' }],
+    telegramActionUrl: addonUrl,
+    telegramActionLabel: 'Добавить устройство',
     telegramActionOpenInTelegram: true,
+    emailSubject: `${title} — ${getBrandName()}`,
+    emailText: `${body}\n\nДобавить устройство: ${addonUrl}`,
+    emailHtml: renderNotificationEmail({
+      eyebrow: 'Устройства',
+      title,
+      lead: body,
+      ctaUrl: addonUrl,
+      ctaLabel: 'Добавить устройство',
+    }),
+    emailDeliveryMode: 'fallback',
   })
 }
 

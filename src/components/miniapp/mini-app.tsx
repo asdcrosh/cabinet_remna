@@ -149,10 +149,14 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           }
           // Ссылка «докупить устройство» (из бота): вкладка «Устройства» с карточкой, лимит из devices или первый вариант.
           const addonLaunch = params.get('deviceAddon') === '1'
-          if (addonLaunch && result.deviceAddon) {
+          if (addonLaunch) {
             setTab('devices'); setTabHistory(['home'])
-            const requestedLimit = parseRequestedAddonLimit(params.get('devices'), result.deviceAddon.options)
-            if (requestedLimit !== undefined) setAddonTarget(requestedLimit)
+            if (result.deviceAddon) {
+              const requestedLimit = parseRequestedAddonLimit(params.get('devices'), result.deviceAddon.options)
+              if (requestedLimit !== undefined) setAddonTarget(requestedLimit)
+              if (params.get('browserCheckout') !== '1' && (result.botCheckout?.planId === result.deviceAddon.planId
+                ? result.botCheckout.methods.length > 0 : (result.rublePaymentMethods?.length ?? 0) > 0)) setAddonSheetOpen(true)
+            } else setNotice('Сейчас докупить устройство нельзя.')
           }
           if (params.get('paid') || requestedPlan || addonLaunch) {
             for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew', 'devices', 'deviceAddon']) params.delete(key)
@@ -354,7 +358,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       })
       if (!result.confirmationUrl) throw new Error('Ссылка на оплату не получена')
       window.location.href = result.confirmationUrl
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
+    } catch (e) { setAddonSheetOpen(false); setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
     finally { setBusy(false) }
   }
   function openOffer() {

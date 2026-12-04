@@ -1137,4 +1137,26 @@ describe('device limit reached notification', () => {
       buttons: [{ label: '➕ Добавить устройство', data: 'avp:addev' }],
     }))
   })
+
+  it('sends email only as a fallback, linking to the add-on card', async () => {
+    process.env.EMAIL_VERIFICATION_WEBHOOK_URL = 'https://mail.example.test/send'
+    process.env.EMAIL_VERIFICATION_WEBHOOK_SECRET = 'mail-secret'
+    global.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as typeof fetch
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'user@example.test', emailVerifiedAt: new Date(), name: 'User', telegramId: 123n,
+    })
+    const input = { userId: 'user-1', subscriptionId: 'sub-1', expireAt, deviceCount: 2, deviceLimit: 2, priceKopecks: 5_000 }
+    await notifyDeviceLimitReached(input)
+    // Telegram доставлен — письмо не уходит.
+    expect(fetch).not.toHaveBeenCalledWith('https://mail.example.test/send', expect.anything())
+
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'user@example.test', emailVerifiedAt: new Date(), name: 'User', telegramId: null,
+    })
+    await notifyDeviceLimitReached(input)
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => url === 'https://mail.example.test/send')!
+    const payload = JSON.parse(String((call[1] as RequestInit).body))
+    expect(JSON.stringify(payload)).toContain('Заняты все устройства')
+    expect(JSON.stringify(payload)).toContain('https://cabinet.example.test/dashboard#device-addon')
+  })
 })

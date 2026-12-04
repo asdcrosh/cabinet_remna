@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   prisma: {
     subscription: { findMany: vi.fn() },
-    device: { count: vi.fn() },
     userNotification: { findMany: vi.fn() },
     notificationLog: { findMany: vi.fn() },
   },
@@ -62,8 +61,7 @@ describe('reconcileDeviceLimitOffers', () => {
     mocks.prisma.subscription.findMany.mockResolvedValue([row()])
     mocks.prisma.userNotification.findMany.mockResolvedValue([])
     mocks.prisma.notificationLog.findMany.mockResolvedValue([])
-    mocks.prisma.device.count.mockResolvedValue(2)
-    mocks.sync.mockResolvedValue(undefined)
+    mocks.sync.mockResolvedValue({ devices: [], blockedDevices: [], total: 2 })
     mocks.notify.mockResolvedValue(undefined)
   })
 
@@ -84,7 +82,6 @@ describe('reconcileDeviceLimitOffers', () => {
   it('offers one more device when all paid slots are taken', async () => {
     const result = await reconcileDeviceLimitOffers({ now })
     expect(mocks.sync).toHaveBeenCalledWith({ localUserId: 'user-1', reference: { uuid: 'rw-1' } })
-    expect(mocks.prisma.device.count).toHaveBeenCalledWith({ where: { userId: 'user-1' } })
     expect(mocks.notify).toHaveBeenCalledWith({
       userId: 'user-1',
       subscriptionId: 'sub-1',
@@ -97,7 +94,7 @@ describe('reconcileDeviceLimitOffers', () => {
   })
 
   it('stays silent while a slot is free', async () => {
-    mocks.prisma.device.count.mockResolvedValue(1)
+    mocks.sync.mockResolvedValue({ devices: [], blockedDevices: [], total: 1 })
     const result = await reconcileDeviceLimitOffers({ now })
     expect(mocks.notify).not.toHaveBeenCalled()
     expect(result).toEqual({ checked: 1, offered: 0, failed: 0, nextAfterId: null })
