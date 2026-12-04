@@ -42,6 +42,7 @@ vi.mock('./remnawave', () => ({
   remnawaveUserReference: () => 'ref',
 }))
 vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
+vi.mock('./app-url', () => ({ getAppUrl: () => 'https://app.test' }))
 vi.mock('./logger', () => ({ logError: mocks.logError, logWarn: vi.fn() }))
 vi.mock('./feature-flags', () => ({ isFeatureEnabled: vi.fn(async () => true) }))
 vi.mock('./bonus-box', () => ({
@@ -384,6 +385,9 @@ describe('referral rewards', () => {
         title: 'Друг оплатил подписку — вам +30 дней',
         actionHref: '/dashboard/subscription',
         actionLabel: 'Подписка',
+        telegramText: expect.stringContaining('Друг оплатил подписку — вам +30 дней'),
+        telegramActionUrl: 'https://app.test/dashboard/subscription',
+        telegramActionLabel: 'Подписка',
       }))
     })
 

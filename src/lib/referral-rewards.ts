@@ -8,8 +8,10 @@ import {
 import { isFeatureEnabled } from './feature-flags'
 import { getEffectiveReferralSettings, type ReferralSettings } from './referral-settings'
 import { grantReferralBonusBoxAttemptsForReward } from './bonus-box'
+import { getAppUrl } from './app-url'
 import { logError } from './logger'
 import { notifyUser } from './notifications'
+import { escapeTelegramHtml } from './telegram-format'
 import { pluralDays } from './welcome-trial'
 
 const SUBSCRIPTION_PATH = '/dashboard/subscription'
@@ -317,14 +319,20 @@ async function applyDaysReward(input: {
 
 async function notifyReferrerAboutReward(input: { rewardId: string; userId: string; bonusDays: number }) {
   try {
+    const title = `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`
+    const body = 'Дни уже добавлены к вашей подписке.'
     await notifyUser({
       userId: input.userId,
       type: 'BONUS_GRANTED',
       dedupeKey: `referral-reward:${input.rewardId}`,
-      title: `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`,
-      body: 'Дни уже добавлены к вашей подписке.',
+      title,
+      body,
       actionHref: SUBSCRIPTION_PATH,
       actionLabel: 'Подписка',
+      telegramText: `<b>${escapeTelegramHtml(title)}</b>\n\n${escapeTelegramHtml(body)}`,
+      telegramActionUrl: `${getAppUrl()}${SUBSCRIPTION_PATH}`,
+      telegramActionLabel: 'Подписка',
+      telegramActionOpenInTelegram: true,
     })
   } catch (error) {
     logError('referral.reward_notify_failed', error, { rewardId: input.rewardId })
