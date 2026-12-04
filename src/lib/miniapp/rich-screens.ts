@@ -207,7 +207,7 @@ export function buildRichScreen(input: RichScreenInput) {
       const r = input.referral
       const inv = input.invite
       if (inv) {
-        parts.push('<h4>🤝 Пригласите друга — получите месяц</h4>', `<p>${escape(inv.condition)}</p>`,
+        parts.push(`<h4>🤝 ${escape(inv.headline)}</h4>`, `<p>${escape(inv.condition)}</p>`,
           table([['👥 Приглашено', String(inv.invited)], ['💳 Оплатили', String(inv.paid)], ['🎁 Начислено дней', String(inv.bonusDays)]]),
           row(urlBtn('📤 Поделиться', inv.shareUrl), copyBtn('📋 Скопировать ссылку', inv.url)))
       }

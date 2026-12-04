@@ -461,8 +461,17 @@ function buildSummary(settings: ReferralSettings) {
   return {
     condition,
     referrer: `пригласившему ${rewardText(settings.referrerBonusDays, settings.referrerAttempts)}`,
-    referred: `новому пользователю ${rewardText(settings.referredBonusDays, settings.referredAttempts)}`,
+    referred: `новому пользователю ${referredText(settings)}`,
   }
+}
+
+function referredText(settings: ReferralSettings) {
+  const parts = []
+  const reward = rewardText(settings.referredBonusDays, settings.referredAttempts)
+  if (reward !== 'без награды') parts.push(reward)
+  parts.push(`пробный ${settings.referredTrialDays} дн.`)
+  if (settings.referredDiscountPercent > 0) parts.push(`−${settings.referredDiscountPercent}% на первую покупку`)
+  return parts.join(', ')
 }
 
 function rewardText(days: number, attempts: number) {

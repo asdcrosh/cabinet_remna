@@ -16,6 +16,8 @@ import {
 import { ReferralLinkCard } from '@/components/dashboard/referral-card'
 import { PageHeader } from '@/components/dashboard/page-header'
 import { CountUp } from '@/components/dashboard/count-up'
+import { buildReferralTexts } from '@/lib/referral-invite'
+import { isWelcomeTrialAvailable } from '@/lib/welcome-trial'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import { channelCampaign } from '@/lib/miniapp/channel-referrals'
 import { prisma } from '@/lib/prisma'
@@ -49,6 +51,7 @@ export default async function ReferralsPage({
     pages,
     referrals,
   } = await getReferralOverview(session.uid, page)
+  const texts = buildReferralTexts(settings, await isWelcomeTrialAvailable())
   const channel = channelCampaign()
   const channelStats = channel ? await Promise.all([
     prisma.telegramChannelReferral.count({ where: { referrerId: session.uid } }),
@@ -74,7 +77,13 @@ export default async function ReferralsPage({
       {features.newDesign && features.bonusBox ? <BonusSectionTabs active="invite" /> : null}
 
       <section id="referral-link" className="min-w-0 scroll-mt-24">
-        <ReferralLinkCard code={referralCode} url={referralUrl} settings={settings} />
+        <ReferralLinkCard
+          code={referralCode}
+          url={referralUrl}
+          settings={settings}
+          condition={texts.condition}
+          shareText={texts.shareText}
+        />
       </section>
 
       <section className="grid grid-cols-2 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:divide-white/10 dark:border-white/10 dark:bg-white/[0.035] sm:grid-cols-4">

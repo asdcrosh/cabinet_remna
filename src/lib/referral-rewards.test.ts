@@ -98,6 +98,7 @@ describe('referral rewards', () => {
   it('does not grant rewards before a paid payment is provisioned', async () => {
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 30000,
       status: 'SUCCEEDED',
@@ -119,6 +120,7 @@ describe('referral rewards', () => {
     })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 30_000,
       status: 'SUCCEEDED',
@@ -135,6 +137,7 @@ describe('referral rewards', () => {
   it('snapshots rewards for both users on the first paid payment', async () => {
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 30_000,
       status: 'SUCCEEDED',
@@ -210,6 +213,7 @@ describe('referral rewards', () => {
     mocks.referralRewardCount.mockResolvedValue(2)
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 30_000,
       status: 'SUCCEEDED',
@@ -224,7 +228,7 @@ describe('referral rewards', () => {
     expect(mocks.referralRewardUpsert).not.toHaveBeenCalled()
   })
 
-  it('returns to seven days for the inviter after the promotion ends', async () => {
+  it('returns to the standard 30 days for the inviter after the promotion ends', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-01T00:00:00.000Z'))
     mocks.referralSettingFindUnique.mockResolvedValue({
@@ -238,8 +242,9 @@ describe('referral rewards', () => {
     })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
-      amountKopecks: 30_000,
+      amountKopecks: 40_000,
       status: 'SUCCEEDED',
       subscriptionProvisionedAt: new Date('2026-08-01T00:00:00.000Z'),
       user: { referredById: 'referrer-1' },
@@ -257,7 +262,7 @@ describe('referral rewards', () => {
       expect.objectContaining({
         create: expect.objectContaining({
           trigger: 'FIRST_PAYMENT',
-          bonusDays: 7,
+          bonusDays: 30,
           referredBonusDays: 0,
           referrerAttempts: 0,
           referredAttempts: 0,
@@ -270,6 +275,7 @@ describe('referral rewards', () => {
     mocks.referralSettingFindUnique.mockResolvedValue({ ...defaultSettings, minimumPaymentKopecks: 40_000 })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 32_000,
       originalAmountKopecks: 40_000,
@@ -288,6 +294,7 @@ describe('referral rewards', () => {
     mocks.referralSettingFindUnique.mockResolvedValue({ ...defaultSettings, minimumPaymentKopecks: 40_000 })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 15_000,
       originalAmountKopecks: 15_000,
@@ -306,6 +313,7 @@ describe('referral rewards', () => {
     mocks.referralSettingFindUnique.mockResolvedValue({ ...defaultSettings, minimumPaymentKopecks: 40_000 })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 30_000,
       originalAmountKopecks: null,
@@ -324,6 +332,7 @@ describe('referral rewards', () => {
     mocks.referralSettingFindUnique.mockResolvedValue({ ...defaultSettings, minimumPaymentKopecks: 40_000 })
     mocks.paymentFindUnique.mockResolvedValue({
       id: 'payment-1',
+      purchaseType: 'SUBSCRIPTION',
       userId: 'user-1',
       amountKopecks: 0,
       originalAmountKopecks: 40_000,
@@ -338,9 +347,31 @@ describe('referral rewards', () => {
     })
   })
 
+  it('does not reward add-on payments (devices, whitelist)', async () => {
+    mocks.referralSettingFindUnique.mockResolvedValue({ ...defaultSettings, minimumPaymentKopecks: 40_000 })
+    for (const purchaseType of ['DEVICE_LIMIT_ADDON', 'WHITELIST_ADDON']) {
+      mocks.paymentFindUnique.mockResolvedValue({
+        id: 'payment-1',
+        purchaseType,
+        userId: 'user-1',
+        amountKopecks: 50_000,
+        originalAmountKopecks: null,
+        status: 'SUCCEEDED',
+        subscriptionProvisionedAt: new Date('2026-01-02T00:00:00.000Z'),
+        user: { referredById: 'referrer-1' },
+      })
+
+      await expect(grantReferralRewardForPayment('payment-1')).resolves.toEqual({
+        granted: false,
+        reason: 'not_subscription_payment',
+      })
+    }
+  })
+
   it('builds one shared definition of a qualifying payment', () => {
     expect(referralQualifyingPaymentWhere(40_000)).toEqual({
       status: 'SUCCEEDED',
+      purchaseType: 'SUBSCRIPTION',
       subscriptionProvisionedAt: { not: null },
       amountKopecks: { gt: 0 },
       OR: [
@@ -353,6 +384,7 @@ describe('referral rewards', () => {
   describe('referrer message', () => {
     const rewardRow = {
       id: 'reward-1',
+      trigger: 'FIRST_PAYMENT',
       bonusDays: 30,
       referredBonusDays: 0,
       appliedAt: null,
@@ -388,6 +420,16 @@ describe('referral rewards', () => {
         telegramText: expect.stringContaining('Друг оплатил подписку — вам +30 дней'),
         telegramActionUrl: 'https://app.test/dashboard/subscription',
         telegramActionLabel: 'Подписка',
+      }))
+    })
+
+    it('titles the message for the registration trigger accordingly', async () => {
+      mocks.referralRewardFindUnique.mockResolvedValue({ ...rewardRow, trigger: 'REGISTRATION' })
+
+      await applyPendingReferralRewardsForUser('referrer-1')
+
+      expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
+        title: 'Друг зарегистрировался — вам +30 дней',
       }))
     })
 

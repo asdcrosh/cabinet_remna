@@ -43,6 +43,32 @@ describe('resolveReferralSettings', () => {
   })
 })
 
+describe('standard conditions', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('are 30 days for a friend payment from 400 RUB on first payment', async () => {
+    expect(STANDARD_REFERRAL_SETTINGS).toMatchObject({
+      trigger: 'FIRST_PAYMENT',
+      referrerBonusDays: 30,
+      minimumPaymentKopecks: 40_000,
+    })
+    prismaMock.referralSetting.findUnique.mockResolvedValue(null)
+    await expect(getReferralSettings()).resolves.toMatchObject({
+      trigger: 'FIRST_PAYMENT',
+      referrerBonusDays: 30,
+      minimumPaymentKopecks: 40_000,
+    })
+  })
+
+  it('returns to the standard 30 days / 400 RUB after a promotion with other numbers ends', () => {
+    const ended = resolveReferralSettings(
+      { ...promotion, referrerBonusDays: 60, minimumPaymentKopecks: 0 },
+      new Date('2026-08-01T00:00:00.000Z')
+    )
+    expect(ended).toMatchObject({ referrerBonusDays: 30, minimumPaymentKopecks: 40_000 })
+  })
+})
+
 describe('invitee settings', () => {
   beforeEach(() => {
     vi.clearAllMocks()

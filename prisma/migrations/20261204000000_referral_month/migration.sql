@@ -22,3 +22,13 @@ CREATE INDEX "ReferralLinkVisit_createdAt_idx" ON "ReferralLinkVisit"("createdAt
 
 -- AddForeignKey
 ALTER TABLE "ReferralLinkVisit" ADD CONSTRAINT "ReferralLinkVisit_referrerId_fkey" FOREIGN KEY ("referrerId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Условия «месяц за друга»: новые значения по умолчанию.
+ALTER TABLE "ReferralSetting" ALTER COLUMN "referrerBonusDays" SET DEFAULT 30,
+ALTER COLUMN "minimumPaymentKopecks" SET DEFAULT 40000;
+
+-- Строка с нетронутыми старыми значениями (7 дней, без порога) переходит на новые условия;
+-- настроенные владельцем строки не меняются.
+UPDATE "ReferralSetting"
+SET "referrerBonusDays" = 30, "minimumPaymentKopecks" = 40000, "trigger" = 'FIRST_PAYMENT'
+WHERE "referrerBonusDays" = 7 AND "minimumPaymentKopecks" = 0;

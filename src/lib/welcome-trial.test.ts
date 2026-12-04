@@ -36,6 +36,7 @@ import {
   AUTO_TRIAL_MAX_ACCOUNT_AGE_DAYS,
   grantWelcomeTrial,
   grantWelcomeTrialOnLogin,
+  isWelcomeTrialAvailable,
   notifyWelcomeTrialReady,
   pluralDays,
   referralWelcomeText,
@@ -175,6 +176,17 @@ describe('grantWelcomeTrial', () => {
     expect(await grantWelcomeTrial({ userId: 'user-1', channel: 'WEB' }, now)).toEqual({ status: 'ineligible', reason: 'not_configured' })
 
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('reports whether the trial can be issued at all, using the same checks', async () => {
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce(setting)
+    expect(await isWelcomeTrialAvailable()).toBe(true)
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce({ ...setting, enabled: false })
+    expect(await isWelcomeTrialAvailable()).toBe(false)
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce(null)
+    expect(await isWelcomeTrialAvailable()).toBe(false)
+    mocks.prisma.welcomeBonusSetting.findUnique.mockResolvedValueOnce({ ...setting, trialPlan: { ...trialPlan, isActive: false } })
+    expect(await isWelcomeTrialAvailable()).toBe(false)
   })
 
   it('refuses users with any subscription, payment, trial, welcome bonus or panel link', async () => {

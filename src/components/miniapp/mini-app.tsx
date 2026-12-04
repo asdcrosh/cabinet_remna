@@ -22,7 +22,7 @@ import { useTelegramBackButton } from '@/components/telegram/telegram-back-butto
 import styles from './mini-app.module.css'
 
 type Tab = 'home' | 'plans' | 'devices' | 'referrals' | 'support' | 'connect' | 'menu' | 'billing' | 'bonus' | 'notifications' | 'settings' | 'admin'
-type ReferralInvite = { url: string; shareUrl: string; condition: string; invited: number; paid: number; bonusDays: number }
+type ReferralInvite = { url: string; shareUrl: string; headline: string; condition: string; invited: number; paid: number; bonusDays: number }
 type Referrals = { invite: ReferralInvite | null; url: string; condition: string; invited: number; claimed: number; enabled: boolean; channelUrl: string | null; eligible: boolean; claimedAt: string | null }
 type PaymentItem = { id: string; status: string; amountKopecks: number; createdAt: string; provider: string; plan: { name: string } | null }
 type NotificationItem = { id: string; title: string; body: string | null; actionHref: string | null; actionLabel: string | null; readAt: string | null; createdAt: string }
@@ -124,7 +124,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             if (trial.notice) setNotice(trial.notice)
           }
           // Возврат со страницы ЮKassa: оплата прошла внутри Telegram, подтверждаем здесь же.
-          if (params.get('paid') === '1') { setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».'); setPaidNotice(true) }
+          if (params.get('paid') === '1') { setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».') }
           const requestedPromo = params.get('promo')?.trim()
           if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
@@ -420,6 +420,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       {demo && <div className={styles.demo}>Предпросмотр · вымышленные данные</div>}
       {error && <div role="alert" className={styles.alert}>{error} {!data && <button onClick={() => window.location.reload()}>Повторить</button>}</div>}
       {notice && <div role="status" className={styles.notice}>{notice}
+        {/* Кнопка — только после подтверждённой оплаты, не пока идёт проверка. */}
         {paidNotice && data?.referrals && <><br /><button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>Пригласить друга</b></span><ArrowRight /></button></>}
       </div>}
       {!data && !error && <div className={styles.empty}><LoaderCircle className="animate-spin" />Входим в ваш кабинет…</div>}
@@ -447,7 +448,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <button className={styles.metric} onClick={() => navigate('plans')}><CalendarDays />
               <span>{sub?.expiresAt ? 'Оплачено до' : 'Подписка'}</span><b>{sub?.expiresAt ? date : sub ? 'Без срока' : 'Не оформлена'}</b><small>Тарифы и продление</small></button>
           </div>
-          {data.referrals && referrals?.invite && <button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>Пригласите друга — получите месяц</b><small>{referrals.invite.condition}</small></span><ArrowRight /></button>}
+          {data.referrals && referrals?.invite && <button className={styles.invite} onClick={() => navigate('referrals')}><Gift /><span><b>{referrals.invite.headline}</b><small>{referrals.invite.condition}</small></span><ArrowRight /></button>}
           <p className={styles.footnote}>Подписка общая с вашим личным кабинетом. Статус подключения проверяется в VPN-приложении.</p>
         </>}
         {tab === 'menu' && <section><Heading title="Меню кабинета" description="Все разделы сервиса — как в личном кабинете на сайте." />
@@ -568,7 +569,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         {tab === 'connect' && <section><Heading title="Подключить VPN" description="Установите приложение, добавьте подписку и включите подключение." />
           {demo ? <div className={styles.card}><p>1. Установите VPN-клиент</p><p>2. Добавьте подписку {brandName}</p><p>3. Включите VPN в приложении</p><small>Персональная ссылка появится после входа.</small></div>
             : subscriptionUrl ? <KeysCard subscriptionUrl={subscriptionUrl} supportEnabled={data.support} deviceLimit={sub?.deviceLimit} /> : !busy && <div className={styles.empty}>Ссылка пока недоступна. Проверьте состояние подписки.</div>}</section>}
-        {tab === 'referrals' && <section><Heading title="Пригласите друга — получите месяц" description={referrals?.invite?.condition || referrals?.condition || 'Новый пользователь приходит по вашей ссылке и вступает в канал. Условия бонуса задаёт сервис.'} />
+        {tab === 'referrals' && <section><Heading title={referrals?.invite?.headline ?? 'Бонус за друга'} description={referrals?.invite?.condition || referrals?.condition || 'Новый пользователь приходит по вашей ссылке и вступает в канал. Условия бонуса задаёт сервис.'} />
           {referrals?.invite && <>
             <div className={styles.quick}><div><strong>{referrals.invite.invited}</strong><span>приглашено</span></div><div><strong>{referrals.invite.paid}</strong><span>оплатили</span></div></div>
             <div className={styles.quick}><div><strong>{referrals.invite.bonusDays}</strong><span>начислено дней</span></div></div>

@@ -2,7 +2,8 @@ import type { Prisma, ReferralRewardTrigger } from '@prisma/client'
 import { prisma } from './prisma'
 
 const SETTINGS_ID = 'default'
-const DEFAULT_REFERRAL_BONUS_DAYS = 7
+const DEFAULT_REFERRAL_BONUS_DAYS = 30
+const DEFAULT_MINIMUM_PAYMENT_KOPECKS = 40_000
 const DEFAULT_REFERRED_TRIAL_DAYS = 7
 const DEFAULT_REFERRED_DISCOUNT_PERCENT = 20
 const DEFAULT_REFERRED_DISCOUNT_HOURS = 48
@@ -25,7 +26,7 @@ type ReferralSettingsClient = Pick<Prisma.TransactionClient, 'referralSetting'>
 
 export const STANDARD_REFERRAL_SETTINGS: ReferralSettings = {
   trigger: 'FIRST_PAYMENT',
-  minimumPaymentKopecks: 0,
+  minimumPaymentKopecks: DEFAULT_MINIMUM_PAYMENT_KOPECKS,
   maxRewardsPerReferrer: 0,
   referrerBonusDays: DEFAULT_REFERRAL_BONUS_DAYS,
   referredBonusDays: 0,
@@ -45,7 +46,7 @@ export async function getReferralSettings(
 
   return {
     trigger: 'FIRST_PAYMENT',
-    minimumPaymentKopecks: 0,
+    minimumPaymentKopecks: DEFAULT_MINIMUM_PAYMENT_KOPECKS,
     maxRewardsPerReferrer: 0,
     referrerBonusDays: referralDaysFromEnv(),
     referredBonusDays: 0,

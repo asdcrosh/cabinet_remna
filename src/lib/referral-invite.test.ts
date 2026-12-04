@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   paymentCount: vi.fn(),
   subCount: vi.fn(),
   notifyUser: vi.fn(),
+  trial: vi.fn(),
 }))
 
 vi.mock('@/lib/feature-flags', () => ({ isFeatureEnabled: mocks.enabled }))
@@ -16,6 +17,10 @@ vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.
 vi.mock('@/lib/referrals', () => ({ ensureUserReferralCode: mocks.code }))
 vi.mock('@/lib/referral-rewards', () => ({
   referralQualifyingPaymentWhere: (min: number) => ({ qualifying: min }),
+}))
+vi.mock('@/lib/welcome-trial', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/welcome-trial')>()),
+  isWelcomeTrialAvailable: mocks.trial,
 }))
 vi.mock('@/lib/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('@/lib/prisma', () => ({
@@ -27,7 +32,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-import { getReferralInvite, notifyReferralInviteAfterConnection } from './referral-invite'
+import { getReferralInvite, notifyReferralInviteAfterConnection, referralHeadline } from './referral-invite'
 
 const settings = (over = {}) => ({
   referredTrialDays: 7, referredDiscountPercent: 20, referrerBonusDays: 30, minimumPaymentKopecks: 100, ...over,
@@ -40,6 +45,7 @@ describe('getReferralInvite', () => {
     mocks.enabled.mockResolvedValue(true)
     mocks.settings.mockResolvedValue(settings())
     mocks.code.mockResolvedValue('ABC123')
+    mocks.trial.mockResolvedValue(true)
     mocks.userCount.mockResolvedValueOnce(5).mockResolvedValueOnce(2)
     mocks.reward.mockResolvedValue({ _sum: { bonusDays: 60 } })
   })
@@ -55,6 +61,26 @@ describe('getReferralInvite', () => {
     const text = 'Попробуйте VPN: 7 дней бесплатно и −20% на первую покупку'
     expect(invite?.shareUrl).toBe(`https://t.me/share/url?url=${encodeURIComponent('https://t.me/avpn_bot?start=ref_ABC123')}&text=${encodeURIComponent(text)}`)
     expect(invite?.condition).toBe('Друг получает 7 дней бесплатно и −20% на первую покупку, вы — 30 дней после его первой оплаты.')
+  })
+
+  it('drops the invitee promise when the welcome trial cannot be issued', async () => {
+    mocks.trial.mockResolvedValue(false)
+    const invite = await getReferralInvite('u1')
+    expect(invite?.condition).toBe('Вы получите 30 дней после первой оплаты друга.')
+    expect(invite?.shareUrl).toBe(`https://t.me/share/url?url=${encodeURIComponent('https://t.me/avpn_bot?start=ref_ABC123')}&text=${encodeURIComponent('Попробуйте VPN')}`)
+  })
+
+  it('omits the referrer clause when the reward is 0 days', async () => {
+    mocks.settings.mockResolvedValue(settings({ referrerBonusDays: 0 }))
+    expect((await getReferralInvite('u1'))?.condition).toBe('Друг получает 7 дней бесплатно и −20% на первую покупку.')
+    mocks.trial.mockResolvedValue(false)
+    expect((await getReferralInvite('u1'))?.condition).not.toContain('0 дн')
+  })
+
+  it('returns a headline derived from the settings', async () => {
+    expect((await getReferralInvite('u1'))?.headline).toBe('Пригласите друга — получите месяц')
+    mocks.settings.mockResolvedValue(settings({ referrerBonusDays: 14 }))
+    expect((await getReferralInvite('u1'))?.headline).toBe('Пригласите друга — получите 14 дней')
   })
 
   it('counts invited, paid with the shared qualifying filter, and applied bonus days', async () => {
@@ -142,5 +168,13 @@ describe('notifyReferralInviteAfterConnection', () => {
     mocks.subCount.mockResolvedValue(1)
     await notifyReferralInviteAfterConnection('u1', hoursAgo(2), now)
     expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('referralHeadline', () => {
+  it('says a month only for exactly 30 days', () => {
+    expect(referralHeadline(30)).toBe('Пригласите друга — получите месяц')
+    expect(referralHeadline(7)).toBe('Пригласите друга — получите 7 дней')
+    expect(referralHeadline(1)).toBe('Пригласите друга — получите 1 день')
   })
 })

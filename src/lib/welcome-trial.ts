@@ -1,4 +1,4 @@
-import { Prisma, type PurchaseChannel, type WelcomeBonusSetting, type WelcomeBonusType } from '@prisma/client'
+import { Prisma, type Plan, type PurchaseChannel, type WelcomeBonusSetting, type WelcomeBonusType } from '@prisma/client'
 import { getAppUrl } from '@/lib/app-url'
 import { isFeatureEnabled } from '@/lib/feature-flags'
 import { logWarn } from '@/lib/logger'
@@ -56,6 +56,26 @@ export function getAvailableWelcomeBonusTypes(
   return types
 }
 
+type WelcomeTrialSetting = (WelcomeBonusSetting & { trialPlan: Plan | null }) | null
+
+// Дешёвая проверка настроек: выдаётся ли пробный вообще (без проверки конкретного пользователя).
+function welcomeTrialSettingBlocker(setting: WelcomeTrialSetting): 'disabled' | 'not_configured' | null {
+  if (!setting?.enabled || !getAvailableWelcomeBonusTypes(setting, { trialUsed: false }).includes('TRIAL_PLAN')) {
+    return 'disabled'
+  }
+  const plan = setting.trialPlan
+  if (!plan || !plan.isActive || !plan.isPromo) return 'not_configured'
+  return null
+}
+
+export async function isWelcomeTrialAvailable(): Promise<boolean> {
+  const setting = await prisma.welcomeBonusSetting.findUnique({
+    where: { id: 'default' },
+    include: { trialPlan: true },
+  })
+  return welcomeTrialSettingBlocker(setting) === null
+}
+
 export async function grantWelcomeTrial(
   input: { userId: string; channel: PurchaseChannel; maxAccountAgeDays?: number },
   now = new Date()
@@ -64,11 +84,9 @@ export async function grantWelcomeTrial(
     where: { id: 'default' },
     include: { trialPlan: true },
   })
-  if (!setting?.enabled || !getAvailableWelcomeBonusTypes(setting, { trialUsed: false }).includes('TRIAL_PLAN')) {
-    return ineligible('disabled')
-  }
-  const plan = setting.trialPlan
-  if (!plan || !plan.isActive || !plan.isPromo) return ineligible('not_configured')
+  const blocked = welcomeTrialSettingBlocker(setting)
+  if (!setting || blocked) return ineligible(blocked ?? 'disabled')
+  const plan = setting.trialPlan!
 
   const user = await prisma.user.findUnique({
     where: { id: input.userId },

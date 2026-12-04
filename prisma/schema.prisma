@@ -211,9 +211,9 @@ model BrandSetting {
 model ReferralSetting {
   id                    String                @id @default("default")
   trigger               ReferralRewardTrigger @default(FIRST_PAYMENT)
-  minimumPaymentKopecks Int                   @default(0)
+  minimumPaymentKopecks Int                   @default(40000)
   maxRewardsPerReferrer Int                   @default(0)
-  referrerBonusDays     Int                   @default(7)
+  referrerBonusDays     Int                   @default(30)
   referredBonusDays     Int                   @default(0)
   referrerAttempts      Int                   @default(2)
   referredAttempts      Int                   @default(1)
