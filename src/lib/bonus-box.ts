@@ -1425,8 +1425,9 @@ export async function retryPendingBonusBoxSyncsForUser(
           return false
         }
         if (current.deviceLimit == null || current.deviceLimit <= 0) {
+          // Безлимит: в Remnawave писать нечего, закрываем без сообщения о восстановлении.
           await updateBonusBoxSyncState(opening.id, true, attemptNumber)
-          return true
+          return 'noop' as const
         }
         const ok = await syncPrizeToRemnawave({
           type: 'DEVICE_SLOT_DAYS',
@@ -1439,7 +1440,7 @@ export async function retryPendingBonusBoxSyncsForUser(
       })
       if (locked.acquired && locked.value) {
         synced += 1
-        await notifyBonusSyncRestored(userId, opening.id, opening.prize.title)
+        if (locked.value !== 'noop') await notifyBonusSyncRestored(userId, opening.id, opening.prize.title)
       }
       continue
     }

@@ -115,6 +115,14 @@ describe('upsertLocalSubscriptionFromRemnawave', () => {
       expect(savedDeviceLimit()).toBe(5)
     })
 
+    it('keeps the paid limit when Remnawave does not have the active temporary device yet', async () => {
+      mocks.subscriptionFindFirst.mockResolvedValue(rewarded(new Date('2026-09-02T00:00:00Z')))
+
+      await upsertLocalSubscriptionFromRemnawave({ localUserId: 'user-1', remnawaveUser: remoteUser(3) })
+
+      expect(savedDeviceLimit()).toBe(3)
+    })
+
     it('does not make an expired, not yet removed temporary device permanent', async () => {
       mocks.subscriptionFindFirst.mockResolvedValue(rewarded(new Date('2026-08-30T11:00:00Z')))
 

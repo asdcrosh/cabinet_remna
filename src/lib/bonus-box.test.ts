@@ -63,10 +63,13 @@ const mocks = vi.hoisted(() => {
     getUser: vi.fn(),
   }
 
-  return { prisma, remnawave }
+  const notifyUser = vi.fn(async () => undefined)
+
+  return { prisma, remnawave, notifyUser }
 })
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
+vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('./distributed-lock', () => ({
   withDistributedLock: async (_key: string, task: () => Promise<unknown>) => ({ acquired: true, value: await task() }),
 }))
@@ -1137,6 +1140,29 @@ describe('retryPendingBonusBoxSyncsForUser', () => {
       expect.objectContaining({ uuid: 'rw-1' }),
       { hwidDeviceLimit: 3 }
     )
+  })
+
+  it('closes a temporary device retry for unlimited devices without a restored message', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: null,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z'),
+    })
+
+    const result = await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(result).toEqual({ attempted: 1, synced: 1 })
+    expect(mocks.remnawave.updateUser).not.toHaveBeenCalled()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+    expect(mocks.prisma.bonusBoxOpening.update).toHaveBeenLastCalledWith({
+      where: { id: 'opening-1' },
+      data: { remoteSynced: true, syncAttempts: 2, lastSyncError: null, nextSyncAt: null },
+    })
   })
 
   it('ignores the retry delay when an administrator forces recovery', async () => {

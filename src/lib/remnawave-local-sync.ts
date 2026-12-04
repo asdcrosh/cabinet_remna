@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import type { UserResponse } from './remnawave'
 import { prisma } from './prisma'
 import { readRemnawaveBigInt } from './remnawave-usage'
-import { localDeviceLimitFromRemote } from './reward-device-slots'
+import { activeRewardDeviceSlots, localDeviceLimitFromRemote } from './reward-device-slots'
 import { getWhitelistAddonPauseAt, getWhitelistAddonRemainingSeconds, isWhitelistAddonCurrentlyActive } from './whitelist-addon-policy'
 
 export async function upsertLocalSubscriptionFromRemnawave(input: {
@@ -121,7 +121,6 @@ export function shouldReplacePlanFromExternalSync(
 }
 
 // В Remnawave лежит оплаченный лимит плюс временные устройства из рулетки; локально храним только оплаченный.
-// Пока истёкшее временное устройство ещё не снято в Remnawave, его +1 тоже не считаем оплаченным.
 function paidDeviceLimitFromRemnawave(
   remoteLimit: number | null,
   existing: {
@@ -132,13 +131,21 @@ function paidDeviceLimitFromRemnawave(
   } | null,
   now: Date
 ) {
-  if (
-    existing &&
-    existing.rewardDeviceSlots > 0 &&
-    existing.deviceLimit != null &&
-    remoteLimit === existing.deviceLimit + existing.rewardDeviceSlots
-  ) {
-    return existing.deviceLimit
+  if (existing && existing.deviceLimit != null && remoteLimit != null) {
+    const activeSlots = activeRewardDeviceSlots(existing, now)
+    // Награда действует, но +1 ещё не дошёл до Remnawave (сбой выдачи, пересоздание профиля, внешняя запись):
+    // оплаченный лимит не уменьшаем, слот вернут повтор синка или починка.
+    if (activeSlots > 0 && remoteLimit === existing.deviceLimit) return existing.deviceLimit
+    // Награда истекла, а Remnawave ещё держит +1: не делаем его оплаченным. Окно ограничено —
+    // задача снятия временного устройства сначала пишет лимит в Remnawave, затем обнуляет эти поля.
+    if (
+      activeSlots === 0 &&
+      existing.rewardDeviceSlots > 0 &&
+      existing.rewardDeviceExpireAt != null &&
+      remoteLimit === existing.deviceLimit + existing.rewardDeviceSlots
+    ) {
+      return existing.deviceLimit
+    }
   }
   return localDeviceLimitFromRemote(remoteLimit, existing, now)
 }
