@@ -16,6 +16,7 @@ import {
 } from './admin-telegram-notifications'
 import { formatPrice } from './format'
 import { rewardDeviceEndingDedupeKey } from './reward-device-slots'
+import { deviceLimitOfferDedupeKey } from './device-limit-offers'
 import { escapeTelegramHtml } from './telegram-format'
 import { paymentProviderLabel } from './payment-provider-label'
 import { readWhitelistAddonSnapshot } from './whitelist-addon'
@@ -1009,6 +1010,31 @@ export async function notifyRewardDeviceEnded(input: {
     body,
     ...keepDeviceAction(input.priceKopecks),
     telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
+  })
+}
+
+// Все оплаченные места заняты: предложение докупить одно устройство, раз за оплаченный период.
+export async function notifyDeviceLimitReached(input: {
+  userId: string
+  subscriptionId: string
+  expireAt: Date
+  deviceCount: number
+  deviceLimit: number
+  priceKopecks: number
+}) {
+  const title = 'Заняты все устройства'
+  const body = `Занято ${input.deviceCount} из ${input.deviceLimit} устройств. Добавить ещё одно — ${formatPrice(input.priceKopecks)} до конца подписки.`
+  await notifyUser({
+    userId: input.userId,
+    type: 'DEVICE_LIMIT_REACHED',
+    dedupeKey: deviceLimitOfferDedupeKey(input.subscriptionId, input.expireAt),
+    title,
+    body,
+    actionHref: '/dashboard#device-addon',
+    actionLabel: 'Добавить устройство',
+    telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
+    telegramBotButtons: [{ label: '➕ Добавить устройство', data: 'avp:addev' }],
+    telegramActionOpenInTelegram: true,
   })
 }
 

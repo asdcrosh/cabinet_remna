@@ -64,8 +64,10 @@ import {
   notifyAbandonedCheckoutReminder,
   notifyRewardDeviceEnding,
   notifyRewardDeviceEnded,
+  notifyDeviceLimitReached,
   notifyWhitelistRewardEnded,
 } from './notifications'
+import { deviceLimitOfferDedupeKey } from './device-limit-offers'
 
 describe('notifyUser', () => {
   beforeEach(() => {
@@ -1097,6 +1099,42 @@ describe('roulette reward ending notifications', () => {
     }))
     expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
       buttons: [{ label: '🔑 Открыть подписку', data: 'avp:subscription' }],
+    }))
+  })
+})
+
+describe('device limit reached notification', () => {
+  const expireAt = new Date('2026-12-24T12:00:00.000Z')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.TELEGRAM_BOT_TOKEN = 'telegram-token'
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: null, emailVerifiedAt: null, name: 'User', telegramId: 123n,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.notificationLog.findUnique.mockResolvedValue({ status: 'SENT' })
+    mocks.prisma.notificationLog.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    broadcastBotMock.sendBroadcastBotMessage.mockResolvedValue(true as never)
+  })
+
+  it('tells that all slots are taken and offers one more with the price and a bot button', async () => {
+    await notifyDeviceLimitReached({
+      userId: 'user-1', subscriptionId: 'sub-1', expireAt, deviceCount: 2, deviceLimit: 2, priceKopecks: 5_000,
+    })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data).toEqual(expect.objectContaining({
+      type: 'DEVICE_LIMIT_REACHED',
+      dedupeKey: `DEVICE_LIMIT_REACHED:${deviceLimitOfferDedupeKey('sub-1', expireAt)}`,
+      title: 'Заняты все устройства',
+      body: 'Занято 2 из 2 устройств. Добавить ещё одно — 50 ₽ до конца подписки.',
+      actionHref: '/dashboard#device-addon',
+      actionLabel: 'Добавить устройство',
+    }))
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      text: '<b>Заняты все устройства</b>\nЗанято 2 из 2 устройств. Добавить ещё одно — 50 ₽ до конца подписки.',
+      buttons: [{ label: '➕ Добавить устройство', data: 'avp:addev' }],
     }))
   })
 })

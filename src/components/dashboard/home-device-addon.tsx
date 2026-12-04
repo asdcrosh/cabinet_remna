@@ -68,7 +68,7 @@ export function HomeDeviceAddon({
 
   return (
     <>
-      <section className="flex flex-col gap-3 rounded-2xl border border-cyan-200 bg-cyan-50/70 px-4 py-3 dark:border-cyan-400/20 dark:bg-cyan-400/[0.06] sm:flex-row sm:items-center sm:justify-between">
+      <section id="device-addon" className="flex flex-col gap-3 rounded-2xl border border-cyan-200 bg-cyan-50/70 px-4 py-3 dark:border-cyan-400/20 dark:bg-cyan-400/[0.06] sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-cyan-500/10 text-cyan-700 dark:text-cyan-300">
             <MonitorSmartphone className="h-5 w-5" />

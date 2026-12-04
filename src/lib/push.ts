@@ -23,6 +23,7 @@ export function pushCategory(type: NotificationType): PushCategory {
     case 'SUBSCRIPTION_RESUMED':
     case 'WHITELIST_ADDON_EXPIRING':
     case 'TRAFFIC_LIMIT':
+    case 'DEVICE_LIMIT_REACHED':
       return 'subscription'
     case 'PAYMENT_SUCCESS':
     case 'PAYMENT_FAILED':
