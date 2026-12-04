@@ -129,7 +129,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           // Возврат со страницы ЮKassa: оплата прошла внутри Telegram, подтверждаем здесь же.
           if (params.get('paid') === '1') { setNotice('Проверяем оплату. Текущий статус можно посмотреть в разделе «Платежи».') }
           const requestedPromo = params.get('promo')?.trim()
-          if (requestedPlan && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
+          if (requestedPlan && params.get('deviceAddon') !== '1' && result.plans.some(item => item.id === requestedPlan && !item.isPromo)) {
             setTab('plans'); setTabHistory(['home'])
             setRequestedPlanId(requestedPlan)
             if (params.get('browserCheckout') !== '1' && (result.botCheckout || result.rublePaymentMethods?.length)) {
