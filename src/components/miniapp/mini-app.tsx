@@ -12,10 +12,11 @@ import type { SupportTicket } from '@/components/support/support-panel-model'
 import type { BonusBoxOverview } from '@/components/bonus-box/bonus-box-types'
 import { getTelegramLaunchData, loadTelegramMiniAppSdk, telegramStarsInvoiceUrl } from '@/lib/telegram-miniapp-client'
 import { miniAppDestination } from '@/lib/miniapp/destination'
+import type { DeviceAddonQuote } from '@/lib/device-addon-quote'
 import { miniAppDemo, type MiniAppOverview, type TelegramRubleMethod } from '@/lib/miniapp/model'
 import { AUTO_RENEWAL_CONSENT_VERSION } from '@/lib/auto-renewal-consent'
 import { autoRenewalTermsLine, getCheckoutActions, type CheckoutActionKind } from '@/lib/checkout-actions'
-import { parseRequestedDevices } from '@/lib/checkout-link-params'
+import { parseRequestedAddonLimit, parseRequestedDevices } from '@/lib/checkout-link-params'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 import { formatSubscriptionDaysLeft } from '@/lib/subscription-time'
 import { useTelegramBackButton } from '@/components/telegram/telegram-back-button'
@@ -70,6 +71,8 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null)
   const [requestedPlanId, setRequestedPlanId] = useState<string | null>(null)
   const [botCheckoutGrant, setBotCheckoutGrant] = useState<string | null>(null)
+  const [addonTarget, setAddonTarget] = useState<number | null>(null)
+  const [addonSheetOpen, setAddonSheetOpen] = useState(false)
   const [autoRenewal, setAutoRenewal] = useState<AutoRenewalState>(null)
   const [renewalConsent, setRenewalConsent] = useState(false)
   const [oneTimeOnly, setOneTimeOnly] = useState(false)
@@ -144,8 +147,15 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             })
             if (requestedDevices !== undefined) setSelectedLimits(previous => ({ ...previous, [requestedPlan]: requestedDevices }))
           }
-          if (params.get('paid') || requestedPlan) {
-            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew', 'devices']) params.delete(key)
+          // Ссылка «докупить устройство» (из бота): вкладка «Устройства» с карточкой, лимит из devices или первый вариант.
+          const addonLaunch = params.get('deviceAddon') === '1'
+          if (addonLaunch && result.deviceAddon) {
+            setTab('devices'); setTabHistory(['home'])
+            const requestedLimit = parseRequestedAddonLimit(params.get('devices'), result.deviceAddon.options)
+            if (requestedLimit !== undefined) setAddonTarget(requestedLimit)
+          }
+          if (params.get('paid') || requestedPlan || addonLaunch) {
+            for (const key of ['paid', 'payment', 'plan', 'promo', 'botCheckout', 'browserCheckout', 'renew', 'devices', 'deviceAddon']) params.delete(key)
             const query = params.toString()
             history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
           }
@@ -333,6 +343,20 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     }
     finally { setBusy(false) }
   }
+  async function payDeviceAddon(quote: DeviceAddonQuote, targetLimit: number, method: TelegramRubleMethod) {
+    if (demo) { setNotice('Это демонстрация. Счёт не создаётся.'); return }
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await request<{ confirmationUrl?: string }>('/api/miniapp/checkout', {
+        provider: 'YOOKASSA', purchaseType: 'DEVICE_LIMIT_ADDON', planId: quote.planId, deviceLimit: targetLimit,
+        paymentMethodType: method, idempotencyKey: crypto.randomUUID(),
+        ...(botCheckoutGrant && data?.botCheckout?.planId === quote.planId ? { botCheckoutGrant } : {}),
+      })
+      if (!result.confirmationUrl) throw new Error('Ссылка на оплату не получена')
+      window.location.href = result.confirmationUrl
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
+    finally { setBusy(false) }
+  }
   function openOffer() {
     const url = new URL('/offer', window.location.origin).toString()
     const webApp = window.Telegram?.WebApp
@@ -397,6 +421,10 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     priceKopecks: checkoutPlan.priceKopecks, deviceLimit: checkoutPlan.devices, maxDeviceLimit: checkoutPlan.maxDevices,
     extraDevicePriceKopecks: checkoutPlan.extraDevicePriceKopecks }, checkoutLimit, data?.personalDiscountPercent ?? 0).totalAmountKopecks / 100), checkoutPlan.days) : ''
   const checkoutTotalKopecks = checkoutPlan ? checkoutPlan.priceKopecks + checkoutExtraKopecks : 0
+  const addon = data?.deviceAddon ?? null
+  const addonLimit = addon ? (addon.options.some(option => option.targetLimit === addonTarget) ? addonTarget! : addon.options[0]!.targetLimit) : 0
+  const addonOption = addon?.options.find(option => option.targetLimit === addonLimit) ?? null
+  const addonMethods = addon ? methodsForPlan(addon.planId) : []
   const date = sub?.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : 'Без ограничения срока'
   const currentPlan = data?.plans.find(plan => plan.current && !plan.isPromo) ?? null
   const featuredPlan = data?.plans.find(plan => plan.id === requestedPlanId) ?? currentPlan
@@ -565,6 +593,18 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         </section>}
         {tab === 'devices' && <section><Heading title="Ваши устройства" description="Одно подключение для всех ваших экранов." />
           {demo ? <div className={styles.card}><div className={styles.device}><Smartphone /><span><b>iPhone</b><small>iOS · Rabbit Hole</small></span><Check /></div><div className={styles.device}><Smartphone /><span><b>MacBook</b><small>macOS · Rabbit Hole</small></span><Check /></div></div> : <DevicesList deviceLimit={sub?.deviceLimit} rewardDeviceLine={sub?.rewardDeviceLine} />}
+          {addon && addonOption && <div className={styles.card}>
+            <b>Нужно больше устройств?</b>
+            <div className={styles.quick}>{addon.options.map(option =>
+              <button key={option.targetLimit} type="button" aria-pressed={option.targetLimit === addonLimit}
+                style={option.targetLimit === addonLimit ? { borderColor: 'var(--app-accent)' } : undefined}
+                onClick={() => setAddonTarget(option.targetLimit)}>
+                <b>+{option.targetLimit - addon.currentLimit}</b><span>{formatDeviceCount(option.targetLimit)}</span></button>)}</div>
+            <p>Новый лимит: {addonLimit} · {rub.format(addonOption.priceKopecks / 100)} до конца подписки</p>
+            {addonMethods.length > 0
+              ? <button className={styles.primary} disabled={busy} onClick={() => setAddonSheetOpen(true)}>Добавить устройство</button>
+              : <small>Оплата временно недоступна</small>}
+          </div>}
           <button id="add-device-guide" className={styles.primary} onClick={() => navigate('connect')}>Подключить устройство<ArrowUpRight size={20} /></button></section>}
         {tab === 'connect' && <section><Heading title="Подключить VPN" description="Установите приложение, добавьте подписку и включите подключение." />
           {demo ? <div className={styles.card}><p>1. Установите VPN-клиент</p><p>2. Добавьте подписку {brandName}</p><p>3. Включите VPN в приложении</p><small>Персональная ссылка появится после входа.</small></div>
@@ -626,6 +666,21 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
               </div>
             })}
             <p className={styles.sheetSecure}>ЮKassa покажет итоговую сумму с учётом скидок.</p>
+          </section>
+        </div>}
+        {addon && addonOption && addonSheetOpen && addonMethods.length > 0 && <div className={styles.sheetBackdrop} onClick={() => setAddonSheetOpen(false)}>
+          <section className={styles.sheet} role="dialog" aria-modal="true" aria-label="Оплата устройства" onClick={event => event.stopPropagation()}>
+            <button className={styles.sheetClose} aria-label="Закрыть оплату" onClick={() => setAddonSheetOpen(false)}><X size={18} /></button>
+            <small className={styles.sheetEyebrow}>{brandName} · Заказ</small>
+            <h2>Добавить устройство</h2>
+            <p className={styles.sheetSub}>Новый лимит: {formatDeviceCount(addonLimit)} · до конца подписки</p>
+            <div className={styles.sheetTotal}><span>Итого</span><strong>{rub.format(addonOption.priceKopecks / 100)}</strong></div>
+            {addonMethods.map(method => <div key={method}>
+              <button className={styles.primary} disabled={busy} onClick={() => void payDeviceAddon(addon, addonLimit, method)}>
+                <Lock size={18} />{method === 'sbp' ? 'Оплатить через СБП' : 'Оплатить картой'}<ArrowUpRight size={18} />
+              </button>
+            </div>)}
+            <p className={styles.sheetSecure}>Платёж разовый, автопродление не включается.</p>
           </section>
         </div>}
         <nav className={styles.nav} aria-label="Разделы приложения">{tabs.map(item => <button key={item.id} aria-current={tab === item.id ? 'page' : undefined} onClick={() => navigateRoot(item.id)}><item.icon /><span>{item.label}</span></button>)}</nav>
