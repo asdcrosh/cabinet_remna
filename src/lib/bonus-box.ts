@@ -1103,6 +1103,11 @@ async function applyPrizeInTransaction(
     }
   }
 
+  // Скидка на покупку и временное устройство: поведение появится в следующих задачах, пока ничего не начисляем.
+  if (input.prize.type === 'NEXT_PURCHASE_DISCOUNT' || input.prize.type === 'DEVICE_SLOT_DAYS') {
+    return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
+  }
+
   if (!input.subscription) {
     return { promoCodeId: null, subscriptionId: null, remoteUpdate: null }
   }

@@ -661,6 +661,8 @@ model Subscription {
   lifetimeUsedBytes BigInt   @default(0)
   // Фактически оплаченный лимит. null допустим только у старых записей до синхронизации.
   deviceLimit       Int?
+  rewardDeviceSlots Int      @default(0)
+  rewardDeviceExpireAt DateTime?
   // Когда последний раз дёргали /api/subscription на нашей стороне.
   lastSyncedAt      DateTime @default(now())
 
@@ -702,6 +704,7 @@ model Subscription {
   @@index([whitelistAddonActive, whitelistAddonExpireAt])
   @@index([whitelistAddonRemainingSeconds])
   @@index([graceExpireAt])
+  @@index([rewardDeviceExpireAt])
 }
 
 enum SubscriptionAccessType {
@@ -1826,6 +1829,7 @@ model BonusBoxPrize {
   description          String?
   type                 BonusBoxPrizeType
   value                Int
+  audience             BonusBoxPrizeAudience @default(ALL)
   internalSquads       String[]          @default([])
   weight               Int               @default(1)
   rarity               BonusBoxRarity    @default(COMMON)
@@ -1983,6 +1987,7 @@ model BonusBoxOpening {
   expectedChance        Float     @default(0)
   expectedDistribution  Json?
   seasonalEventId       String?
+  audience              BonusBoxPrizeAudience?
   createdAt             DateTime  @default(now())
 
   user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2006,6 +2011,14 @@ enum BonusBoxPrizeType {
   PROMO_CODE_PERCENT
   BONUS_ATTEMPTS
   NO_PRIZE
+  NEXT_PURCHASE_DISCOUNT
+  DEVICE_SLOT_DAYS
+}
+
+enum BonusBoxPrizeAudience {
+  ALL
+  PAYING
+  NON_PAYING
 }
 
 enum BonusBoxRarity {

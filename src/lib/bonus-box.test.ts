@@ -1038,6 +1038,7 @@ function prize(
   return {
     id,
     title: id,
+    audience: 'ALL' as const,
     description: null,
     type,
     internalSquads: [],

@@ -1,4 +1,4 @@
-export type PrizeType = 'SUBSCRIPTION_DAYS' | 'TRAFFIC_GB' | 'PROMO_CODE_PERCENT' | 'BONUS_ATTEMPTS' | 'NO_PRIZE' | 'WHITELIST_DAYS'
+export type PrizeType = 'SUBSCRIPTION_DAYS' | 'TRAFFIC_GB' | 'PROMO_CODE_PERCENT' | 'BONUS_ATTEMPTS' | 'NO_PRIZE' | 'WHITELIST_DAYS' | 'NEXT_PURCHASE_DISCOUNT' | 'DEVICE_SLOT_DAYS'
 export type Rarity = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY'
 
 export type BonusBoxSettingsAdminRow = {

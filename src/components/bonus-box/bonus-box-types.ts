@@ -4,7 +4,9 @@ export type PrizeType =
   | "TRAFFIC_GB"
   | "PROMO_CODE_PERCENT"
   | "BONUS_ATTEMPTS"
-  | "NO_PRIZE";
+  | "NO_PRIZE"
+  | "NEXT_PURCHASE_DISCOUNT"
+  | "DEVICE_SLOT_DAYS";
 
 export type Rarity = "COMMON" | "RARE" | "EPIC" | "LEGENDARY";
 
