@@ -954,6 +954,16 @@ export async function notifyWhitelistAddonExpiring(input: {
 
 const KEEP_DEVICE_BUTTON = { label: '📱 Оставить устройство', data: 'avp:devices' }
 
+// Кнопка «Оставить устройство» только когда есть цена: без неё купить нечего.
+function keepDeviceAction(priceKopecks: number | null) {
+  if (priceKopecks == null) return {}
+  return {
+    actionHref: '/dashboard',
+    actionLabel: 'Оставить устройство',
+    telegramBotButtons: [KEEP_DEVICE_BUTTON],
+  }
+}
+
 // Устройство из рулетки: за 2 дня до конца. Цена — за оставшийся срок подписки, null — без предложения.
 export async function notifyRewardDeviceEnding(input: {
   userId: string
@@ -962,7 +972,8 @@ export async function notifyRewardDeviceEnding(input: {
   priceKopecks: number | null
   hasExtraDevices: boolean
 }) {
-  const title = 'Дополнительное устройство — ещё 2 дня'
+  // Без числа дней: устройство могло быть выдано меньше чем на 2 дня, точный срок — в тексте.
+  const title = 'Дополнительное устройство скоро отключится'
   const body = [
     `Устройство из рулетки работает до ${formatDate(input.rewardExpireAt)}.`,
     input.priceKopecks != null ? `Оставить его — ${formatPrice(input.priceKopecks)} до конца подписки.` : null,
@@ -974,10 +985,8 @@ export async function notifyRewardDeviceEnding(input: {
     dedupeKey: rewardDeviceEndingDedupeKey(input.subscriptionId, input.rewardExpireAt),
     title,
     body,
-    actionHref: '/dashboard',
-    actionLabel: 'Оставить устройство',
+    ...keepDeviceAction(input.priceKopecks),
     telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
-    telegramBotButtons: [KEEP_DEVICE_BUTTON],
   })
 }
 
@@ -998,10 +1007,8 @@ export async function notifyRewardDeviceEnded(input: {
     dedupeKey: `reward-device:ended:${input.subscriptionId}:${input.rewardExpireAt.toISOString()}`,
     title,
     body,
-    actionHref: '/dashboard',
-    actionLabel: 'Оставить устройство',
+    ...keepDeviceAction(input.priceKopecks),
     telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
-    telegramBotButtons: [KEEP_DEVICE_BUTTON],
   })
 }
 

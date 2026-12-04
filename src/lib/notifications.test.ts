@@ -1039,9 +1039,11 @@ describe('roulette reward ending notifications', () => {
     const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
     expect(data).toEqual(expect.objectContaining({
       dedupeKey: `BONUS_GRANTED:reward-device:ending:sub-1:${rewardExpireAt.toISOString()}`,
-      title: 'Дополнительное устройство — ещё 2 дня',
+      title: 'Дополнительное устройство скоро отключится',
       actionHref: '/dashboard',
+      actionLabel: 'Оставить устройство',
     }))
+    expect(data.title).not.toContain('2 дня')
     expect(data.body).toContain('Устройство из рулетки работает до')
     expect(data.body).toContain('Оставить его — 150 ₽ до конца подписки.')
     expect(data.body).toContain('Если не оставить, лишнее устройство отключится.')
@@ -1057,6 +1059,18 @@ describe('roulette reward ending notifications', () => {
     const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
     expect(data.body).not.toContain('Оставить его')
     expect(data.body).not.toContain('лишнее устройство')
+    expect(data.actionHref).toBeUndefined()
+    expect(data.actionLabel).toBeUndefined()
+    expect(broadcastBotMock.sendBroadcastBotMessage).not.toHaveBeenCalled()
+  })
+
+  it('drops the keep button from the ended message when there is no price', async () => {
+    await notifyRewardDeviceEnded({ userId: 'user-1', subscriptionId: 'sub-1', rewardExpireAt, priceKopecks: null })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data.body).toBe('Срок устройства из рулетки закончился.')
+    expect(data.actionHref).toBeUndefined()
+    expect(data.actionLabel).toBeUndefined()
+    expect(broadcastBotMock.sendBroadcastBotMessage).not.toHaveBeenCalled()
   })
 
   it('tells that the device is off and offers to buy it back', async () => {

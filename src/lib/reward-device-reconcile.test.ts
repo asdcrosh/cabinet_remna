@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    subscription: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    subscription: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     device: { count: vi.fn() },
     userNotification: { findMany: vi.fn() },
     notificationLog: { findMany: vi.fn() },
@@ -18,7 +18,16 @@ vi.mock('./distributed-lock', () => ({
   withDistributedLock: async (_key: string, task: () => Promise<unknown>) => ({ acquired: true, value: await task() }),
 }))
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
+const { RemnawaveError } = vi.hoisted(() => ({
+  RemnawaveError: class RemnawaveError extends Error {
+    constructor(public status: number, public body: unknown, message: string) {
+      super(message)
+    }
+  },
+}))
+
 vi.mock('./remnawave', () => ({
+  RemnawaveError,
   remnawave: mocks.remnawave,
   hasRemnawaveUserReference: (user: { remnawaveUuid?: string }) => Boolean(user.remnawaveUuid),
   remnawaveUserReference: (user: { remnawaveUuid?: string }) => ({ uuid: user.remnawaveUuid }),
@@ -60,6 +69,7 @@ describe('reconcileRewardDeviceSlots', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.subscription.findFirst.mockResolvedValue(null)
     mocks.prisma.device.count.mockResolvedValue(0)
     mocks.prisma.userNotification.findMany.mockResolvedValue([])
     mocks.prisma.notificationLog.findMany.mockResolvedValue([])
@@ -115,7 +125,20 @@ describe('reconcileRewardDeviceSlots', () => {
     expect(warnWhere.rewardDeviceExpireAt).toEqual({ gt: now, lte: hours(48) })
   })
 
-  it('sends the paid limit to Remnawave, then clears, trims and notifies on expiry', async () => {
+  it('does not warn when the reward ends together with the subscription', async () => {
+    const subEnd = hours(30)
+    setRows([
+      row({ id: 'sub-capped', expireAt: subEnd, rewardDeviceExpireAt: subEnd }),
+      row({ id: 'sub-after', expireAt: hours(20), rewardDeviceExpireAt: hours(30) }),
+    ], [])
+
+    const result = await reconcileRewardDeviceSlots({ now })
+
+    expect(result).toEqual({ warned: 0, ended: 0 })
+    expect(mocks.notifyEnding).not.toHaveBeenCalled()
+  })
+
+  it('sends the paid limit to Remnawave, then trims, clears and notifies on expiry', async () => {
     const expired = row()
     setRows([], [expired])
 
@@ -127,12 +150,17 @@ describe('reconcileRewardDeviceSlots', () => {
       where: { id: 'sub-1', rewardDeviceSlots: 1, rewardDeviceExpireAt: expired.rewardDeviceExpireAt },
       data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
     })
-    expect(mocks.remnawave.updateUser.mock.invocationCallOrder[0]!)
-      .toBeLessThan(mocks.prisma.subscription.updateMany.mock.invocationCallOrder[0]!)
     expect(mocks.trim).toHaveBeenCalledWith({ localUserId: 'user-1', deviceLimit: 3 })
     expect(mocks.notifyEnded).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-1', subscriptionId: 'sub-1', rewardExpireAt: expired.rewardDeviceExpireAt,
     }))
+    const order = [
+      mocks.remnawave.updateUser.mock.invocationCallOrder[0]!,
+      mocks.trim.mock.invocationCallOrder[0]!,
+      mocks.prisma.subscription.updateMany.mock.invocationCallOrder[0]!,
+      mocks.notifyEnded.mock.invocationCallOrder[0]!,
+    ]
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
   })
 
   it('sends the new paid limit when an add-on was bought during the reward', async () => {
@@ -158,9 +186,9 @@ describe('reconcileRewardDeviceSlots', () => {
     expect(mocks.notifyEnded).not.toHaveBeenCalled()
   })
 
-  it('still clears an ended subscription when the Remnawave reset fails', async () => {
+  it('still clears an ended subscription when the Remnawave user is gone', async () => {
     setRows([], [row({ status: 'EXPIRED', expireAt: hours(-5) })])
-    mocks.remnawave.updateUser.mockRejectedValue(new Error('404'))
+    mocks.remnawave.updateUser.mockRejectedValue(new RemnawaveError(404, null, 'not found'))
 
     await expect(reconcileRewardDeviceSlots({ now })).resolves.toEqual({ warned: 0, ended: 0 })
 
@@ -169,6 +197,51 @@ describe('reconcileRewardDeviceSlots', () => {
     }))
     expect(mocks.logError).toHaveBeenCalledWith('reward_device.inactive_reset_failed', expect.any(Error), expect.any(Object))
     expect(mocks.notifyEnded).not.toHaveBeenCalled()
+  })
+
+  it('keeps the fields of an ended subscription when the Remnawave reset fails for another reason', async () => {
+    setRows([], [row({ status: 'EXPIRED', expireAt: hours(-5) })])
+    mocks.remnawave.updateUser.mockRejectedValue(new RemnawaveError(503, null, 'rw down'))
+
+    await expect(reconcileRewardDeviceSlots({ now })).resolves.toEqual({ warned: 0, ended: 0 })
+
+    expect(mocks.prisma.subscription.updateMany).not.toHaveBeenCalled()
+    expect(mocks.logError).toHaveBeenCalledWith('reward_device.inactive_reset_failed', expect.any(Error), expect.any(Object))
+  })
+
+  it('does not overwrite Remnawave from an ended row when the user has another active subscription', async () => {
+    setRows([], [row({ status: 'EXPIRED', expireAt: hours(-5) })])
+    mocks.prisma.subscription.findFirst.mockResolvedValue({ id: 'sub-2' })
+
+    await reconcileRewardDeviceSlots({ now })
+
+    expect(mocks.prisma.subscription.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        userId: 'user-1',
+        id: { not: 'sub-1' },
+        status: { in: ['ACTIVE', 'LIMITED'] },
+        expireAt: { gt: now },
+      }),
+    }))
+    expect(mocks.remnawave.updateUser).not.toHaveBeenCalled()
+    expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
+    }))
+  })
+
+  it('clears an active row without trim or message when the Remnawave user is gone', async () => {
+    setRows([], [row()])
+    mocks.remnawave.updateUser.mockRejectedValue(new RemnawaveError(404, null, 'not found'))
+
+    const result = await reconcileRewardDeviceSlots({ now })
+
+    expect(result).toEqual({ warned: 0, ended: 0 })
+    expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
+    }))
+    expect(mocks.trim).not.toHaveBeenCalled()
+    expect(mocks.notifyEnded).not.toHaveBeenCalled()
+    expect(mocks.logError).toHaveBeenCalledWith('reward_device.remnawave_user_missing', expect.any(Error), expect.any(Object))
   })
 
   it('leaves the fields untouched and logs when Remnawave fails', async () => {
@@ -184,22 +257,22 @@ describe('reconcileRewardDeviceSlots', () => {
     expect(mocks.logError).toHaveBeenCalledWith('reward_device.expiry_failed', expect.any(Error), expect.any(Object))
   })
 
-  it('does not trim or notify when a newer grant replaced the reward', async () => {
+  it('does not notify when a newer grant replaced the reward', async () => {
     setRows([], [row()])
     mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 0 })
     const result = await reconcileRewardDeviceSlots({ now })
     expect(result).toEqual({ warned: 0, ended: 0 })
-    expect(mocks.trim).not.toHaveBeenCalled()
     expect(mocks.notifyEnded).not.toHaveBeenCalled()
   })
 
-  it('still notifies when the trim fails after the clear', async () => {
+  it('keeps the fields for a retry when the trim fails', async () => {
     setRows([], [row()])
     mocks.trim.mockRejectedValue(new Error('trim failed'))
     const result = await reconcileRewardDeviceSlots({ now })
-    expect(result.ended).toBe(1)
+    expect(result.ended).toBe(0)
     expect(mocks.logError).toHaveBeenCalledWith('reward_device.trim_failed', expect.any(Error), expect.any(Object))
-    expect(mocks.notifyEnded).toHaveBeenCalled()
+    expect(mocks.prisma.subscription.updateMany).not.toHaveBeenCalled()
+    expect(mocks.notifyEnded).not.toHaveBeenCalled()
   })
 
   it('sends the message without a price when the plan has no add-on price', async () => {

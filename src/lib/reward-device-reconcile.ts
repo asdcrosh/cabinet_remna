@@ -8,6 +8,7 @@ import { trimUserDevicesToLimit } from './hwid-device-limit'
 import { calculateDeviceLimitAddon } from './device-limit-addon'
 import { notifyRewardDeviceEnded, notifyRewardDeviceEnding } from './notifications'
 import { remnawaveDeviceLimitFor, rewardDeviceEndingDedupeKey } from './reward-device-slots'
+import { isRemnawaveUserNotFound } from './remnawave-profile-check'
 
 const WARN_AHEAD_MS = 48 * 60 * 60 * 1000
 
@@ -70,8 +71,11 @@ export async function reconcileRewardDeviceSlots(options?: { now?: Date; batchSi
     ])
     for (const record of [...inApp, ...logs]) alreadyWarned.add(record.dedupeKey)
   }
+  // Устройство, которое кончается вместе с подпиской (или позже), не предлагаем оставить:
+  // оно снимется молча вместе с подпиской.
   const warnRows = windowRows.filter((sub) => {
     const key = keyOf(sub)
+    if (!sub.rewardDeviceExpireAt || sub.rewardDeviceExpireAt.getTime() >= sub.expireAt.getTime()) return false
     return key != null && !alreadyWarned.has(key)
   }).slice(0, take)
   for (const sub of warnRows) {
@@ -125,46 +129,68 @@ export async function reconcileRewardDeviceSlots(options?: { now?: Date; batchSi
           data: { rewardDeviceSlots: 0, rewardDeviceExpireAt: null },
         })
 
-        // Подписка уже закончилась: сообщение не нужно. Оплаченный лимит возвращаем в Remnawave
-        // по возможности, иначе синхронизация примет оплаченный+1 за оплаченный. Сбой не мешает очистке.
+        // Подписка уже закончилась: сообщение не нужно. Оплаченный лимит возвращаем в Remnawave,
+        // иначе синхронизация примет оплаченный+1 за оплаченный. Если у пользователя есть другая
+        // действующая подписка, профиль Remnawave принадлежит ей: его не трогаем.
         if (!active) {
-          if (hasRemnawaveUserReference(sub.user)) {
+          const otherActive = await prisma.subscription.findFirst({
+            where: {
+              userId: sub.userId,
+              id: { not: sub.id },
+              status: { in: ['ACTIVE', 'LIMITED'] },
+              expireAt: { gt: now },
+            },
+            select: { id: true },
+          })
+          if (!otherActive && hasRemnawaveUserReference(sub.user)) {
             try {
               await remnawave.updateUser(remnawaveUserReference(sub.user), { hwidDeviceLimit: sub.deviceLimit ?? 0 })
             } catch (error) {
               logError('reward_device.inactive_reset_failed', error, { subscriptionId: sub.id, userId: sub.userId })
+              // Пользователя в Remnawave нет — повторять нечего. Иначе оставляем поля до следующего прохода.
+              if (!isRemnawaveUserNotFound(error)) return false
             }
           }
           await clear()
           return false
         }
 
+        // Порядок: Remnawave, удаление лишних устройств, очистка, сообщение. Сбой удаления
+        // оставляет поля, и следующий проход повторит всё; повторная запись того же лимита безвредна.
         const paidLimit = sub.deviceLimit ?? 0
         if (paidLimit > 0 && hasRemnawaveUserReference(sub.user)) {
-          await remnawave.updateUser(remnawaveUserReference(sub.user), {
-            hwidDeviceLimit: remnawaveDeviceLimitFor(paidLimit, sub, now),
-          })
+          try {
+            await remnawave.updateUser(remnawaveUserReference(sub.user), {
+              hwidDeviceLimit: remnawaveDeviceLimitFor(paidLimit, sub, now),
+            })
+          } catch (error) {
+            if (!isRemnawaveUserNotFound(error)) throw error
+            logError('reward_device.remnawave_user_missing', error, { subscriptionId: sub.id, userId: sub.userId })
+            await clear()
+            return false
+          }
         }
-        const cleared = await clear()
-        if (cleared.count === 0) return false
-
         if (paidLimit > 0) {
           try {
             await trimUserDevicesToLimit({ localUserId: sub.userId, deviceLimit: paidLimit })
           } catch (error) {
             logError('reward_device.trim_failed', error, { subscriptionId: sub.id, userId: sub.userId })
+            return false
           }
-          if (sub.rewardDeviceExpireAt) {
-            try {
-              await notifyRewardDeviceEnded({
-                userId: sub.userId,
-                subscriptionId: sub.id,
-                rewardExpireAt: sub.rewardDeviceExpireAt,
-                priceKopecks: addonPriceKopecks(sub, now),
-              })
-            } catch (error) {
-              logError('reward_device.notify_failed', error, { subscriptionId: sub.id, userId: sub.userId })
-            }
+        }
+        const cleared = await clear()
+        if (cleared.count === 0) return false
+
+        if (paidLimit > 0 && sub.rewardDeviceExpireAt) {
+          try {
+            await notifyRewardDeviceEnded({
+              userId: sub.userId,
+              subscriptionId: sub.id,
+              rewardExpireAt: sub.rewardDeviceExpireAt,
+              priceKopecks: addonPriceKopecks(sub, now),
+            })
+          } catch (error) {
+            logError('reward_device.notify_failed', error, { subscriptionId: sub.id, userId: sub.userId })
           }
         }
         return true

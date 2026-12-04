@@ -540,7 +540,12 @@ describe('whitelist add-on', () => {
       whitelistAddonPaymentId: null,
       whitelistAddonRewardSeconds: 7n * 86400n,
       user: { id: 'user-1', remnawaveUuid: 'rw-1' },
-      plan: { activeInternalSquads: ['base-squad'] },
+      plan: {
+        activeInternalSquads: ['base-squad'],
+        whitelistAddonEnabled: true,
+        whitelistAddonPriceKopecks: 9_900,
+        whitelistAddonInternalSquads: ['wl-squad'],
+      },
     })
 
     it('tells the user when reward-only whitelists end', async () => {
@@ -561,6 +566,21 @@ describe('whitelist add-on', () => {
       mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
 
       await reconcileExpiredWhitelistAddons()
+
+      expect(notifyMocks.notifyWhitelistRewardEnded).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the add-on is disabled', { whitelistAddonEnabled: false }],
+      ['the add-on has no price', { whitelistAddonPriceKopecks: 0 }],
+      ['the add-on has no squads', { whitelistAddonInternalSquads: [] }],
+    ])('stays silent when %s on the plan', async (_label, planPatch) => {
+      const subscription = base()
+      mocks.prisma.subscription.findMany.mockResolvedValue([{ ...subscription, plan: { ...subscription.plan, ...planPatch } }])
+      mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
+
+      await expect(reconcileExpiredWhitelistAddons()).resolves.toEqual({ checked: 1, revoked: 1, failed: 0 })
 
       expect(notifyMocks.notifyWhitelistRewardEnded).not.toHaveBeenCalled()
     })
