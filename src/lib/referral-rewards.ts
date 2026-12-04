@@ -8,6 +8,25 @@ import {
 import { isFeatureEnabled } from './feature-flags'
 import { getEffectiveReferralSettings, type ReferralSettings } from './referral-settings'
 import { grantReferralBonusBoxAttemptsForReward } from './bonus-box'
+import { logError } from './logger'
+import { notifyUser } from './notifications'
+import { pluralDays } from './welcome-trial'
+
+const SUBSCRIPTION_PATH = '/dashboard/subscription'
+
+// Единое определение «друг оплатил»: оплата проведена, не бесплатная, и цена
+// до скидок (а если её нет — сумма платежа) не ниже порога.
+export function referralQualifyingPaymentWhere(minimumPaymentKopecks: number): Prisma.PaymentWhereInput {
+  return {
+    status: 'SUCCEEDED',
+    subscriptionProvisionedAt: { not: null },
+    amountKopecks: { gt: 0 },
+    OR: [
+      { originalAmountKopecks: { gte: minimumPaymentKopecks } },
+      { originalAmountKopecks: null, amountKopecks: { gte: minimumPaymentKopecks } },
+    ],
+  }
+}
 
 const DEFAULT_REFERRAL_BONUS_DAYS = 7
 export function getReferralBonusDays() {
@@ -63,6 +82,7 @@ export async function grantReferralRewardForPayment(paymentId: string) {
       id: true,
       userId: true,
       amountKopecks: true,
+      originalAmountKopecks: true,
       status: true,
       subscriptionProvisionedAt: true,
       user: { select: { referredById: true } },
@@ -76,7 +96,7 @@ export async function grantReferralRewardForPayment(paymentId: string) {
   if (payment.amountKopecks <= 0) {
     return { granted: false as const, reason: 'free_payment' as const }
   }
-  if (payment.amountKopecks < settings.minimumPaymentKopecks) {
+  if ((payment.originalAmountKopecks ?? payment.amountKopecks) < settings.minimumPaymentKopecks) {
     return { granted: false as const, reason: 'minimum_payment_not_reached' as const }
   }
 
@@ -202,6 +222,7 @@ async function applyReferralReward(rewardId: string) {
   const referrerResult = await applyDaysReward({
     rewardId: reward.id,
     side: 'referrer',
+    userId: reward.referrerId,
     bonusDays: reward.bonusDays,
     alreadyApplied: Boolean(reward.appliedAt),
     user: reward.referrer,
@@ -209,6 +230,7 @@ async function applyReferralReward(rewardId: string) {
   const referredResult = await applyDaysReward({
     rewardId: reward.id,
     side: 'referred',
+    userId: reward.referredUserId,
     bonusDays: reward.referredBonusDays,
     alreadyApplied: Boolean(reward.referredAppliedAt),
     user: reward.referredUser,
@@ -232,6 +254,7 @@ async function applyReferralReward(rewardId: string) {
 async function applyDaysReward(input: {
   rewardId: string
   side: 'referrer' | 'referred'
+  userId: string
   bonusDays: number
   alreadyApplied: boolean
   user: {
@@ -283,11 +306,28 @@ async function applyDaysReward(input: {
         data: rewardData,
       }),
     ])
-
-    return { done: true, error: null }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'referral reward failed'
     return { done: false, error: `${input.side}: ${message}` }
+  }
+
+  if (input.side === 'referrer') await notifyReferrerAboutReward(input)
+  return { done: true, error: null }
+}
+
+async function notifyReferrerAboutReward(input: { rewardId: string; userId: string; bonusDays: number }) {
+  try {
+    await notifyUser({
+      userId: input.userId,
+      type: 'BONUS_GRANTED',
+      dedupeKey: `referral-reward:${input.rewardId}`,
+      title: `Друг оплатил подписку — вам +${pluralDays(input.bonusDays)}`,
+      body: 'Дни уже добавлены к вашей подписке.',
+      actionHref: SUBSCRIPTION_PATH,
+      actionLabel: 'Подписка',
+    })
+  } catch (error) {
+    logError('referral.reward_notify_failed', error, { rewardId: input.rewardId })
   }
 }
 

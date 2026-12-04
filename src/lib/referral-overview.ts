@@ -3,6 +3,7 @@
 import { prisma } from '@/lib/prisma'
 import { getAppUrl } from '@/lib/app-url'
 import { ensureUserReferralCode } from '@/lib/referrals'
+import { referralQualifyingPaymentWhere } from '@/lib/referral-rewards'
 import { getEffectiveReferralSettings, type ReferralSettings } from '@/lib/referral-settings'
 
 type RewardStatus = 'PENDING' | 'PROCESSING' | 'APPLIED'
@@ -20,13 +21,7 @@ export async function getReferralOverview(userId: string, page: number) {
     prisma.user.count({
       where: {
         referredById: userId,
-        payments: {
-          some: {
-            status: 'SUCCEEDED',
-            amountKopecks: { gte: Math.max(1, settings.minimumPaymentKopecks) },
-            subscriptionProvisionedAt: { not: null },
-          },
-        },
+        payments: { some: referralQualifyingPaymentWhere(settings.minimumPaymentKopecks) },
       },
     }),
     prisma.referralReward.aggregate({
@@ -51,11 +46,7 @@ export async function getReferralOverview(userId: string, page: number) {
         telegramUsername: true,
         createdAt: true,
         payments: {
-          where: {
-            status: 'SUCCEEDED',
-            amountKopecks: { gte: Math.max(1, settings.minimumPaymentKopecks) },
-            subscriptionProvisionedAt: { not: null },
-          },
+          where: referralQualifyingPaymentWhere(settings.minimumPaymentKopecks),
           orderBy: { createdAt: 'desc' },
           select: {
             id: true,
