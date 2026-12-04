@@ -70,8 +70,16 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
 vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
+const heldLocks = vi.hoisted(() => [] as string[])
 vi.mock('./distributed-lock', () => ({
-  withDistributedLock: async (_key: string, task: () => Promise<unknown>) => ({ acquired: true, value: await task() }),
+  withDistributedLock: async (key: string, task: () => Promise<unknown>) => {
+    heldLocks.push(key)
+    try {
+      return { acquired: true, value: await task() }
+    } finally {
+      heldLocks.splice(heldLocks.lastIndexOf(key), 1)
+    }
+  },
 }))
 vi.mock('./remnawave', () => ({
   remnawave: mocks.remnawave,
@@ -95,6 +103,7 @@ vi.mock('./bonus-box-engagement', () => ({
 import {
   applyBonusBoxEconomyGuard,
   getBonusBoxConfig,
+  getActiveDiscountView,
   getBonusBoxOverview,
   grantReferralBonusBoxAttemptsForReward,
   grantManualBonusBoxAttemptsBulk,
@@ -906,6 +915,38 @@ describe('roulette audience', () => {
     const overview = await getBonusBoxOverview('user-1')
 
     expect(overview.prizes.map((item) => item.id).sort()).toEqual(pool.ids)
+    expect(overview.prizes.find((item) => item.id === 'discount')?.audience).toBe('PAYING')
+    expect(overview.prizes.find((item) => item.id === 'attempts')?.audience).toBe('ALL')
+  })
+
+  describe('active discount view for billing', () => {
+    function setupDiscountUser(subs: unknown[], paid: boolean, expiresAt = new Date('2026-08-01T00:00:00.000Z')) {
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        remnawaveUuid: subs.length > 0 ? 'rw-1' : null,
+        subscriptions: subs,
+        nextPurchaseDiscountPercent: 15,
+        nextPurchaseDiscountExpiresAt: expiresAt,
+      })
+      mocks.prisma.payment.count.mockResolvedValue(paid ? 1 : 0)
+    }
+
+    it('says renewal for a paying user', async () => {
+      setupDiscountUser([subscription()], true)
+      const view = await getActiveDiscountView('user-1')
+      expect(view?.text).toBe('Скидка 15% на следующее продление до 01.08.2026')
+    })
+
+    it('says purchase for a trial user', async () => {
+      setupDiscountUser([subscription()], false)
+      const view = await getActiveDiscountView('user-1')
+      expect(view?.text).toBe('Скидка 15% на покупку до 01.08.2026')
+    })
+
+    it('ignores an expired discount', async () => {
+      setupDiscountUser([subscription()], true, new Date('2026-06-01T00:00:00.000Z'))
+      expect(await getActiveDiscountView('user-1')).toBeNull()
+    })
   })
 
   describe('temporary device prize', () => {
@@ -967,6 +1008,20 @@ describe('roulette audience', () => {
       mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 4 } })
       return openBonusBox('user-1', spin)
     }
+
+    it('writes the first device limit to Remnawave under the provisioning lock', async () => {
+      setupUser([subscription({})], true)
+      setupOpen([devicePrize()])
+      const locksDuringWrite: string[][] = []
+      mocks.remnawave.updateUser.mockImplementation(async () => {
+        locksDuringWrite.push([...heldLocks])
+        return { response: { hwidDeviceLimit: 4 } }
+      })
+
+      await openBonusBox('user-1', '00000000-0000-4000-8000-000000000127')
+
+      expect(locksDuringWrite).toEqual([['payment-provisioning:user-1']])
+    })
 
     it('grants one slot for the prize days and raises the Remnawave limit by one', async () => {
       const result = await winDevice({}, '00000000-0000-4000-8000-000000000117')

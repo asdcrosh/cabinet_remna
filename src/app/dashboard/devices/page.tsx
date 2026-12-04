@@ -6,6 +6,7 @@ import { KeyRound, MonitorSmartphone } from 'lucide-react'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import { getCurrentUser } from '@/lib/auth/cookies'
 import { prisma } from '@/lib/prisma'
+import { deviceLimitDisplay } from '@/lib/reward-device-slots'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,12 +18,22 @@ export default async function DevicesPage() {
   const subscription = await prisma.subscription.findFirst({
     where: { userId: session.uid },
     orderBy: { expireAt: 'desc' },
-    select: { deviceLimit: true, plan: { select: { deviceLimit: true, unlimitedDevices: true } } },
+    select: {
+      deviceLimit: true,
+      expireAt: true,
+      rewardDeviceSlots: true,
+      rewardDeviceExpireAt: true,
+      plan: { select: { deviceLimit: true, unlimitedDevices: true } },
+    },
   })
   // Без лимита список не мог предупредить о превышении: передаём его так же, как раздел «Подключение».
-  const deviceLimit = subscription?.plan?.unlimitedDevices
-    ? null
-    : subscription?.deviceLimit ?? subscription?.plan?.deviceLimit ?? null
+  // Устройство из рулетки входит в лимит, пока действует.
+  const devices = deviceLimitDisplay(
+    subscription?.plan?.unlimitedDevices
+      ? null
+      : subscription?.deviceLimit ?? subscription?.plan?.deviceLimit ?? null,
+    subscription
+  )
   return (
     <div className="page-stack">
       <PageHeader
@@ -62,7 +73,7 @@ export default async function DevicesPage() {
         </div>
         <Link href="/dashboard/subscription" className="btn-secondary mt-3 w-full justify-center sm:w-auto">Управлять ссылкой</Link>
       </details>
-      <DevicesList deviceLimit={deviceLimit} />
+      <DevicesList deviceLimit={devices.limit} rewardDeviceLine={devices.rewardLine} />
     </div>
   )
 }

@@ -11,3 +11,10 @@ describe('temporary device prize labels', () => {
       .toBeGreaterThan(scoreOpening({ type: 'NO_PRIZE', value: 0, rarity: 'COMMON' }))
   })
 })
+
+describe('discount prize labels', () => {
+  it('says renewal for paying prizes and purchase for non-paying ones', () => {
+    expect(prizeValueLabel({ type: 'NEXT_PURCHASE_DISCOUNT', value: 15, audience: 'PAYING' })).toBe('−15% на продление')
+    expect(prizeValueLabel({ type: 'NEXT_PURCHASE_DISCOUNT', value: 15, audience: 'NON_PAYING' })).toBe('−15% на покупку')
+  })
+})

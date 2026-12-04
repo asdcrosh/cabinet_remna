@@ -26,10 +26,13 @@ interface Device {
 
 interface DevicesListProps {
   embedded?: boolean
+  // Лимит, который действует сейчас: оплаченный плюс устройство из рулетки.
   deviceLimit?: number | null
+  // «+1 устройство из рулетки до …», когда временное устройство действует.
+  rewardDeviceLine?: string | null
 }
 
-export function DevicesList({ embedded = false, deviceLimit }: DevicesListProps = {}) {
+export function DevicesList({ embedded = false, deviceLimit, rewardDeviceLine }: DevicesListProps = {}) {
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -223,6 +226,7 @@ export function DevicesList({ embedded = false, deviceLimit }: DevicesListProps 
                 {recentDevices > 0 ? 'VPN использовался сегодня.' : 'Сегодня подключений не было.'}
               </p>
               <DeviceLimitNotice state={limitState} compact />
+              {rewardDeviceLine ? <DeviceRewardLine text={rewardDeviceLine} /> : null}
             </div>
             <button
               type="button"
@@ -301,6 +305,7 @@ export function DevicesList({ embedded = false, deviceLimit }: DevicesListProps 
                 </span>
               </div>
               {limitState.tone !== 'neutral' ? <DeviceLimitNotice state={limitState} /> : null}
+              {rewardDeviceLine ? <DeviceRewardLine text={rewardDeviceLine} /> : null}
             </div>
             <button
               type="button"
@@ -341,6 +346,10 @@ export function DevicesList({ embedded = false, deviceLimit }: DevicesListProps 
       {removeDialog}
     </>
   )
+}
+
+function DeviceRewardLine({ text }: { text: string }) {
+  return <p className="mt-1 text-xs font-medium text-violet-700 dark:text-violet-300">{text}</p>
 }
 
 function DeviceLimitNotice({ state, compact = false }: { state: DeviceLimitState; compact?: boolean }) {

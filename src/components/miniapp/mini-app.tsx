@@ -444,7 +444,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           </section>
           <div className={styles.metrics}>
             <button className={styles.metric} onClick={() => navigate('devices')}><MonitorSmartphone />
-              <span>Мои устройства</span><strong>{data.deviceCount}<i> / {sub?.deviceLimit ?? '∞'}</i></strong><small>Посмотреть и управлять</small></button>
+              <span>Мои устройства</span><strong>{data.deviceCount}<i> / {sub?.deviceLimit ?? '∞'}</i></strong><small>{sub?.rewardDeviceLine ?? 'Посмотреть и управлять'}</small></button>
             <button className={styles.metric} onClick={() => navigate('plans')}><CalendarDays />
               <span>{sub?.expiresAt ? 'Оплачено до' : 'Подписка'}</span><b>{sub?.expiresAt ? date : sub ? 'Без срока' : 'Не оформлена'}</b><small>Тарифы и продление</small></button>
           </div>
@@ -564,7 +564,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           </>}
         </section>}
         {tab === 'devices' && <section><Heading title="Ваши устройства" description="Одно подключение для всех ваших экранов." />
-          {demo ? <div className={styles.card}><div className={styles.device}><Smartphone /><span><b>iPhone</b><small>iOS · Rabbit Hole</small></span><Check /></div><div className={styles.device}><Smartphone /><span><b>MacBook</b><small>macOS · Rabbit Hole</small></span><Check /></div></div> : <DevicesList deviceLimit={sub?.deviceLimit} />}
+          {demo ? <div className={styles.card}><div className={styles.device}><Smartphone /><span><b>iPhone</b><small>iOS · Rabbit Hole</small></span><Check /></div><div className={styles.device}><Smartphone /><span><b>MacBook</b><small>macOS · Rabbit Hole</small></span><Check /></div></div> : <DevicesList deviceLimit={sub?.deviceLimit} rewardDeviceLine={sub?.rewardDeviceLine} />}
           <button id="add-device-guide" className={styles.primary} onClick={() => navigate('connect')}>Подключить устройство<ArrowUpRight size={20} /></button></section>}
         {tab === 'connect' && <section><Heading title="Подключить VPN" description="Установите приложение, добавьте подписку и включите подключение." />
           {demo ? <div className={styles.card}><p>1. Установите VPN-клиент</p><p>2. Добавьте подписку {brandName}</p><p>3. Включите VPN в приложении</p><small>Персональная ссылка появится после входа.</small></div>

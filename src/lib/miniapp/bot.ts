@@ -6,7 +6,7 @@ import { miniAppUrl } from './config'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getBotAbandonReplyScreen, getBotAdminThreadScreen, getBotAdminTicketsScreen, getBotBroadcastThemesScreen, getBotPaymentScreen, getBotPlansPromoScreen, getBotRetryScreen, getBotScreen, getBotScreenInput, getBotSupportThreadScreen, validateBotPromoCode } from './bot-screens'
-import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildStarsInvoiceScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
+import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
 import { broadcastThemeView, createBotBroadcast, extractBroadcastButton, findBroadcastTheme, parseBroadcastDraft, serializeBroadcastDraft, validateBroadcastText, type BroadcastDraft } from './broadcast-bot'
 import { channelGate, claimChannelReward } from './channel-referrals'
 import { unbindUserDevice } from '@/lib/device-unbind'
@@ -306,8 +306,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       else try {
         const spin = await openBonusBox(account.id, callbackUuid('avp-spin', callback.id))
         const input = await getBotScreenInput(callback.from.id, 'bonus')
-        html = buildSpinResultScreen(input, { prizeTitle: spin.prize.title, prizeDescription: spin.prize.description,
-          promoCode: spin.promoCode, promoCodeExpiresAt: spin.promoCodeExpiresAt, remainingAttempts: spin.remainingAttempts })
+        html = buildSpinResultScreen(input, toBotSpinResult(spin))
       } catch (e) {
         html = await getBotScreen(callback.from.id, 'bonus', e instanceof BonusBoxError ? e.message : 'Розыгрыш временно недоступен')
       }

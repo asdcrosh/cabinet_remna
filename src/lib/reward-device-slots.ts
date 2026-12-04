@@ -1,3 +1,5 @@
+import { formatDiscountDate } from './bonus-box-overview'
+
 // Временные устройства из рулетки живут отдельно от оплаченного лимита.
 // Subscription.deviceLimit — только оплаченный лимит; в Remnawave уходит
 // оплаченный лимит плюс действующие временные устройства.
@@ -26,6 +28,23 @@ export function remnawaveDeviceLimitFor(
 ): number {
   if (deviceLimit <= 0) return deviceLimit
   return deviceLimit + activeRewardDeviceSlots(sub, now)
+}
+
+// Лимит для показа пользователю: тот же, что в Remnawave, плюс строка о временном устройстве.
+// null/0 — безлимит, как и раньше.
+export function deviceLimitDisplay(
+  deviceLimit: number | null | undefined,
+  sub: RewardDeviceSlotsState | null | undefined,
+  now: Date = new Date()
+): { limit: number | null; rewardLine: string | null } {
+  if (deviceLimit == null || deviceLimit <= 0) return { limit: deviceLimit ?? null, rewardLine: null }
+  const slots = activeRewardDeviceSlots(sub, now)
+  if (slots <= 0 || !sub?.rewardDeviceExpireAt) return { limit: deviceLimit, rewardLine: null }
+  const what = slots === 1 ? '+1 устройство' : `+${slots} устройства`
+  return {
+    limit: remnawaveDeviceLimitFor(deviceLimit, sub, now),
+    rewardLine: `${what} из рулетки до ${formatDiscountDate(sub.rewardDeviceExpireAt)}`,
+  }
 }
 
 // Оплаченный лимит из лимита Remnawave: вычитаем действующие временные устройства, но не ниже 1.

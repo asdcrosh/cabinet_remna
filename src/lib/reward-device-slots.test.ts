@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activeRewardDeviceSlots,
+  deviceLimitDisplay,
   localDeviceLimitFromRemote,
   remnawaveDeviceLimitFor,
 } from './reward-device-slots'
@@ -70,5 +71,26 @@ describe('localDeviceLimitFromRemote', () => {
   it('leaves an absent or unlimited remote limit as is', () => {
     expect(localDeviceLimitFromRemote(null, active, now)).toBeNull()
     expect(localDeviceLimitFromRemote(0, active, now)).toBe(0)
+  })
+})
+
+describe('deviceLimitDisplay', () => {
+  it('adds the active reward slot and names its end date in Moscow time', () => {
+    const lateEvening = { ...active, rewardDeviceExpireAt: new Date('2026-12-08T22:30:00.000Z') }
+    expect(deviceLimitDisplay(3, lateEvening, now)).toEqual({
+      limit: 4,
+      rewardLine: '+1 устройство из рулетки до 09.12.2026',
+    })
+  })
+
+  it('shows the paid limit without a line when there is no active reward', () => {
+    expect(deviceLimitDisplay(3, expired, now)).toEqual({ limit: 3, rewardLine: null })
+    expect(deviceLimitDisplay(3, none, now)).toEqual({ limit: 3, rewardLine: null })
+    expect(deviceLimitDisplay(3, null, now)).toEqual({ limit: 3, rewardLine: null })
+  })
+
+  it('keeps unlimited devices unlimited', () => {
+    expect(deviceLimitDisplay(null, active, now)).toEqual({ limit: null, rewardLine: null })
+    expect(deviceLimitDisplay(0, active, now)).toEqual({ limit: 0, rewardLine: null })
   })
 })

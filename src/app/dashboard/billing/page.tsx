@@ -25,7 +25,7 @@ import { HomeWhitelistAddon } from '@/components/dashboard/home-whitelist-addon'
 import { HomeDeviceAddon } from '@/components/dashboard/home-device-addon'
 import { formatPrice } from '@/lib/format'
 import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
-import { buildActiveDiscountView } from '@/lib/bonus-box-overview'
+import { getActiveDiscountView } from '@/lib/bonus-box'
 
 export const dynamic = 'force-dynamic'
 const PAGE_SIZE = 20
@@ -137,11 +137,9 @@ export default async function BillingPage({
   const nextPurchasePercent = discountUser
     ? effectiveNextPurchaseDiscountPercent(discountUser)
     : 0
+  // Текст как у рулетки: «на покупку» для пользователя без оплаченной подписки.
   const nextPurchaseDiscountText = discountUser && nextPurchasePercent > 0
-    ? buildActiveDiscountView(
-        { percent: nextPurchasePercent, expiresAt: discountUser.nextPurchaseDiscountExpiresAt },
-        'PAYING'
-      ).text
+    ? (await getActiveDiscountView(session.uid))?.text ?? null
     : null
 
   const v2 = features.newDesign

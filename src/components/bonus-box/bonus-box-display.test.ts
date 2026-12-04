@@ -13,3 +13,14 @@ describe('temporary device prize display', () => {
     expect(prizeRequiresSubscription(devicePrize)).toBe(true)
   })
 })
+
+describe('discount prize display', () => {
+  it('says renewal for paying users and purchase for non-paying', () => {
+    expect(prizeLabel({ type: 'NEXT_PURCHASE_DISCOUNT', value: 15, audience: 'PAYING' } as BonusBoxPrizeView))
+      .toBe('−15% на продление')
+    expect(prizeLabel({ type: 'NEXT_PURCHASE_DISCOUNT', value: 15, audience: 'ALL' } as BonusBoxPrizeView))
+      .toBe('−15% на продление')
+    expect(prizeLabel({ type: 'NEXT_PURCHASE_DISCOUNT', value: 15, audience: 'NON_PAYING' } as BonusBoxPrizeView))
+      .toBe('−15% на покупку')
+  })
+})

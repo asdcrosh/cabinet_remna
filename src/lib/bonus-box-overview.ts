@@ -70,13 +70,15 @@ export function scoreOpening(prize: Pick<BonusBoxPrize, 'rarity' | 'type' | 'val
   return rarityRank(prize.rarity) * 100_000 + typeScore
 }
 
-export function prizeValueLabel(prize: Pick<BonusBoxPrize, 'type' | 'value'>) {
+export function prizeValueLabel(prize: Pick<BonusBoxPrize, 'type' | 'value'> & { audience?: BonusBoxPrize['audience'] }) {
   if (prize.type === 'WHITELIST_DAYS') return `Белые списки · +${prize.value} дн.`
   if (prize.type === 'SUBSCRIPTION_DAYS') return `+${prize.value} дн.`
   if (prize.type === 'TRAFFIC_GB') return `+${prize.value} ГБ`
   if (prize.type === 'BONUS_ATTEMPTS') return `+${prize.value} открытий`
   if (prize.type === 'PROMO_CODE_PERCENT') return `-${prize.value}%`
-  if (prize.type === 'NEXT_PURCHASE_DISCOUNT') return `−${prize.value}% на продление`
+  if (prize.type === 'NEXT_PURCHASE_DISCOUNT') {
+    return `−${prize.value}% на ${prize.audience === 'NON_PAYING' ? 'покупку' : 'продление'}`
+  }
   if (prize.type === 'DEVICE_SLOT_DAYS') return `+1 устройство на ${prize.value} дн.`
   return 'Без начисления'
 }

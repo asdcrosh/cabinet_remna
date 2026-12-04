@@ -8,6 +8,7 @@ import type { MiniAppOverview } from './model'
 import { AuthError } from '@/lib/auth/guard'
 import { starsEnabled, starsRateKopecks } from './stars'
 import { isAdminRole } from '@/lib/auth/roles'
+import { deviceLimitDisplay } from '@/lib/reward-device-slots'
 
 export async function getMiniAppOverview(userId: string): Promise<MiniAppOverview> {
   const [user, features, catalog] = await Promise.all([
@@ -30,11 +31,16 @@ export async function getMiniAppOverview(userId: string): Promise<MiniAppOvervie
     remoteDaysLeft: remote?.daysLeft, graceExpireAt: local?.graceExpireAt,
     unlimitedDuration: local?.plan?.unlimitedDuration, pendingSync: local?.pendingSync, remoteUnavailable: Boolean(warning),
   }) : null
+  // Лимит устройств как в Remnawave: оплаченный плюс действующее устройство из рулетки.
+  const devices = deviceLimitDisplay(
+    local?.plan?.unlimitedDevices ? null : local?.deviceLimit ?? local?.plan?.deviceLimit ?? null,
+    local,
+  )
   return {
     name: user.name?.split(' ')[0] || user.telegramUsername || 'друг',
     subscription: presentation ? { title: presentation.title, description: presentation.description,
       usable: presentation.usable, daysLeft: presentation.daysLeft, expiresAt: presentation.expireAt?.toISOString() ?? null,
-      planName: local?.plan?.name || getBrandName(), deviceLimit: local?.plan?.unlimitedDevices ? null : local?.deviceLimit ?? local?.plan?.deviceLimit ?? null,
+      planName: local?.plan?.name || getBrandName(), deviceLimit: devices.limit, rewardDeviceLine: devices.rewardLine,
       pending: Boolean(local?.pendingSync) } : null,
     deviceCount: user._count.devices, support: features.support, referrals: features.referrals,
     // Раздел «Управление» открывает статистику и панель только для ADMIN/SUPER_ADMIN, как requireAdmin.

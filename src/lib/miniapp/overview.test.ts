@@ -56,4 +56,21 @@ describe('Mini App overview admin flag', () => {
     mocks.findUnique.mockResolvedValue(account('USER'))
     expect((await getMiniAppOverview('user-1')).personalDiscountPercent).toBe(0)
   })
+
+  it('counts the roulette device in the limit and names its end date', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-04T12:00:00.000Z'))
+    try {
+      mocks.findUnique.mockResolvedValue({ ...account('USER'), subscriptions: [{
+        status: 'ACTIVE', expireAt: new Date('2026-12-30T00:00:00.000Z'), graceExpireAt: null, pendingSync: false,
+        deviceLimit: 3, rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date('2026-12-08T12:00:00.000Z'),
+        plan: { name: 'VPN', unlimitedDevices: false, deviceLimit: 3, unlimitedDuration: false },
+      }] })
+      const overview = await getMiniAppOverview('user-1')
+      expect(overview.subscription?.deviceLimit).toBe(4)
+      expect(overview.subscription?.rewardDeviceLine).toBe('+1 устройство из рулетки до 08.12.2026')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

@@ -19,6 +19,7 @@ export type BonusBoxPrizeView = {
   weight: number;
   rarity: Rarity;
   chance: number;
+  audience?: "ALL" | "PAYING" | "NON_PAYING";
 };
 
 export type ActiveDiscountView = {

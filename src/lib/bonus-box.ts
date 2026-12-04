@@ -98,6 +98,8 @@ export type BonusBoxPublicPrize = {
   weight: number
   rarity: 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY'
   chance: number
+  // В старых снимках открытий аудитории нет.
+  audience?: BonusBoxPrize['audience']
 }
 
 export type BonusBoxOpeningResult = {
@@ -233,6 +235,12 @@ async function replayOpeningResult(
         ? await readActiveDiscount(prisma, userId, new Date(), opening.audience)
         : null,
   }
+}
+
+// Действующая скидка из рулетки с текстом по аудитории пользователя («продление» или «покупку»).
+export async function getActiveDiscountView(userId: string, now: Date = new Date()) {
+  const { audience } = await loadBonusBoxPrizeContext(prisma, userId, now)
+  return readActiveDiscount(prisma, userId, now, audience)
 }
 
 // Фактическая скидка пользователя: может быть больше выигранной, просроченная не показывается.
@@ -1747,6 +1755,7 @@ function publicPrizeFromPrize(prize: BonusBoxPrize, chance: number): BonusBoxPub
     weight: prize.weight,
     rarity: prize.rarity,
     chance,
+    audience: prize.audience,
   }
 }
 
