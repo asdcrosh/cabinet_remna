@@ -1,5 +1,6 @@
 import { escapeTelegramHtml as escape } from '@/lib/telegram-format'
 import type { MiniAppOverview } from './model'
+import type { ReferralInvite } from '@/lib/referral-invite'
 import { formatPrice } from '@/lib/format'
 import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
@@ -20,6 +21,7 @@ export type RichScreenInput = {
   appUrl: string
   bannerUrl?: string
   brandName?: string
+  invite?: ReferralInvite | null
   referral?: { url: string; condition: string; invited: number; claimed: number; channelUrl: string | null; eligible: boolean; ownClaimed: boolean }
   devices?: BotDevice[]
   tickets?: BotTicket[]
@@ -203,10 +205,17 @@ export function buildRichScreen(input: RichScreenInput) {
     }
     case 'referrals': {
       const r = input.referral
-      parts.push('<h4>🤝 Бонус за друга</h4>', `<p>${escape(r?.condition || 'Программа бонусов за вступление в канал готовится.')}</p>`)
+      const inv = input.invite
+      if (inv) {
+        parts.push('<h4>🤝 Пригласите друга — получите месяц</h4>', `<p>${escape(inv.condition)}</p>`,
+          table([['👥 Приглашено', String(inv.invited)], ['💳 Оплатили', String(inv.paid)], ['🎁 Начислено дней', String(inv.bonusDays)]]),
+          row(urlBtn('📤 Поделиться', inv.shareUrl), copyBtn('📋 Скопировать ссылку', inv.url)))
+      }
+      if (!inv) parts.push('<h4>🤝 Бонус за друга</h4>', `<p>${escape(r?.condition || 'Программа бонусов за вступление в канал готовится.')}</p>`)
       if (r) {
-        parts.push(table([['👥 Приглашено', String(r.invited)], ['🎁 Бонусов подтверждено', String(r.claimed)]]),
-          row(copyBtn('📋 Скопировать ссылку', r.url)))
+        if (inv) parts.push('<h4>📢 Бонус за вступление в канал</h4>', `<p>${escape(r.condition)}</p>`)
+        parts.push(table([['👥 Приглашено', String(r.invited)], ['🎁 Бонусов подтверждено', String(r.claimed)]]))
+        if (!inv) parts.push(row(copyBtn('📋 Скопировать ссылку', r.url)))
         if (r.channelUrl) parts.push(row(urlBtn('📢 Вступить в канал', r.channelUrl)))
         if (r.eligible && !r.ownClaimed) parts.push(row(cb('✅ Я вступил, проверить', 'claim', 'success')))
         if (r.ownClaimed) parts.push('<p>Бонус подтверждён. Начисление выполняется через общую очередь кабинета.</p>')

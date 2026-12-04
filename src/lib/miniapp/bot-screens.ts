@@ -9,6 +9,7 @@ import { miniAppBannerUrl, miniAppUrl } from './config'
 import { botSupportAttachmentUrl } from './attachment-sign'
 import { channelCampaign } from './channel-referrals'
 import { ensureUserReferralCode } from '@/lib/referrals'
+import { getReferralInvite } from '@/lib/referral-invite'
 import { syncLocalDevicesFromRemnawave } from '@/lib/remnawave-device-sync'
 import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from '@/lib/remnawave'
 import { createBotCheckoutGrant, telegramRubleMethods } from './ruble-payments'
@@ -59,6 +60,7 @@ export async function getBotScreenInput(telegramId: number, screen: BotScreen, n
     }
     if (screen === 'referrals' && input.overview.referrals) {
       const campaign = channelCampaign()
+      input.invite = await getReferralInvite(user.id)
       const code = await ensureUserReferralCode(user.id)
       const [invited, claimed, own] = await Promise.all([
         prisma.telegramChannelReferral.count({ where: { referrerId: user.id } }),

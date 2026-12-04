@@ -59,6 +59,19 @@ describe('Telegram Mini App boundaries', () => {
     expect(html).not.toContain('subscriptionUrl')
     expect(html).toContain('avp:dev:dev-1')
   })
+  it('referrals screen offers share and copy buttons, then the channel block', () => {
+    const invite = { url: 'https://t.me/bot?start=ref_ABC123', shareUrl: 'https://t.me/share/url?url=x&text=y', condition: 'Условие.', invited: 3, paid: 1, bonusDays: 30 }
+    const html = buildRichScreen({ screen: 'referrals', overview: miniAppDemo, appUrl: 'https://cabinet.example.test/miniapp', invite,
+      referral: { url: invite.url, condition: 'Канал.', invited: 0, claimed: 0, channelUrl: 'https://t.me/chan', eligible: false, ownClaimed: false } })
+    expect(html).toContain('🤝 Пригласите друга — получите месяц')
+    expect(html).toContain('type="url"')
+    expect(html).toContain('url="https://t.me/share/url?url=x&amp;text=y"')
+    expect(html).toContain('📤 Поделиться')
+    expect(html).toContain('type="copy_text" text="https://t.me/bot?start=ref_ABC123"')
+    expect(html).toContain('Приглашено')
+    expect(html).toContain('Начислено дней')
+    expect(html.indexOf('Начислено дней')).toBeLessThan(html.indexOf('📢 Вступить в канал'))
+  })
   it('shows Cabinet tariff terms with Stars checkout when enabled', () => {
     const overview = { ...miniAppDemo, plans: [{ ...miniAppDemo.plans[0]!, isPlanSwitch: true,
       current: false, trafficLimitGb: 100 }] }
