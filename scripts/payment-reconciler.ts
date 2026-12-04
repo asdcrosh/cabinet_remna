@@ -23,6 +23,7 @@ import {
   reconcileExpiredWhitelistAddons,
   reconcileUnavailableSubscriptionWhitelistAddons,
 } from '../src/lib/whitelist-addon'
+import { reconcileRewardDeviceSlots } from '../src/lib/reward-device-reconcile'
 import { reconcileWhitelistAddonExpiryNotifications } from '../src/lib/whitelist-addon-expiry-notifications'
 import { checkReleaseNotifications } from '../src/lib/release-notifications'
 import { reconcileSubscriptionGracePeriods } from '../src/lib/subscription-grace'
@@ -132,6 +133,14 @@ async function runOnce() {
   )
   if (expiredWhitelistAddons.checked > 0) {
     logInfo('whitelist_addon.expiry_batch_finished', expiredWhitelistAddons)
+  }
+  const rewardDevices = await runTask(
+    'reward_device_slots.batch_failed',
+    () => reconcileRewardDeviceSlots({ batchSize: notificationBatchSize }),
+    { warned: 0, ended: 0 }
+  )
+  if (rewardDevices.warned > 0 || rewardDevices.ended > 0) {
+    logInfo('reward_device_slots.batch_finished', rewardDevices)
   }
   const autoRenewals = await runTask(
     'auto_renewal.batch_failed',

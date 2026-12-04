@@ -515,6 +515,23 @@ export async function reconcileExpiredWhitelistAddons(options?: {
               metadata: { subscriptionId: subscription.id },
             },
           })
+          // Белые списки только из рулетки (без оплаты): предлагаем подключить снова.
+          // Сбой отправки не влияет на окончание.
+          if (!subscription.whitelistAddonPaymentId && subscription.whitelistAddonRewardSeconds > 0n) {
+            try {
+              const { notifyWhitelistRewardEnded } = await import('./notifications')
+              await notifyWhitelistRewardEnded({
+                userId: subscription.userId,
+                subscriptionId: subscription.id,
+                expireAt: subscription.whitelistAddonExpireAt,
+              })
+            } catch (error) {
+              logError('whitelist_addon.reward_ended_notify_failed', error, {
+                subscriptionId: subscription.id,
+                userId: subscription.userId,
+              })
+            }
+          }
         }
       })
       if (!locked.acquired) continue

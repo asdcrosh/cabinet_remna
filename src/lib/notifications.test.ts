@@ -62,6 +62,9 @@ import {
   notifyUser,
   notifyWhitelistAddonExpiring,
   notifyAbandonedCheckoutReminder,
+  notifyRewardDeviceEnding,
+  notifyRewardDeviceEnded,
+  notifyWhitelistRewardEnded,
 } from './notifications'
 
 describe('notifyUser', () => {
@@ -1010,5 +1013,76 @@ describe('notifyPaymentCanceled', () => {
     expect(sideEffectMocks.recordPaymentEvent).toHaveBeenCalledWith(
       expect.objectContaining({ dedupeKey: 'notification-payment-canceled' })
     )
+  })
+})
+
+describe('roulette reward ending notifications', () => {
+  const rewardExpireAt = new Date('2026-12-08T12:00:00.000Z')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.TELEGRAM_BOT_TOKEN = 'telegram-token'
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: null, emailVerifiedAt: null, name: 'User', telegramId: 123n,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.notificationLog.findUnique.mockResolvedValue({ status: 'SENT' })
+    mocks.prisma.notificationLog.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    broadcastBotMock.sendBroadcastBotMessage.mockResolvedValue(true as never)
+  })
+
+  it('warns two days ahead with the price, the extra-device line and a keep button', async () => {
+    await notifyRewardDeviceEnding({
+      userId: 'user-1', subscriptionId: 'sub-1', rewardExpireAt, priceKopecks: 15_000, hasExtraDevices: true,
+    })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data).toEqual(expect.objectContaining({
+      dedupeKey: `BONUS_GRANTED:reward-device:ending:sub-1:${rewardExpireAt.toISOString()}`,
+      title: 'Дополнительное устройство — ещё 2 дня',
+      actionHref: '/dashboard',
+    }))
+    expect(data.body).toContain('Устройство из рулетки работает до')
+    expect(data.body).toContain('Оставить его — 150 ₽ до конца подписки.')
+    expect(data.body).toContain('Если не оставить, лишнее устройство отключится.')
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: [{ label: '📱 Оставить устройство', data: 'avp:devices' }],
+    }))
+  })
+
+  it('omits the price and extra-device sentences when they do not apply', async () => {
+    await notifyRewardDeviceEnding({
+      userId: 'user-1', subscriptionId: 'sub-1', rewardExpireAt, priceKopecks: null, hasExtraDevices: false,
+    })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data.body).not.toContain('Оставить его')
+    expect(data.body).not.toContain('лишнее устройство')
+  })
+
+  it('tells that the device is off and offers to buy it back', async () => {
+    await notifyRewardDeviceEnded({ userId: 'user-1', subscriptionId: 'sub-1', rewardExpireAt, priceKopecks: 15_000 })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data).toEqual(expect.objectContaining({
+      dedupeKey: `BONUS_GRANTED:reward-device:ended:sub-1:${rewardExpireAt.toISOString()}`,
+      title: 'Дополнительное устройство отключено',
+      body: 'Срок устройства из рулетки закончился. Вернуть его можно за 150 ₽ до конца подписки.',
+    }))
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: [{ label: '📱 Оставить устройство', data: 'avp:devices' }],
+    }))
+  })
+
+  it('tells that roulette whitelists ended and links to the subscription', async () => {
+    await notifyWhitelistRewardEnded({ userId: 'user-1', subscriptionId: 'sub-1', expireAt: rewardExpireAt })
+    const data = mocks.prisma.userNotification.createMany.mock.calls[0]![0].data
+    expect(data).toEqual(expect.objectContaining({
+      dedupeKey: `BONUS_GRANTED:whitelist-reward:ended:sub-1:${rewardExpireAt.toISOString()}`,
+      title: 'Белые списки закончились',
+      body: 'Подключить их снова можно в подписке.',
+      actionHref: '/dashboard?whitelistAddon=renew',
+    }))
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: [{ label: '🔑 Открыть подписку', data: 'avp:subscription' }],
+    }))
   })
 })

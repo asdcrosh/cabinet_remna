@@ -14,6 +14,8 @@ import {
   buildAdminPaymentTelegramText,
   buildAdminWhitelistAddonTelegramText,
 } from './admin-telegram-notifications'
+import { formatPrice } from './format'
+import { escapeTelegramHtml } from './telegram-format'
 import { paymentProviderLabel } from './payment-provider-label'
 import { readWhitelistAddonSnapshot } from './whitelist-addon'
 import { isWhitelistAddonPaused } from './whitelist-addon-policy'
@@ -946,6 +948,79 @@ export async function notifyWhitelistAddonExpiring(input: {
     telegramActionUrl: `${getAppUrl()}${actionHref}`,
     telegramActionLabel: 'Продлить БС',
     telegramActionOpenInTelegram: true,
+  })
+}
+
+const KEEP_DEVICE_BUTTON = { label: '📱 Оставить устройство', data: 'avp:devices' }
+
+// Устройство из рулетки: за 2 дня до конца. Цена — за оставшийся срок подписки, null — без предложения.
+export async function notifyRewardDeviceEnding(input: {
+  userId: string
+  subscriptionId: string
+  rewardExpireAt: Date
+  priceKopecks: number | null
+  hasExtraDevices: boolean
+}) {
+  const title = 'Дополнительное устройство — ещё 2 дня'
+  const body = [
+    `Устройство из рулетки работает до ${formatDate(input.rewardExpireAt)}.`,
+    input.priceKopecks != null ? `Оставить его — ${formatPrice(input.priceKopecks)} до конца подписки.` : null,
+    input.hasExtraDevices ? 'Если не оставить, лишнее устройство отключится.' : null,
+  ].filter(Boolean).join(' ')
+  await notifyUser({
+    userId: input.userId,
+    type: 'BONUS_GRANTED',
+    dedupeKey: `reward-device:ending:${input.subscriptionId}:${input.rewardExpireAt.toISOString()}`,
+    title,
+    body,
+    actionHref: '/dashboard',
+    actionLabel: 'Оставить устройство',
+    telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
+    telegramBotButtons: [KEEP_DEVICE_BUTTON],
+  })
+}
+
+export async function notifyRewardDeviceEnded(input: {
+  userId: string
+  subscriptionId: string
+  rewardExpireAt: Date
+  priceKopecks: number | null
+}) {
+  const title = 'Дополнительное устройство отключено'
+  const body = [
+    'Срок устройства из рулетки закончился.',
+    input.priceKopecks != null ? `Вернуть его можно за ${formatPrice(input.priceKopecks)} до конца подписки.` : null,
+  ].filter(Boolean).join(' ')
+  await notifyUser({
+    userId: input.userId,
+    type: 'BONUS_GRANTED',
+    dedupeKey: `reward-device:ended:${input.subscriptionId}:${input.rewardExpireAt.toISOString()}`,
+    title,
+    body,
+    actionHref: '/dashboard',
+    actionLabel: 'Оставить устройство',
+    telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
+    telegramBotButtons: [KEEP_DEVICE_BUTTON],
+  })
+}
+
+export async function notifyWhitelistRewardEnded(input: {
+  userId: string
+  subscriptionId: string
+  expireAt: Date
+}) {
+  const title = 'Белые списки закончились'
+  const body = 'Подключить их снова можно в подписке.'
+  await notifyUser({
+    userId: input.userId,
+    type: 'BONUS_GRANTED',
+    dedupeKey: `whitelist-reward:ended:${input.subscriptionId}:${input.expireAt.toISOString()}`,
+    title,
+    body,
+    actionHref: '/dashboard?whitelistAddon=renew',
+    actionLabel: 'Открыть подписку',
+    telegramText: [`<b>${escapeTelegramHtml(title)}</b>`, escapeTelegramHtml(body)].join('\n'),
+    telegramBotButtons: [{ label: '🔑 Открыть подписку', data: 'avp:subscription' }],
   })
 }
 
