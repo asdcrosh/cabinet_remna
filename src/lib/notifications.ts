@@ -15,6 +15,7 @@ import {
   buildAdminWhitelistAddonTelegramText,
 } from './admin-telegram-notifications'
 import { formatPrice } from './format'
+import { rewardDeviceEndingDedupeKey } from './reward-device-slots'
 import { escapeTelegramHtml } from './telegram-format'
 import { paymentProviderLabel } from './payment-provider-label'
 import { readWhitelistAddonSnapshot } from './whitelist-addon'
@@ -970,7 +971,7 @@ export async function notifyRewardDeviceEnding(input: {
   await notifyUser({
     userId: input.userId,
     type: 'BONUS_GRANTED',
-    dedupeKey: `reward-device:ending:${input.subscriptionId}:${input.rewardExpireAt.toISOString()}`,
+    dedupeKey: rewardDeviceEndingDedupeKey(input.subscriptionId, input.rewardExpireAt),
     title,
     body,
     actionHref: '/dashboard',

@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     subscription: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     device: { count: vi.fn() },
+    userNotification: { findMany: vi.fn() },
+    notificationLog: { findMany: vi.fn() },
   },
   remnawave: { updateUser: vi.fn() },
   trim: vi.fn(),
@@ -59,6 +61,8 @@ describe('reconcileRewardDeviceSlots', () => {
     vi.resetAllMocks()
     mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
     mocks.prisma.device.count.mockResolvedValue(0)
+    mocks.prisma.userNotification.findMany.mockResolvedValue([])
+    mocks.prisma.notificationLog.findMany.mockResolvedValue([])
     mocks.remnawave.updateUser.mockResolvedValue({})
     mocks.trim.mockResolvedValue({ total: 0, removed: 0 })
   })
@@ -76,6 +80,24 @@ describe('reconcileRewardDeviceSlots', () => {
       priceKopecks: expect.any(Number),
     }))
     expect(mocks.notifyEnding.mock.calls[0]![0].priceKopecks).toBeGreaterThan(0)
+  })
+
+  it('skips rows already warned for this expiry and moves on to the next ones', async () => {
+    const warnedAt = hours(30)
+    const freshAt = hours(40)
+    setRows([
+      row({ id: 'sub-warned', userId: 'user-w', rewardDeviceExpireAt: warnedAt }),
+      row({ id: 'sub-fresh', userId: 'user-f', rewardDeviceExpireAt: freshAt }),
+    ], [])
+    mocks.prisma.userNotification.findMany.mockResolvedValue([
+      { userId: 'user-w', dedupeKey: `BONUS_GRANTED:reward-device:ending:sub-warned:${warnedAt.toISOString()}` },
+    ])
+
+    const result = await reconcileRewardDeviceSlots({ now, batchSize: 1 })
+
+    expect(result).toEqual({ warned: 1, ended: 0 })
+    expect(mocks.notifyEnding).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyEnding).toHaveBeenCalledWith(expect.objectContaining({ subscriptionId: 'sub-fresh' }))
   })
 
   it('does not flag extra devices when the user is within the paid limit', async () => {

@@ -7,7 +7,7 @@ import { logError } from './logger'
 import { trimUserDevicesToLimit } from './hwid-device-limit'
 import { calculateDeviceLimitAddon } from './device-limit-addon'
 import { notifyRewardDeviceEnded, notifyRewardDeviceEnding } from './notifications'
-import { remnawaveDeviceLimitFor } from './reward-device-slots'
+import { remnawaveDeviceLimitFor, rewardDeviceEndingDedupeKey } from './reward-device-slots'
 
 const WARN_AHEAD_MS = 48 * 60 * 60 * 1000
 
@@ -47,7 +47,9 @@ export async function reconcileRewardDeviceSlots(options?: { now?: Date; batchSi
   let warned = 0
   let ended = 0
 
-  const warnRows = await prisma.subscription.findMany({
+  // Окно 48 часов небольшое, поэтому берём все строки и отбрасываем уже предупреждённых
+  // (по записи уведомления с тем же ключом), а лимит партии применяем к оставшимся.
+  const windowRows = await prisma.subscription.findMany({
     where: {
       rewardDeviceSlots: { gt: 0 },
       rewardDeviceExpireAt: { gt: now, lte: new Date(now.getTime() + WARN_AHEAD_MS) },
@@ -55,9 +57,23 @@ export async function reconcileRewardDeviceSlots(options?: { now?: Date; batchSi
       expireAt: { gt: now },
     },
     orderBy: { rewardDeviceExpireAt: 'asc' },
-    take,
     include: { plan: planSelect },
   })
+  const keyOf = (sub: { id: string; rewardDeviceExpireAt: Date | null }) =>
+    sub.rewardDeviceExpireAt ? `BONUS_GRANTED:${rewardDeviceEndingDedupeKey(sub.id, sub.rewardDeviceExpireAt)}` : null
+  const keys = windowRows.map(keyOf).filter((key): key is string => key != null)
+  const alreadyWarned = new Set<string>()
+  if (keys.length > 0) {
+    const [inApp, logs] = await Promise.all([
+      prisma.userNotification.findMany({ where: { dedupeKey: { in: keys } }, select: { dedupeKey: true } }),
+      prisma.notificationLog.findMany({ where: { dedupeKey: { in: keys } }, select: { dedupeKey: true } }),
+    ])
+    for (const record of [...inApp, ...logs]) alreadyWarned.add(record.dedupeKey)
+  }
+  const warnRows = windowRows.filter((sub) => {
+    const key = keyOf(sub)
+    return key != null && !alreadyWarned.has(key)
+  }).slice(0, take)
   for (const sub of warnRows) {
     try {
       if (!sub.rewardDeviceExpireAt || !sub.deviceLimit || sub.deviceLimit <= 0) continue

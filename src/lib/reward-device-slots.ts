@@ -39,3 +39,8 @@ export function localDeviceLimitFromRemote(
   if (slots <= 0 || remoteLimit <= slots) return remoteLimit
   return remoteLimit - slots
 }
+
+// Ключ уведомления «ещё 2 дня»: по нему же воркер отличает уже предупреждённых.
+export function rewardDeviceEndingDedupeKey(subscriptionId: string, rewardExpireAt: Date): string {
+  return `reward-device:ending:${subscriptionId}:${rewardExpireAt.toISOString()}`
+}
