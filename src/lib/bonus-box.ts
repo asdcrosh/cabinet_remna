@@ -20,6 +20,7 @@ import {
   runBonusBoxLifecycleNotifications,
 } from './bonus-box-engagement'
 import { notifyUser } from './notifications'
+import { bonusBoxAudienceFor, prizeMatchesAudience, type BonusBoxAudience } from './bonus-box-audience'
 import { getEffectiveReferralSettings } from './referral-settings'
 import { withDistributedLock } from './distributed-lock'
 import { buildWhitelistRewardGrant } from './whitelist-addon-rewards'
@@ -348,7 +349,7 @@ export async function getBonusBoxOverview(userId: string) {
 
   const now = new Date()
   const config = await getBonusBoxRuntimeConfig()
-  const [attempts, prizeRows, openings, activePromoRewards, bestRecentOpening, vpnAccess, activeEvents, promoMerge] = await Promise.all([
+  const [attempts, prizeRows, openings, activePromoRewards, bestRecentOpening, activeEvents, promoMerge] = await Promise.all([
     prisma.bonusBoxAttempt.findMany({
       where: {
         userId,
@@ -367,22 +368,6 @@ export async function getBonusBoxOverview(userId: string) {
     }),
     getActivePromoRewards(userId, config.activePromoRewardsLimit, now),
     config.showBestRecentOpening ? getBestRecentOpening(now) : Promise.resolve(null),
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        remnawaveId: true,
-        remnawaveUuid: true,
-        remnawaveUsername: true,
-        subscriptions: {
-          where: {
-            status: { in: ['ACTIVE', 'LIMITED'] },
-            expireAt: { gt: now },
-          },
-          select: { id: true, trafficLimitBytes: true },
-          take: 1,
-        },
-      },
-    }),
     prisma.bonusBoxEvent.findMany({
       where: {
         isActive: true,
@@ -393,20 +378,13 @@ export async function getBonusBoxOverview(userId: string) {
     }),
     getPromoMergeOverview(userId, promoMergeSettingsFrom(config), now),
   ])
-  const hasActiveSubscription = Boolean(
-    vpnAccess && hasRemnawaveUserReference(vpnAccess) && vpnAccess.subscriptions.length > 0
-  )
-  const subscription = vpnAccess?.subscriptions[0]
+  const prizeContext = await loadBonusBoxPrizeContext(prisma, userId, now)
+  const hasActiveSubscription = prizeContext.hasActiveSubscription
   const eventPrizeIds = new Set(activeEvents.flatMap((event) => event.prizeIds))
   const eligiblePrizeRows = applyActiveEventWeights(
     prizeRows
       .filter((prize) => !prize.eventOnly || eventPrizeIds.has(prize.id))
-      .filter((prize) =>
-        isPrizeApplicable(prize, {
-          hasActiveSubscription,
-          trafficLimitBytes: subscription?.trafficLimitBytes ?? null,
-        })
-      ),
+      .filter((prize) => isPrizeApplicable(prize, prizeContext)),
     activeEvents
   )
   const prizes = publicPrizesWithChances(eligiblePrizeRows, eligiblePrizeRows)
@@ -777,12 +755,11 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
         },
       })
       const subscription = user?.subscriptions[0]
-      const hasActiveSubscription = Boolean(
-        user && subscription && hasRemnawaveUserReference(user)
-      )
       if (!user) {
         throw new BonusBoxError('Пользователь не найден', 404, 'USER_NOT_FOUND')
       }
+      const prizeContext = await loadBonusBoxPrizeContext(tx, userId, now)
+      const hasActiveSubscription = prizeContext.hasActiveSubscription
 
       const attempt = await tx.bonusBoxAttempt.findFirst({
         where: {
@@ -827,12 +804,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
         prizes
         .filter((prize) => !prize.eventOnly || eventPrizeIds.has(prize.id))
         .filter((prize) => prize.maxWins == null || prize.winsCount < prize.maxWins)
-        .filter((prize) =>
-          isPrizeApplicable(prize, {
-            hasActiveSubscription,
-            trafficLimitBytes: subscription?.trafficLimitBytes ?? null,
-          })
-        ),
+        .filter((prize) => isPrizeApplicable(prize, prizeContext)),
         activeEvents
       )
       if (eligiblePrizes.length === 0) {
@@ -922,6 +894,7 @@ async function openBonusBoxLocked(userId: string, spinId: string): Promise<Bonus
           remoteSynced: !application.remoteUpdate,
           expectedChance,
           expectedDistribution,
+          audience: prizeContext.audience,
           seasonalEventId: activeEventForPrize(prize.id, activeEvents),
         },
         include: { promoCode: true },
@@ -994,13 +967,86 @@ function isWelcomeBonusAttempt(attempt: { source: string; sourceKey: string }) {
   return attempt.source === 'MANUAL' && attempt.sourceKey.startsWith(WELCOME_ATTEMPT_PREFIX)
 }
 
-function isPrizeApplicable(
-  prize: Pick<BonusBoxPrize, 'type' | 'internalSquads'>,
-  context: {
-    hasActiveSubscription: boolean
-    trafficLimitBytes: bigint | null
+export type BonusBoxPrizeContext = {
+  audience: BonusBoxAudience
+  hasActiveSubscription: boolean
+  trafficLimitBytes: bigint | null
+  deviceSlotAvailable: boolean
+}
+
+// Единый контекст для барабана и розыгрыша: работает и с транзакцией, и с prisma.
+export async function loadBonusBoxPrizeContext(
+  db: Pick<BonusBoxTx, 'user' | 'payment'>,
+  userId: string,
+  now: Date
+): Promise<BonusBoxPrizeContext> {
+  const [user, paidCount] = await Promise.all([
+    db.user.findUnique({
+      where: { id: userId },
+      select: {
+        remnawaveId: true,
+        remnawaveUuid: true,
+        remnawaveUsername: true,
+        subscriptions: {
+          where: {
+            status: { in: ['ACTIVE', 'LIMITED'] },
+            expireAt: { gt: now },
+          },
+          orderBy: { expireAt: 'desc' },
+          take: 1,
+          select: {
+            accessType: true,
+            status: true,
+            expireAt: true,
+            trafficLimitBytes: true,
+            deviceLimit: true,
+            rewardDeviceSlots: true,
+            rewardDeviceExpireAt: true,
+            plan: { select: { extraDevicePriceKopecks: true, unlimitedDevices: true } },
+          },
+        },
+      },
+    }),
+    db.payment.count({
+      where: { userId, status: 'SUCCEEDED', amountKopecks: { gt: 0 } },
+    }),
+  ])
+
+  const subscription = user?.subscriptions[0] ?? null
+  const hasActiveSubscription = Boolean(user && subscription && hasRemnawaveUserReference(user))
+  const audience = bonusBoxAudienceFor(
+    { subscription: hasActiveSubscription ? subscription : null, hasPaidPayment: paidCount > 0 },
+    now
+  )
+  const hasActiveDeviceReward = Boolean(
+    subscription &&
+      subscription.rewardDeviceSlots > 0 &&
+      subscription.rewardDeviceExpireAt != null &&
+      subscription.rewardDeviceExpireAt.getTime() > now.getTime()
+  )
+  const deviceSlotAvailable = Boolean(
+    hasActiveSubscription &&
+      subscription &&
+      (subscription.plan?.extraDevicePriceKopecks ?? 0) > 0 &&
+      !subscription.plan?.unlimitedDevices &&
+      (subscription.deviceLimit ?? 0) > 0 &&
+      !hasActiveDeviceReward
+  )
+
+  return {
+    audience,
+    hasActiveSubscription,
+    trafficLimitBytes: subscription?.trafficLimitBytes ?? null,
+    deviceSlotAvailable,
   }
+}
+
+export function isPrizeApplicable(
+  prize: Pick<BonusBoxPrize, 'type' | 'internalSquads' | 'audience'>,
+  context: BonusBoxPrizeContext
 ) {
+  if (!prizeMatchesAudience(prize, context.audience)) return false
+  if (prize.type === 'DEVICE_SLOT_DAYS' && !context.deviceSlotAvailable) return false
   if (!context.hasActiveSubscription) {
     return !['SUBSCRIPTION_DAYS', 'TRAFFIC_GB', 'WHITELIST_DAYS'].includes(prize.type)
   }

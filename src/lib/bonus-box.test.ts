@@ -38,6 +38,9 @@ const mocks = vi.hoisted(() => {
     bonusBoxEvent: {
       findMany: vi.fn().mockResolvedValue([]),
     },
+    payment: {
+      count: vi.fn().mockResolvedValue(0),
+    },
     subscription: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
@@ -753,6 +756,202 @@ describe('getBonusBoxOverview', () => {
       label: '+30 дн.',
       rarity: 'LEGENDARY',
       userLabel: 'ol***@example.com',
+    })
+  })
+})
+
+describe('roulette audience', () => {
+  const future = new Date('2026-07-24T00:00:00.000Z')
+
+  function subscription(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'sub-1',
+      accessType: 'PAID',
+      status: 'ACTIVE',
+      expireAt: future,
+      trafficLimitBytes: null,
+      deviceLimit: 3,
+      rewardDeviceSlots: 0,
+      rewardDeviceExpireAt: null,
+      plan: { extraDevicePriceKopecks: 5000, unlimitedDevices: false },
+      ...overrides,
+    }
+  }
+
+  function setupUser(subs: unknown[], paid: boolean) {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: subs.length > 0 ? 'rw-1' : null,
+      subscriptions: subs,
+    })
+    mocks.prisma.payment.count.mockResolvedValue(paid ? 1 : 0)
+  }
+
+  function setupOpen(prizeRows: BonusBoxPrize[], attempt = { id: 'attempt-1', source: 'PAYMENT', sourceKey: 'payment-1:1' }) {
+    mocks.prisma.bonusBoxAttempt.findFirst.mockResolvedValue(attempt)
+    mocks.prisma.bonusBoxPrize.findMany.mockResolvedValue(prizeRows)
+    mocks.prisma.bonusBoxPrize.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxOpening.create.mockResolvedValue({ id: 'opening-1', promoCode: null })
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+  }
+
+  async function drawnPool(spin: string) {
+    await openBonusBox('user-1', spin)
+    const data = mocks.prisma.bonusBoxOpening.create.mock.calls[0]![0].data
+    return {
+      ids: (data.expectedDistribution as Array<{ prizeId: string }>).map((item) => item.prizeId).sort(),
+      audience: data.audience,
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-24T12:00:00.000Z'))
+    process.env.BONUS_BOX_WEEKLY_ENABLED = 'false'
+    mocks.prisma.$transaction.mockImplementation(async (fn) => fn(mocks.prisma))
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+    mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    delete process.env.BONUS_BOX_WEEKLY_ENABLED
+  })
+
+  it('does not draw non-paying prizes for a paying user', async () => {
+    setupUser([subscription()], true)
+    setupOpen([
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ])
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000101')
+
+    expect(pool.ids).toEqual(['attempts', 'discount'])
+    expect(pool.audience).toBe('PAYING')
+  })
+
+  it('does not draw paying prizes for a trial user and stores the audience', async () => {
+    setupUser([subscription()], false)
+    setupOpen([
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ])
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000102')
+
+    expect(pool.ids).toEqual(['attempts', 'days'])
+    expect(pool.audience).toBe('NON_PAYING')
+  })
+
+  it('gives FREE and TEST subscriptions the paying set', async () => {
+    for (const accessType of ['FREE', 'TEST']) {
+      vi.clearAllMocks()
+      mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+      setupUser([subscription({ accessType })], false)
+      setupOpen([
+        { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+        { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      ])
+
+      const pool = await drawnPool('00000000-0000-4000-8000-000000000103')
+
+      expect(pool.ids).toEqual(['discount'])
+      expect(pool.audience).toBe('PAYING')
+    }
+  })
+
+  it('gives a welcome spin without a subscription the non-paying set', async () => {
+    setupUser([], false)
+    setupOpen(
+      [
+        { ...prize('promo', 'COMMON', 'PROMO_CODE_PERCENT', 10), audience: 'NON_PAYING' },
+        { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      ],
+      { id: 'attempt-1', source: 'MANUAL', sourceKey: 'welcome:setting-1:1' }
+    )
+    mocks.prisma.promoCode.create.mockResolvedValue({ id: 'promo-1', code: 'BOX-W', expiresAt: future })
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000104')
+
+    expect(pool.ids).toEqual(['promo'])
+    expect(pool.audience).toBe('NON_PAYING')
+  })
+
+  it('shows the same reel as the draw pool', async () => {
+    const rows = [
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' as const },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' as const },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ]
+    setupUser([subscription()], true)
+    setupOpen(rows)
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000105')
+
+    mocks.prisma.bonusBoxAttempt.findMany.mockResolvedValue([])
+    const overview = await getBonusBoxOverview('user-1')
+
+    expect(overview.prizes.map((item) => item.id).sort()).toEqual(pool.ids)
+  })
+
+  describe('temporary device prize', () => {
+    const devicePrize = () => prize('device', 'COMMON', 'DEVICE_SLOT_DAYS', 7)
+
+    async function poolFor(sub: Record<string, unknown>, spin: string) {
+      vi.clearAllMocks()
+      mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+      setupUser([subscription(sub)], true)
+      setupOpen([devicePrize(), prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1)])
+      return (await drawnPool(spin)).ids
+    }
+
+    it('is drawn when the plan allows an extra device', async () => {
+      expect(await poolFor({}, '00000000-0000-4000-8000-000000000111')).toEqual(['attempts', 'device'])
+    })
+
+    it('is drawn when an earlier temporary device has expired', async () => {
+      expect(
+        await poolFor(
+          { rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date('2026-06-20T00:00:00.000Z') },
+          '00000000-0000-4000-8000-000000000112'
+        )
+      ).toEqual(['attempts', 'device'])
+    })
+
+    it('is not drawn when extra devices are disabled on the plan', async () => {
+      expect(
+        await poolFor(
+          { plan: { extraDevicePriceKopecks: 0, unlimitedDevices: false } },
+          '00000000-0000-4000-8000-000000000113'
+        )
+      ).toEqual(['attempts'])
+    })
+
+    it('is not drawn for unlimited devices', async () => {
+      expect(
+        await poolFor(
+          { plan: { extraDevicePriceKopecks: 5000, unlimitedDevices: true } },
+          '00000000-0000-4000-8000-000000000114'
+        )
+      ).toEqual(['attempts'])
+      expect(await poolFor({ deviceLimit: null }, '00000000-0000-4000-8000-000000000115')).toEqual(['attempts'])
+    })
+
+    it('is not drawn while a temporary device is active', async () => {
+      expect(
+        await poolFor(
+          { rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z') },
+          '00000000-0000-4000-8000-000000000116'
+        )
+      ).toEqual(['attempts'])
     })
   })
 })
