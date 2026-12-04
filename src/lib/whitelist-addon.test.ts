@@ -16,6 +16,8 @@ vi.mock('./distributed-lock', () => ({
 }))
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
+const notifyMocks = vi.hoisted(() => ({ notifyWhitelistRewardEnded: vi.fn() }))
+vi.mock('./notifications', () => notifyMocks)
 vi.mock('./remnashop-users', () => ({ syncRemnashopUserBySourceId: vi.fn() }))
 vi.mock('./payment-providers', () => ({
   getAvailablePaymentProviders: async () => [{ id: 'YOOKASSA' }, { id: 'PLATEGA' }],
@@ -524,6 +526,72 @@ describe('whitelist add-on', () => {
         whitelistAddonActive: true,
       }),
       data: expect.objectContaining({ whitelistAddonActive: false }),
+    })
+  })
+
+  describe('roulette whitelist ending message', () => {
+    const expireAt = new Date(Date.now() - 1000)
+    const base = () => ({
+      id: 'subscription-1',
+      userId: 'user-1',
+      status: 'ACTIVE', expireAt: new Date(Date.now() + 86400_000),
+      whitelistAddonActive: true,
+      whitelistAddonExpireAt: expireAt,
+      whitelistAddonPaymentId: null,
+      whitelistAddonRewardSeconds: 7n * 86400n,
+      user: { id: 'user-1', remnawaveUuid: 'rw-1' },
+      plan: {
+        activeInternalSquads: ['base-squad'],
+        whitelistAddonEnabled: true,
+        whitelistAddonPriceKopecks: 9_900,
+        whitelistAddonInternalSquads: ['wl-squad'],
+      },
+    })
+
+    it('tells the user when reward-only whitelists end', async () => {
+      mocks.prisma.subscription.findMany.mockResolvedValue([base()])
+      mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
+
+      await reconcileExpiredWhitelistAddons()
+
+      expect(notifyMocks.notifyWhitelistRewardEnded).toHaveBeenCalledWith({
+        userId: 'user-1', subscriptionId: 'subscription-1', expireAt,
+      })
+    })
+
+    it('stays silent for paid whitelists', async () => {
+      mocks.prisma.subscription.findMany.mockResolvedValue([{ ...base(), whitelistAddonPaymentId: 'payment-1' }])
+      mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
+
+      await reconcileExpiredWhitelistAddons()
+
+      expect(notifyMocks.notifyWhitelistRewardEnded).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the add-on is disabled', { whitelistAddonEnabled: false }],
+      ['the add-on has no price', { whitelistAddonPriceKopecks: 0 }],
+      ['the add-on has no squads', { whitelistAddonInternalSquads: [] }],
+    ])('stays silent when %s on the plan', async (_label, planPatch) => {
+      const subscription = base()
+      mocks.prisma.subscription.findMany.mockResolvedValue([{ ...subscription, plan: { ...subscription.plan, ...planPatch } }])
+      mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
+
+      await expect(reconcileExpiredWhitelistAddons()).resolves.toEqual({ checked: 1, revoked: 1, failed: 0 })
+
+      expect(notifyMocks.notifyWhitelistRewardEnded).not.toHaveBeenCalled()
+    })
+
+    it('does not fail the expiry when the message cannot be sent', async () => {
+      mocks.prisma.subscription.findMany.mockResolvedValue([base()])
+      mocks.prisma.subscription.updateMany.mockResolvedValue({ count: 1 })
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { uuid: 'rw-1' } })
+      notifyMocks.notifyWhitelistRewardEnded.mockRejectedValue(new Error('telegram down'))
+
+      await expect(reconcileExpiredWhitelistAddons()).resolves.toEqual({ checked: 1, revoked: 1, failed: 0 })
     })
   })
 

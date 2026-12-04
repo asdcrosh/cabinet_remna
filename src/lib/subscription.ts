@@ -17,6 +17,7 @@ import {
 import { gbToBytes } from './format'
 import { toRemnawaveTelegramId } from './telegram-remnawave'
 import { readRemnawaveBigInt } from './remnawave-usage'
+import { remnawaveDeviceLimitFor } from './reward-device-slots'
 import {
   getWhitelistAddonExpireAt,
   getResumedWhitelistAddonExpireAt,
@@ -131,7 +132,8 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
         // (например, с безлимита переходим на 200 ГБ), обновим:
         trafficLimitBytes:
           plan.trafficLimitGb == null ? 0 : Number(gbToBytes(plan.trafficLimitGb)),
-        hwidDeviceLimit: plan.unlimitedDevices ? 0 : plan.deviceLimit,
+        // Оплаченный лимит плюс действующее временное устройство из рулетки; локально храним только оплаченный.
+        hwidDeviceLimit: plan.unlimitedDevices ? 0 : remnawaveDeviceLimitFor(plan.deviceLimit, latestSubscription, now),
         telegramId: toRemnawaveTelegramId(user.telegramId),
         tag: 'IMPORTED',
         activeInternalSquads,

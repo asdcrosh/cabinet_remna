@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichPaymentScreen, buildRichScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen } from './rich-screens'
+import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichPaymentScreen, buildRichScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen, toBotSpinResult } from './rich-screens'
 import { channelCampaign, isChannelMember, isChannelReference } from './channel-referrals'
 import { miniAppDemo } from './model'
 import { isMiniAppOwnedUpdate, isPaymentUpdate, isUnsupportedPaymentUpdate, isUnsupportedCallback, telegramUpdateSchema, validWebhookSecret } from './bot'
@@ -319,6 +319,21 @@ describe('Telegram Mini App boundaries', () => {
     expect(spin).toContain('BONUS-7')
     expect(spin).toContain('type="copy_text"')
     expect(spin).toContain('avp:spin')
+    expect(spin).not.toContain('Скидка')
+    const rewardOverview = { ...miniAppDemo, deviceCount: 4, subscription: { ...miniAppDemo.subscription!, deviceLimit: 4, rewardDeviceLine: '+1 устройство из рулетки до 08.12.2026' } }
+    for (const screen of ['home', 'devices'] as const) {
+      const html = buildRichScreen({ ...input, screen, overview: rewardOverview })
+      expect(html).toMatch(/4(<\/b>)? из 4/)
+      expect(html).toContain('+1 устройство из рулетки до 08.12.2026')
+    }
+    expect(buildRichScreen({ ...input, screen: 'home' })).not.toContain('из рулетки')
+    const discountSpin = buildSpinResultScreen({ ...input, screen: 'bonus' }, toBotSpinResult({
+      prize: { title: 'Скидка 15% на продление', description: null },
+      promoCode: null, promoCodeExpiresAt: null, remainingAttempts: 0,
+      activeDiscount: { percent: 20, expiresAt: '2027-02-01T00:00:00Z', text: 'Скидка 20% на следующее продление до 01.02.2027 <b>' },
+    }))
+    expect(discountSpin).toContain('🎉 Скидка 15% на продление')
+    expect(discountSpin).toContain('Скидка 20% на следующее продление до 01.02.2027 &lt;b&gt;')
     const bonus = buildRichScreen({ ...input, screen: 'bonus', bonus: { enabled: true, attempts: 2 } })
     expect(bonus).toContain('Крутить колесо · 2')
     const inbox = buildRichScreen({ ...input, screen: 'notifications', inbox: { unread: 3, items: [{ title: 'Подписка продлена', date: '01.11.2026', fresh: true }] } })

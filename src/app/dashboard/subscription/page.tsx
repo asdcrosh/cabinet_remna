@@ -16,6 +16,7 @@ import { resolveSubscriptionPresentation } from '@/lib/subscription-presentation
 import { isWhitelistAddonCurrentlyActive } from '@/lib/whitelist-addon-policy'
 import { readPlanPurchaseSnapshot } from '@/lib/plan-purchase'
 import { logError } from '@/lib/logger'
+import { deviceLimitDisplay } from '@/lib/reward-device-slots'
 import { SubscriptionPendingRefresh } from '@/components/dashboard/subscription-pending-refresh'
 import { StatusBadge } from '@/components/dashboard/status-badge'
 import { PageHeader } from '@/components/dashboard/page-header'
@@ -36,6 +37,8 @@ export default async function SubscriptionPage() {
         status: true,
         expireAt: true,
         deviceLimit: true,
+        rewardDeviceSlots: true,
+        rewardDeviceExpireAt: true,
         whitelistAddonActive: true,
         whitelistAddonExpireAt: true,
         graceExpireAt: true,
@@ -185,6 +188,13 @@ export default async function SubscriptionPage() {
   )
   const whitelistAddonExpireAtLabel = localSubscription?.whitelistAddonExpireAt
     ?.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }) ?? null
+  // Лимит устройств как в Remnawave: оплаченный плюс действующее устройство из рулетки.
+  const devices = deviceLimitDisplay(
+    localSubscription?.plan?.unlimitedDevices
+      ? null
+      : localSubscription?.deviceLimit ?? localSubscription?.plan?.deviceLimit ?? null,
+    localSubscription
+  )
   const statusText = subscriptionState.title
   const accessIssue = subscriptionState.usable
     ? null
@@ -195,9 +205,8 @@ export default async function SubscriptionPage() {
       subscriptionUrl={data.response.subscriptionUrl}
       happLink={happLink}
       supportEnabled={features.support}
-      deviceLimit={localSubscription?.plan?.unlimitedDevices
-        ? null
-        : localSubscription?.deviceLimit ?? localSubscription?.plan?.deviceLimit}
+      deviceLimit={devices.limit}
+      rewardDeviceLine={devices.rewardLine}
       expired={subscriptionExpired}
       accessIssue={accessIssue}
       newDesign={features.newDesign}

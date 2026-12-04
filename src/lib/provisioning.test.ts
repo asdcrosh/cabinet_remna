@@ -286,6 +286,53 @@ describe('provisionPaymentSubscription', () => {
     })
   })
 
+  it('does not unlink the active temporary roulette device after a renewal', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      id: 'pay-1',
+      deviceLimit: 8,
+      planSnapshot: {
+        version: 1,
+        id: 'plan-1',
+        name: 'Базовый',
+        durationDays: 30,
+        trafficLimitGb: 200,
+        baseDeviceLimit: 4,
+        maxDeviceLimit: 20,
+        selectedDeviceLimit: 8,
+        extraDevicePriceKopecks: 10000,
+        extraDeviceCount: 4,
+        extraDeviceAmountKopecks: 40000,
+        basePriceKopecks: 70000,
+        originalAmountKopecks: 110000,
+        activeInternalSquads: ['squad-1'],
+        deviceLimitSelectionConfirmed: true,
+      },
+      subscriptionProvisionedAt: null,
+      subscription: null,
+      provisioningJob: null,
+    })
+    mocks.prisma.provisioningJob.upsert.mockResolvedValue({ id: 'job-1', attempts: 1 })
+    mocks.ensureRemnawaveSubscription.mockResolvedValue({
+      subscription: {
+        id: 'sub-1',
+        deviceLimit: 8,
+        expireAt: new Date('2026-02-01T00:00:00.000Z'),
+        rewardDeviceSlots: 1,
+        rewardDeviceExpireAt: new Date('2026-01-05T00:00:00.000Z'),
+      },
+      remnawaveUser: null,
+      isNew: false,
+      idempotent: false,
+    })
+
+    await provisionPaymentSubscription(input)
+
+    expect(mocks.trimUserDevicesToLimit).toHaveBeenCalledWith({
+      localUserId: 'user-1',
+      deviceLimit: 9,
+    })
+  })
+
   it('uses the immutable purchase snapshot after the plan is edited', async () => {
     mocks.prisma.payment.findUnique.mockResolvedValue({
       id: 'pay-1',

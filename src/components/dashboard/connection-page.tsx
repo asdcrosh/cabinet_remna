@@ -11,6 +11,8 @@ type ConnectionPageProps = {
   happLink?: string | null
   supportEnabled: boolean
   deviceLimit?: number | null
+  // «+1 устройство из рулетки до …»; лимит выше его уже включает.
+  rewardDeviceLine?: string | null
   expired: boolean
   accessIssue?: { title: string; description: string } | null
   notice?: ReactNode
@@ -56,7 +58,7 @@ export function ConnectionPage(props: ConnectionPageProps) {
   )
 }
 
-function ConnectionPageV2({ subscriptionUrl, happLink, supportEnabled, deviceLimit, expired, accessIssue, notice, children }: ConnectionPageProps) {
+function ConnectionPageV2({ subscriptionUrl, happLink, supportEnabled, deviceLimit, rewardDeviceLine, expired, accessIssue, notice, children }: ConnectionPageProps) {
   const accessBlocked = expired || Boolean(accessIssue)
   return (
     <div className="user-workspace page-stack mx-auto w-full max-w-3xl" data-design="v2">
@@ -80,7 +82,7 @@ function ConnectionPageV2({ subscriptionUrl, happLink, supportEnabled, deviceLim
             </p>
           </div>
         </div>
-        <DevicesList deviceLimit={deviceLimit} />
+        <DevicesList deviceLimit={deviceLimit} rewardDeviceLine={rewardDeviceLine} />
       </section>
       {!accessBlocked ? (
         <details className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-white/[0.025]">

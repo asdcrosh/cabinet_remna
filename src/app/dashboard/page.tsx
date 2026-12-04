@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from 'lucide-react'
+import { deviceLimitDisplay } from '@/lib/reward-device-slots'
 import { prisma } from '@/lib/prisma'
 import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 import { getCurrentUser } from '@/lib/auth/cookies'
@@ -216,7 +217,9 @@ export default async function DashboardHome() {
     effectiveExpireAt,
     now,
   })
-  const currentDeviceLimit = subRow?.deviceLimit ?? subRow?.plan?.deviceLimit ?? null
+  // Как в Remnawave: оплаченный лимит плюс действующее устройство из рулетки.
+  const currentDevices = deviceLimitDisplay(subRow?.deviceLimit ?? subRow?.plan?.deviceLimit ?? null, subRow, now)
+  const currentDeviceLimit = currentDevices.limit
   const deviceAddonOffer = buildDeviceAddonOffer({
     subscription: subRow,
     usable: subscriptionState.usable,
@@ -315,7 +318,7 @@ export default async function DashboardHome() {
             {user._count.devices}
             <span>{subRow?.plan?.unlimitedDevices ? ' / ∞' : currentDeviceLimit ? ` / ${currentDeviceLimit}` : ' подключено'}</span>
           </strong>
-          <span className={styles.metricHint}>Посмотреть и управлять</span>
+          <span className={styles.metricHint}>{currentDevices.rewardLine ?? 'Посмотреть и управлять'}</span>
         </Link>
         <Link href={v2 ? '/dashboard/billing' : '/dashboard/billing#auto-renewal'} className={styles.metric}>
           <div className={styles.metricTop}>

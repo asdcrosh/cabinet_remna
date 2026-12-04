@@ -33,6 +33,7 @@ import {
   emptyBonusBoxPrizeForm,
   estimatePrizeChance,
   formatChance,
+  formatPrizeChance,
   formatDateOnly,
   formatDateTime,
   getEconomyWarnings,
@@ -40,6 +41,7 @@ import {
   getPrizeStats,
   previewPrizeValue,
   prizeTypeLabel,
+  audienceLabel,
   prizeValue,
   prizeValueFromParts,
   rarityClass,
@@ -50,6 +52,7 @@ import {
   type BonusBoxPrizeAdminRow,
   type BonusBoxPrizeFormState,
   type BonusBoxSettingsAdminRow,
+  type PrizeAudience,
   type PrizeType,
   type Rarity,
 } from '@/components/admin/bonus-box-prize-utils'
@@ -200,6 +203,7 @@ export function BonusBoxPrizesAdmin({
       value: String(prize.value),
       weight: String(prize.weight),
       rarity: prize.rarity,
+      audience: prize.audience,
       isActive: prize.isActive,
       maxWins: prize.maxWins == null ? '' : String(prize.maxWins),
       promoExpiresInDays: prize.promoExpiresInDays == null ? '' : String(prize.promoExpiresInDays),
@@ -566,7 +570,7 @@ function PrizeProbabilityBoard({ prizes }: { prizes: BonusBoxPrizeAdminRow[] }) 
               <div className="bonus-admin-probability-item" key={prize.id}>
                 <i style={{ background: probabilityColor(prize) }} aria-hidden="true" />
                 <span title={prize.title}>{prize.title}</span>
-                <strong>{formatChance(prize.chance)}</strong>
+                <strong>{formatPrizeChance(prize)}</strong>
               </div>
             ))}
           </div>
@@ -614,10 +618,11 @@ function PrizeAdminRow({
 
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         <CompactMetric label="Подарок" value={prizeValue(prize)} />
-        <CompactMetric label="Шанс" value={formatChance(prize.chance)} />
+        <CompactMetric label="Шанс" value={formatPrizeChance(prize)} />
         <CompactMetric label="Вес" value={prize.weight} />
         <CompactMetric label="Выпало" value={`${prize.winsCount}/${prize.maxWins ?? '∞'}`} />
         <CompactMetric label="Себестоимость" value={`${(prize.estimatedCostKopecks / 100).toFixed(0)} ₽`} />
+        <CompactMetric label="Аудитория" value={audienceLabel(prize.audience)} />
         {prize.eventOnly && <CompactMetric label="Доступность" value="Только событие" />}
       </div>
 
@@ -768,6 +773,8 @@ function PrizeEditorDrawer({
                 <option value="TRAFFIC_GB">Трафик, ГБ</option>
                 <option value="PROMO_CODE_PERCENT">Промокод, %</option>
                 <option value="BONUS_ATTEMPTS">Открытия бокса</option>
+                <option value="NEXT_PURCHASE_DISCOUNT">Скидка на продление, %</option>
+                <option value="DEVICE_SLOT_DAYS">Устройство на срок, дни</option>
                 <option value="NO_PRIZE">Без подарка</option>
               </select>
             </Field>
@@ -778,9 +785,20 @@ function PrizeEditorDrawer({
                 className="input"
                 type="number"
                 min={form.type === 'NO_PRIZE' ? 0 : 1}
-                max={form.type === 'NO_PRIZE' ? 0 : form.type === 'PROMO_CODE_PERCENT' ? 99 : form.type === 'BONUS_ATTEMPTS' ? 100 : 10000}
+                max={form.type === 'NO_PRIZE' ? 0 : form.type === 'PROMO_CODE_PERCENT' || form.type === 'NEXT_PURCHASE_DISCOUNT' ? 99 : form.type === 'DEVICE_SLOT_DAYS' ? 30 : form.type === 'BONUS_ATTEMPTS' ? 100 : 10000}
                 disabled={form.type === 'NO_PRIZE'}
               />
+            </Field>
+            <Field label="Аудитория">
+              <select
+                value={form.audience}
+                onChange={(event) => onChange((current) => ({ ...current, audience: event.target.value as PrizeAudience }))}
+                className="input"
+              >
+                <option value="ALL">{audienceLabel('ALL')}</option>
+                <option value="PAYING">{audienceLabel('PAYING')}</option>
+                <option value="NON_PAYING">{audienceLabel('NON_PAYING')}</option>
+              </select>
             </Field>
             <Field label="Вес выпадения">
               <input
@@ -1137,6 +1155,7 @@ function toPayload(form: FormState) {
     value: form.type === 'NO_PRIZE' ? 0 : Number(form.value),
     weight: Number(form.weight),
     rarity: form.type === 'NO_PRIZE' ? 'COMMON' : form.rarity,
+    audience: form.audience,
     isActive: form.isActive,
     maxWins: form.maxWins ? Number(form.maxWins) : null,
     promoExpiresInDays:

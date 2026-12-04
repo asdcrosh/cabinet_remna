@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
     user: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     bonusBoxAttempt: {
       count: vi.fn(),
@@ -38,6 +39,9 @@ const mocks = vi.hoisted(() => {
     bonusBoxEvent: {
       findMany: vi.fn().mockResolvedValue([]),
     },
+    payment: {
+      count: vi.fn().mockResolvedValue(0),
+    },
     subscription: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
@@ -59,12 +63,23 @@ const mocks = vi.hoisted(() => {
     getUser: vi.fn(),
   }
 
-  return { prisma, remnawave }
+  const notifyUser = vi.fn(async () => undefined)
+
+  return { prisma, remnawave, notifyUser }
 })
 
 vi.mock('./prisma', () => ({ prisma: mocks.prisma }))
+vi.mock('./notifications', () => ({ notifyUser: mocks.notifyUser }))
+const heldLocks = vi.hoisted(() => [] as string[])
 vi.mock('./distributed-lock', () => ({
-  withDistributedLock: async (_key: string, task: () => Promise<unknown>) => ({ acquired: true, value: await task() }),
+  withDistributedLock: async (key: string, task: () => Promise<unknown>) => {
+    heldLocks.push(key)
+    try {
+      return { acquired: true, value: await task() }
+    } finally {
+      heldLocks.splice(heldLocks.lastIndexOf(key), 1)
+    }
+  },
 }))
 vi.mock('./remnawave', () => ({
   remnawave: mocks.remnawave,
@@ -88,6 +103,7 @@ vi.mock('./bonus-box-engagement', () => ({
 import {
   applyBonusBoxEconomyGuard,
   getBonusBoxConfig,
+  getActiveDiscountView,
   getBonusBoxOverview,
   grantReferralBonusBoxAttemptsForReward,
   grantManualBonusBoxAttemptsBulk,
@@ -560,6 +576,36 @@ describe('openBonusBox', () => {
     expect(mocks.prisma.bonusBoxPrize.updateMany).not.toHaveBeenCalled()
   })
 
+  it.each(['NEXT_PURCHASE_DISCOUNT', 'DEVICE_SLOT_DAYS'] as const)(
+    'replays a stored opening whose reel contains a %s prize',
+    async (type) => {
+      const reelPrize = {
+        id: 'prize-new',
+        title: 'Новый приз',
+        description: null,
+        type,
+        value: 10,
+        weight: 10,
+        rarity: 'COMMON' as const,
+        chance: 1,
+      }
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue({
+        id: 'opening-2',
+        reelSnapshot: [reelPrize],
+        winningIndex: 0,
+        stopOffsetRatio: 0.5,
+        remoteSynced: true,
+        promoCode: null,
+      })
+      mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+
+      const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000010')
+
+      expect(result).toMatchObject({ id: 'opening-2', prize: reelPrize })
+      expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
   it('recovers the committed opening after a serializable transaction conflict', async () => {
     const reelPrize = {
       id: 'prize-1',
@@ -727,6 +773,304 @@ describe('getBonusBoxOverview', () => {
   })
 })
 
+describe('roulette audience', () => {
+  const future = new Date('2026-07-24T00:00:00.000Z')
+
+  function subscription(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'sub-1',
+      accessType: 'PAID',
+      status: 'ACTIVE',
+      expireAt: future,
+      trafficLimitBytes: null,
+      deviceLimit: 3,
+      rewardDeviceSlots: 0,
+      rewardDeviceExpireAt: null,
+      plan: { extraDevicePriceKopecks: 5000, unlimitedDevices: false },
+      ...overrides,
+    }
+  }
+
+  function setupUser(subs: unknown[], paid: boolean) {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: subs.length > 0 ? 'rw-1' : null,
+      subscriptions: subs,
+    })
+    mocks.prisma.payment.count.mockResolvedValue(paid ? 1 : 0)
+  }
+
+  function setupOpen(prizeRows: BonusBoxPrize[], attempt = { id: 'attempt-1', source: 'PAYMENT', sourceKey: 'payment-1:1' }) {
+    mocks.prisma.bonusBoxAttempt.findFirst.mockResolvedValue(attempt)
+    mocks.prisma.bonusBoxPrize.findMany.mockResolvedValue(prizeRows)
+    mocks.prisma.bonusBoxPrize.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxOpening.create.mockResolvedValue({ id: 'opening-1', promoCode: null })
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.subscription.update.mockResolvedValue({})
+    mocks.prisma.bonusBoxOpening.update.mockResolvedValue({})
+  }
+
+  async function drawnPool(spin: string) {
+    await openBonusBox('user-1', spin)
+    const data = mocks.prisma.bonusBoxOpening.create.mock.calls[0]![0].data
+    return {
+      ids: (data.expectedDistribution as Array<{ prizeId: string }>).map((item) => item.prizeId).sort(),
+      audience: data.audience,
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-24T12:00:00.000Z'))
+    process.env.BONUS_BOX_WEEKLY_ENABLED = 'false'
+    mocks.prisma.$transaction.mockImplementation(async (fn) => fn(mocks.prisma))
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+    mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    delete process.env.BONUS_BOX_WEEKLY_ENABLED
+  })
+
+  it('does not draw non-paying prizes for a paying user', async () => {
+    setupUser([subscription()], true)
+    setupOpen([
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ])
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000101')
+
+    expect(pool.ids).toEqual(['attempts', 'discount'])
+    expect(pool.audience).toBe('PAYING')
+  })
+
+  it('does not draw paying prizes for a trial user and stores the audience', async () => {
+    setupUser([subscription()], false)
+    setupOpen([
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ])
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000102')
+
+    expect(pool.ids).toEqual(['attempts', 'days'])
+    expect(pool.audience).toBe('NON_PAYING')
+  })
+
+  it('gives FREE and TEST subscriptions the paying set', async () => {
+    for (const accessType of ['FREE', 'TEST']) {
+      vi.clearAllMocks()
+      mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+      setupUser([subscription({ accessType })], false)
+      setupOpen([
+        { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' },
+        { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      ])
+
+      const pool = await drawnPool('00000000-0000-4000-8000-000000000103')
+
+      expect(pool.ids).toEqual(['discount'])
+      expect(pool.audience).toBe('PAYING')
+    }
+  })
+
+  it('gives a welcome spin without a subscription the non-paying set', async () => {
+    setupUser([], false)
+    setupOpen(
+      [
+        { ...prize('promo', 'COMMON', 'PROMO_CODE_PERCENT', 10), audience: 'NON_PAYING' },
+        { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' },
+      ],
+      { id: 'attempt-1', source: 'MANUAL', sourceKey: 'welcome:setting-1:1' }
+    )
+    mocks.prisma.promoCode.create.mockResolvedValue({ id: 'promo-1', code: 'BOX-W', expiresAt: future })
+
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000104')
+
+    expect(pool.ids).toEqual(['promo'])
+    expect(pool.audience).toBe('NON_PAYING')
+  })
+
+  it('shows the same reel as the draw pool', async () => {
+    const rows = [
+      { ...prize('days', 'COMMON', 'SUBSCRIPTION_DAYS', 3), audience: 'NON_PAYING' as const },
+      { ...prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 10), audience: 'PAYING' as const },
+      prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1),
+    ]
+    setupUser([subscription()], true)
+    setupOpen(rows)
+    const pool = await drawnPool('00000000-0000-4000-8000-000000000105')
+
+    mocks.prisma.bonusBoxAttempt.findMany.mockResolvedValue([])
+    const overview = await getBonusBoxOverview('user-1')
+
+    expect(overview.prizes.map((item) => item.id).sort()).toEqual(pool.ids)
+    expect(overview.prizes.find((item) => item.id === 'discount')?.audience).toBe('PAYING')
+    expect(overview.prizes.find((item) => item.id === 'attempts')?.audience).toBe('ALL')
+  })
+
+  describe('active discount view for billing', () => {
+    function setupDiscountUser(subs: unknown[], paid: boolean, expiresAt = new Date('2026-08-01T00:00:00.000Z')) {
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        remnawaveUuid: subs.length > 0 ? 'rw-1' : null,
+        subscriptions: subs,
+        nextPurchaseDiscountPercent: 15,
+        nextPurchaseDiscountExpiresAt: expiresAt,
+      })
+      mocks.prisma.payment.count.mockResolvedValue(paid ? 1 : 0)
+    }
+
+    it('says renewal for a paying user', async () => {
+      setupDiscountUser([subscription()], true)
+      const view = await getActiveDiscountView('user-1')
+      expect(view?.text).toBe('Скидка 15% на следующее продление до 01.08.2026')
+    })
+
+    it('says purchase for a trial user', async () => {
+      setupDiscountUser([subscription()], false)
+      const view = await getActiveDiscountView('user-1')
+      expect(view?.text).toBe('Скидка 15% на покупку до 01.08.2026')
+    })
+
+    it('ignores an expired discount', async () => {
+      setupDiscountUser([subscription()], true, new Date('2026-06-01T00:00:00.000Z'))
+      expect(await getActiveDiscountView('user-1')).toBeNull()
+    })
+  })
+
+  describe('temporary device prize', () => {
+    const devicePrize = () => prize('device', 'COMMON', 'DEVICE_SLOT_DAYS', 7)
+
+    async function poolFor(sub: Record<string, unknown>, spin: string) {
+      vi.clearAllMocks()
+      mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+      mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+      setupUser([subscription(sub)], true)
+      setupOpen([devicePrize(), prize('attempts', 'COMMON', 'BONUS_ATTEMPTS', 1)])
+      return (await drawnPool(spin)).ids
+    }
+
+    it('is drawn when the plan allows an extra device', async () => {
+      expect(await poolFor({}, '00000000-0000-4000-8000-000000000111')).toEqual(['attempts', 'device'])
+    })
+
+    it('is drawn when an earlier temporary device has expired', async () => {
+      expect(
+        await poolFor(
+          { rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date('2026-06-20T00:00:00.000Z') },
+          '00000000-0000-4000-8000-000000000112'
+        )
+      ).toEqual(['attempts', 'device'])
+    })
+
+    it('is not drawn when extra devices are disabled on the plan', async () => {
+      expect(
+        await poolFor(
+          { plan: { extraDevicePriceKopecks: 0, unlimitedDevices: false } },
+          '00000000-0000-4000-8000-000000000113'
+        )
+      ).toEqual(['attempts'])
+    })
+
+    it('is not drawn for unlimited devices', async () => {
+      expect(
+        await poolFor(
+          { plan: { extraDevicePriceKopecks: 5000, unlimitedDevices: true } },
+          '00000000-0000-4000-8000-000000000114'
+        )
+      ).toEqual(['attempts'])
+      expect(await poolFor({ deviceLimit: null }, '00000000-0000-4000-8000-000000000115')).toEqual(['attempts'])
+    })
+
+    it('is not drawn while a temporary device is active', async () => {
+      expect(
+        await poolFor(
+          { rewardDeviceSlots: 1, rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z') },
+          '00000000-0000-4000-8000-000000000116'
+        )
+      ).toEqual(['attempts'])
+    })
+
+    async function winDevice(sub: Record<string, unknown>, spin: string) {
+      setupUser([subscription(sub)], true)
+      setupOpen([devicePrize()])
+      mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 4 } })
+      return openBonusBox('user-1', spin)
+    }
+
+    it('writes the first device limit to Remnawave under the provisioning lock', async () => {
+      setupUser([subscription({})], true)
+      setupOpen([devicePrize()])
+      const locksDuringWrite: string[][] = []
+      mocks.remnawave.updateUser.mockImplementation(async () => {
+        locksDuringWrite.push([...heldLocks])
+        return { response: { hwidDeviceLimit: 4 } }
+      })
+
+      await openBonusBox('user-1', '00000000-0000-4000-8000-000000000127')
+
+      expect(locksDuringWrite).toEqual([['payment-provisioning:user-1']])
+    })
+
+    it('grants one slot for the prize days and raises the Remnawave limit by one', async () => {
+      const result = await winDevice({}, '00000000-0000-4000-8000-000000000117')
+
+      expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({
+          rewardDeviceSlots: 1,
+          rewardDeviceExpireAt: new Date('2026-07-01T12:00:00.000Z'),
+          pendingSync: true,
+        }),
+      })
+      expect(mocks.prisma.subscription.update.mock.calls[0]![0].data).not.toHaveProperty('deviceLimit')
+      expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: 'rw-1' }),
+        { hwidDeviceLimit: 4 }
+      )
+      expect(mocks.prisma.bonusBoxOpening.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ awardedSubscriptionId: 'sub-1', remoteSynced: false }),
+      }))
+      expect(result.remoteSynced).toBe(true)
+    })
+
+    it('ends the slot together with a subscription that ends sooner', async () => {
+      const subscriptionEnd = new Date('2026-06-27T12:00:00.000Z')
+      await winDevice({ expireAt: subscriptionEnd }, '00000000-0000-4000-8000-000000000118')
+
+      expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({ rewardDeviceSlots: 1, rewardDeviceExpireAt: subscriptionEnd }),
+      })
+    })
+
+    it('keeps the slot pending when Remnawave fails', async () => {
+      setupUser([subscription()], true)
+      setupOpen([devicePrize()])
+      mocks.remnawave.updateUser.mockRejectedValue(new Error('down'))
+
+      const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000119')
+
+      expect(result.remoteSynced).toBe(false)
+      expect(mocks.prisma.subscription.update).toHaveBeenLastCalledWith({
+        where: { id: 'sub-1' },
+        data: { pendingSync: true },
+      })
+    })
+  })
+})
+
 describe('retryPendingBonusBoxSyncsForUser', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -807,6 +1151,72 @@ describe('retryPendingBonusBoxSyncsForUser', () => {
         lastSyncError: 'Remnawave временно недоступен',
         nextSyncAt: new Date('2026-06-24T12:04:00.000Z'),
       },
+    })
+  })
+
+  it('retries a temporary device from the current paid limit and reward', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: 4,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z'),
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 5 } })
+
+    const result = await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(result).toEqual({ attempted: 1, synced: 1 })
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      { hwidDeviceLimit: 5 }
+    )
+  })
+
+  it('does not apply a stale extra device when the reward ended before the retry', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: 3,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-24T00:00:00.000Z'),
+    })
+    mocks.remnawave.updateUser.mockResolvedValue({ response: { hwidDeviceLimit: 3 } })
+
+    await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: 'rw-1' }),
+      { hwidDeviceLimit: 3 }
+    )
+  })
+
+  it('closes a temporary device retry for unlimited devices without a restored message', async () => {
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([
+      { id: 'opening-1', awardedSubscriptionId: 'sub-1', syncAttempts: 1, prize: { type: 'DEVICE_SLOT_DAYS', title: 'device' } },
+    ])
+    mocks.prisma.subscription.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      expireAt: new Date('2026-07-10T00:00:00.000Z'),
+      deviceLimit: null,
+      rewardDeviceSlots: 1,
+      rewardDeviceExpireAt: new Date('2026-06-30T00:00:00.000Z'),
+    })
+
+    const result = await retryPendingBonusBoxSyncsForUser('user-1')
+
+    expect(result).toEqual({ attempted: 1, synced: 1 })
+    expect(mocks.remnawave.updateUser).not.toHaveBeenCalled()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+    expect(mocks.prisma.bonusBoxOpening.update).toHaveBeenLastCalledWith({
+      where: { id: 'opening-1' },
+      data: { remoteSynced: true, syncAttempts: 2, lastSyncError: null, nextSyncAt: null },
     })
   })
 
@@ -1038,6 +1448,7 @@ function prize(
   return {
     id,
     title: id,
+    audience: 'ALL' as const,
     description: null,
     type,
     internalSquads: [],
@@ -1062,3 +1473,127 @@ function history(rarities: BonusBoxRarity[]) {
 function ids(prizes: BonusBoxPrize[]) {
   return prizes.map((prize) => prize.id)
 }
+
+describe('next-purchase discount prize', () => {
+  const future = new Date('2026-07-24T00:00:00.000Z')
+
+  function setup(userExtra: Record<string, unknown>, audienceSub = true) {
+    mocks.prisma.bonusBoxAttempt.findFirst.mockResolvedValue(
+      audienceSub
+        ? { id: 'attempt-1', source: 'PAYMENT', sourceKey: 'payment-1:1' }
+        : { id: 'attempt-1', source: 'MANUAL', sourceKey: 'welcome:setting-1:1' }
+    )
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      remnawaveUuid: audienceSub ? 'rw-1' : null,
+      subscriptions: audienceSub
+        ? [{
+            id: 'sub-1',
+            accessType: 'PAID',
+            status: 'ACTIVE',
+            expireAt: future,
+            trafficLimitBytes: null,
+            deviceLimit: 3,
+            rewardDeviceSlots: 0,
+            rewardDeviceExpireAt: null,
+            plan: { extraDevicePriceKopecks: 0, unlimitedDevices: false },
+          }]
+        : [],
+      ...userExtra,
+    })
+    mocks.prisma.payment.count.mockResolvedValue(audienceSub ? 1 : 0)
+    mocks.prisma.bonusBoxPrize.findMany.mockResolvedValue([prize('discount', 'COMMON', 'NEXT_PURCHASE_DISCOUNT', 15)])
+    mocks.prisma.bonusBoxPrize.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxAttempt.updateMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.bonusBoxOpening.create.mockResolvedValue({ id: 'opening-1', promoCode: null })
+    mocks.prisma.bonusBoxOpening.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxAttempt.count.mockResolvedValue(1)
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-24T12:00:00.000Z'))
+    mocks.prisma.$transaction.mockImplementation(async (fn) => fn(mocks.prisma))
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue(null)
+    mocks.prisma.bonusBoxOpening.findFirst.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('grants the discount for 60 days inside the transaction', async () => {
+    setup({ nextPurchaseDiscountPercent: 15, nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z') })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000021')
+
+    expect(mocks.prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'user-1' }),
+      data: {
+        nextPurchaseDiscountPercent: 15,
+        nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z'),
+      },
+    }))
+    expect(result.activeDiscount).toEqual({
+      percent: 15,
+      expiresAt: '2026-08-23T12:00:00.000Z',
+      text: 'Скидка 15% на следующее продление до 23.08.2026',
+    })
+  })
+
+  it('shows the larger existing discount and its expiry instead of the won one', async () => {
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-07-10T09:00:00.000Z') })
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 0 })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000022')
+
+    expect(result.activeDiscount).toMatchObject({ percent: 20, expiresAt: '2026-07-10T09:00:00.000Z' })
+    expect(result.activeDiscount?.text).toBe('Скидка 20% на следующее продление до 10.07.2026')
+  })
+
+  it('uses purchase wording for a non-paying user', async () => {
+    setup({ nextPurchaseDiscountPercent: 15, nextPurchaseDiscountExpiresAt: new Date('2026-08-23T12:00:00.000Z') }, false)
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000023')
+
+    expect(result.activeDiscount?.text).toBe('Скидка 15% на покупку до 23.08.2026')
+  })
+
+  it('treats an expired stored discount as absent', async () => {
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-06-01T00:00:00.000Z') })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000024')
+
+    expect(result.activeDiscount).toBeNull()
+  })
+
+  it('renders a discount without expiry without a date', async () => {
+    setup({ nextPurchaseDiscountPercent: 25, nextPurchaseDiscountExpiresAt: null })
+
+    const result = await openBonusBox('user-1', '00000000-0000-4000-8000-000000000025')
+
+    expect(result.activeDiscount).toEqual({ percent: 25, expiresAt: null, text: 'Скидка 25% на следующее продление' })
+  })
+
+  it('exposes the active discount in the overview', async () => {
+    process.env.BONUS_BOX_WEEKLY_ENABLED = 'false'
+    setup({ nextPurchaseDiscountPercent: 20, nextPurchaseDiscountExpiresAt: new Date('2026-07-10T09:00:00.000Z') })
+    mocks.prisma.bonusBoxAttempt.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxEvent.findMany.mockResolvedValue([])
+    mocks.prisma.promoCode.findMany.mockResolvedValue([])
+    mocks.prisma.promoCodeMerge.findMany.mockResolvedValue([])
+    mocks.prisma.bonusBoxSetting.findUnique.mockResolvedValue({
+      pityEnabled: true,
+      pityOpenings: 3,
+      showBestRecentOpening: false,
+      activePromoRewardsLimit: 0,
+    })
+
+    const overview = await getBonusBoxOverview('user-1')
+    delete process.env.BONUS_BOX_WEEKLY_ENABLED
+
+    expect(overview.activeDiscount?.text).toBe('Скидка 20% на следующее продление до 10.07.2026')
+  })
+})

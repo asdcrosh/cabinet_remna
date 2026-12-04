@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { logError } from './logger'
 import { prisma } from './prisma'
 
@@ -79,12 +80,13 @@ function normalizeDiscountPercent(value: number) {
 // Выдаёт скидку на следующую покупку, если она больше текущей или текущая истекла.
 export async function grantNextPurchaseDiscount(
   input: { userId: string; percent: number; expiresAt: Date | null },
-  now: Date = new Date()
+  now: Date = new Date(),
+  db: Pick<Prisma.TransactionClient, 'user'> = prisma
 ) {
   if (!Number.isInteger(input.percent) || input.percent < 1 || input.percent > 99) return { applied: false }
   if (input.expiresAt && input.expiresAt <= now) return { applied: false }
 
-  const result = await prisma.user.updateMany({
+  const result = await db.user.updateMany({
     where: {
       id: input.userId,
       OR: [
@@ -98,6 +100,20 @@ export async function grantNextPurchaseDiscount(
     },
   })
   return { applied: result.count > 0 }
+}
+
+// Списывает скидку на следующую покупку вместе с созданием платежа: только если она ещё та же.
+// При отмене платежа её возвращает restoreNextPurchaseDiscount.
+export async function consumeNextPurchaseDiscount(
+  db: Pick<Prisma.TransactionClient, 'user'>,
+  userId: string,
+  percent: number
+) {
+  const consumed = await db.user.updateMany({
+    where: { id: userId, nextPurchaseDiscountPercent: percent },
+    data: { nextPurchaseDiscountPercent: 0 },
+  })
+  return consumed.count === 1
 }
 
 export async function restoreNextPurchaseDiscount(paymentId: string) {

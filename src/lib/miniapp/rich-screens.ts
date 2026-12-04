@@ -2,13 +2,32 @@ import { escapeTelegramHtml as escape } from '@/lib/telegram-format'
 import type { MiniAppOverview } from './model'
 import type { ReferralInvite } from '@/lib/referral-invite'
 import { formatPrice } from '@/lib/format'
+import type { ActiveDiscountView } from '@/lib/bonus-box-overview'
 import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 
 export type BotScreen = 'home' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
 export const botScreens: BotScreen[] = ['home', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
 export type BotDevice = { id: string; title: string; platform: string }
-export type BotSpinResult = { prizeTitle: string; prizeDescription: string | null; promoCode: string | null; promoCodeExpiresAt: string | null; remainingAttempts: number }
+export type BotSpinResult = { prizeTitle: string; prizeDescription: string | null; promoCode: string | null; promoCodeExpiresAt: string | null; remainingAttempts: number; discountText?: string | null }
+
+// Результат открытия бокса для экрана бота; фактическая скидка может отличаться от выигранной.
+export function toBotSpinResult(spin: {
+  prize: { title: string; description: string | null }
+  promoCode: string | null
+  promoCodeExpiresAt: string | null
+  remainingAttempts: number
+  activeDiscount?: ActiveDiscountView | null
+}): BotSpinResult {
+  return {
+    prizeTitle: spin.prize.title,
+    prizeDescription: spin.prize.description,
+    promoCode: spin.promoCode,
+    promoCodeExpiresAt: spin.promoCodeExpiresAt,
+    remainingAttempts: spin.remainingAttempts,
+    discountText: spin.activeDiscount?.text ?? null,
+  }
+}
 export type BotTicket = { id: string; subject: string; status: string }
 export type BotThreadMessage = { from: 'user' | 'admin'; body: string; date: string; attachments?: Array<{ fileName: string; imageUrl?: string | null }> }
 export type BotPromoCode = { code: string; discountPercent: number; expiresAt: string | null }
@@ -86,7 +105,8 @@ export function buildRichScreen(input: RichScreenInput) {
         ['⏳ Осталось', sub.daysLeft == null ? 'Без ограничения' : `${Math.max(0, sub.daysLeft)} дней`],
         ['📱 Устройства', `${data.deviceCount} из ${sub.deviceLimit ?? 'без лимита'}`],
       ]))
-      else parts.push('<p>Выберите тариф — и весь сервис заработает: VPN, устройства, бонусы и поддержка.</p>')
+      if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
+      if (!sub) parts.push('<p>Выберите тариф — и весь сервис заработает: VPN, устройства, бонусы и поддержка.</p>')
       parts.push(row(cb('🔌 Подключить VPN', 'connect', 'success'), cb('💎 Тарифы', 'plans')),
         row(cb('📱 Устройства', 'devices'), cb('💳 Платежи', 'billing')),
         row(cb('🎁 Бонусы', 'bonus'), cb('🔔 Уведомления', 'notifications')))
@@ -125,6 +145,7 @@ export function buildRichScreen(input: RichScreenInput) {
     }
     case 'devices': {
       parts.push(`<p>Подключено устройств: <b>${data.deviceCount}</b>${sub?.deviceLimit ? ` из ${sub.deviceLimit}` : ''}. Список синхронизирован с кабинетом.</p>`)
+      if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
       if (!input.devices?.length) parts.push('<p>Подключённых устройств пока нет. Откройте инструкцию и добавьте первое.</p>')
       if (input.devices?.length) {
         parts.push(table(input.devices.map(device => [device.title, device.platform])),
@@ -326,6 +347,7 @@ export function buildSpinResultScreen(input: RichScreenInput, spin: BotSpinResul
   const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🎡 Колесо подарков</h3>',
     `<h4>🎉 ${escape(spin.prizeTitle)}</h4>`]
   if (spin.prizeDescription) parts.push(`<p>${escape(spin.prizeDescription)}</p>`)
+  if (spin.discountText) parts.push(`<p>${escape(spin.discountText)}</p>`)
   if (spin.promoCode) {
     parts.push(table([['Промокод', spin.promoCode], ...(spin.promoCodeExpiresAt ? [['Действует до', new Date(spin.promoCodeExpiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })]] as string[][] : [])]),
       row(cb(`🏷 Применить ${spin.promoCode}`, `promo:${spin.promoCode}`, 'success'), copyBtn('📋 Скопировать', spin.promoCode)))

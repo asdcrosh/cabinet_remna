@@ -39,6 +39,57 @@ export function bonusBoxHistoryWhere(filters: BonusBoxHistoryFilters): Prisma.Bo
   }
 }
 
+export type BonusBoxCostAudience = 'PAYING' | 'NON_PAYING' | 'UNKNOWN'
+
+export type BonusBoxCostByAudienceRow = {
+  audience: BonusBoxCostAudience
+  openings: number
+  costKopecks: number
+  // Открытия призов без оценки стоимости: их цена в costKopecks не попала.
+  unestimatedOpenings: number
+}
+
+// Призы, у которых стоимость по смыслу нулевая: их отсутствие оценки не искажает сумму.
+const COSTLESS_PRIZE_TYPES = new Set(['NO_PRIZE', 'BONUS_ATTEMPTS'])
+
+export async function getBonusBoxCostByAudience(now: Date = new Date()): Promise<BonusBoxCostByAudienceRow[]> {
+  const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const openings = await prisma.bonusBoxOpening.findMany({
+    where: { createdAt: { gte: from } },
+    select: { audience: true, prize: { select: { estimatedCostKopecks: true, type: true } } },
+  })
+  const rows = new Map<BonusBoxCostAudience, BonusBoxCostByAudienceRow>(
+    (['PAYING', 'NON_PAYING', 'UNKNOWN'] as const).map((audience) => [
+      audience,
+      { audience, openings: 0, costKopecks: 0, unestimatedOpenings: 0 },
+    ])
+  )
+  for (const opening of openings) {
+    const row = rows.get(opening.audience === 'PAYING' || opening.audience === 'NON_PAYING' ? opening.audience : 'UNKNOWN')!
+    row.openings += 1
+    const cost = opening.prize.estimatedCostKopecks
+    if (cost > 0) row.costKopecks += cost
+    else if (!COSTLESS_PRIZE_TYPES.has(opening.prize.type)) row.unestimatedOpenings += 1
+  }
+  return Array.from(rows.values())
+}
+
+// Шанс приза внутри пула каждой аудитории: ALL входит в оба пула, PAYING и NON_PAYING — только в свой.
+export function bonusBoxPoolChances<T extends { audience: 'ALL' | 'PAYING' | 'NON_PAYING' }>(
+  prizes: T[],
+  weightOf: (prize: T) => number
+): Array<{ PAYING: number; NON_PAYING: number }> {
+  const inPool = (prize: T, audience: 'PAYING' | 'NON_PAYING') => prize.audience === 'ALL' || prize.audience === audience
+  const poolWeight = (audience: 'PAYING' | 'NON_PAYING') =>
+    prizes.reduce((sum, prize) => sum + (inPool(prize, audience) ? Math.max(0, weightOf(prize)) : 0), 0)
+  const totals = { PAYING: poolWeight('PAYING'), NON_PAYING: poolWeight('NON_PAYING') }
+  const chanceIn = (prize: T, audience: 'PAYING' | 'NON_PAYING') => {
+    const weight = Math.max(0, weightOf(prize))
+    return inPool(prize, audience) && totals[audience] > 0 && weight > 0 ? weight / totals[audience] : 0
+  }
+  return prizes.map((prize) => ({ PAYING: chanceIn(prize, 'PAYING'), NON_PAYING: chanceIn(prize, 'NON_PAYING') }))
+}
+
 export async function getBonusBoxAdminAnalytics(days = 30) {
   const now = new Date()
   const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000)

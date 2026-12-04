@@ -5,7 +5,9 @@ export type MiniAppOverview = {
   botCheckout?: { planId: string; methods: TelegramRubleMethod[] }
   name: string
   subscription: null | { title: string; description: string; usable: boolean; daysLeft: number | null;
-    expiresAt: string | null; planName: string; deviceLimit: number | null; pending: boolean }
+    expiresAt: string | null; planName: string; deviceLimit: number | null; pending: boolean
+    // Лимит выше уже включает временное устройство из рулетки; строка говорит, до какого числа.
+    rewardDeviceLine?: string | null }
   deviceCount: number
   support: boolean
   referrals: boolean

@@ -4,7 +4,9 @@ export type PrizeType =
   | "TRAFFIC_GB"
   | "PROMO_CODE_PERCENT"
   | "BONUS_ATTEMPTS"
-  | "NO_PRIZE";
+  | "NO_PRIZE"
+  | "NEXT_PURCHASE_DISCOUNT"
+  | "DEVICE_SLOT_DAYS";
 
 export type Rarity = "COMMON" | "RARE" | "EPIC" | "LEGENDARY";
 
@@ -17,6 +19,13 @@ export type BonusBoxPrizeView = {
   weight: number;
   rarity: Rarity;
   chance: number;
+  audience?: "ALL" | "PAYING" | "NON_PAYING";
+};
+
+export type ActiveDiscountView = {
+  percent: number;
+  expiresAt: string | null;
+  text: string;
 };
 
 export type BonusBoxOpeningView = {
@@ -109,6 +118,7 @@ export type BonusBoxEventView = {
 export type BonusBoxOverview = {
   config: BonusBoxConfigView;
   hasActiveSubscription: boolean;
+  activeDiscount: ActiveDiscountView | null;
   attemptsCount: number;
   welcomeAttemptsCount: number;
   canOpenReason: string | null;
@@ -133,6 +143,7 @@ export type OpenBoxResponse = {
   promoCodeExpiresAt: string | null;
   remainingAttempts: number;
   remoteSynced: boolean;
+  activeDiscount?: ActiveDiscountView | null;
 };
 
 export type BonusBoxTab = "missions" | "outcomes" | "history";

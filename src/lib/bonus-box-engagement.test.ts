@@ -296,6 +296,7 @@ function prize(id: string, weight: number): BonusBoxPrize {
   return {
     id,
     title: id,
+    audience: 'ALL' as const,
     description: null,
     type: 'BONUS_ATTEMPTS',
     internalSquads: [],

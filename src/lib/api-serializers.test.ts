@@ -15,6 +15,8 @@ describe('api serializers', () => {
       trafficUsedBytes: 250n,
       lifetimeUsedBytes: 500n,
       deviceLimit: 5,
+      rewardDeviceSlots: 0,
+      rewardDeviceExpireAt: null,
       lastSyncedAt: new Date('2026-01-02T00:00:00.000Z'),
       pendingSync: false,
       whitelistAddonActive: false,

@@ -24,6 +24,8 @@ import { getAvailableUserPromoCodesByPlan, type AvailableUserPromoCode } from '@
 import { HomeWhitelistAddon } from '@/components/dashboard/home-whitelist-addon'
 import { HomeDeviceAddon } from '@/components/dashboard/home-device-addon'
 import { formatPrice } from '@/lib/format'
+import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
+import { getActiveDiscountView } from '@/lib/bonus-box'
 
 export const dynamic = 'force-dynamic'
 const PAGE_SIZE = 20
@@ -99,7 +101,11 @@ export default async function BillingPage({
     getRetentionState(session.uid),
     prisma.user.findUnique({
       where: { id: session.uid },
-      select: { personalDiscountPercent: true },
+      select: {
+        personalDiscountPercent: true,
+        nextPurchaseDiscountPercent: true,
+        nextPurchaseDiscountExpiresAt: true,
+      },
     }),
   ])
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -127,6 +133,14 @@ export default async function BillingPage({
   const canManageActiveSubscription = Boolean(currentSubscription
     && ['ACTIVE', 'LIMITED'].includes(currentSubscription.status)
     && currentSubscription.expireAt > new Date())
+
+  const nextPurchasePercent = discountUser
+    ? effectiveNextPurchaseDiscountPercent(discountUser)
+    : 0
+  // Текст как у рулетки: «на покупку» для пользователя без оплаченной подписки.
+  const nextPurchaseDiscountText = discountUser && nextPurchasePercent > 0
+    ? (await getActiveDiscountView(session.uid))?.text ?? null
+    : null
 
   const v2 = features.newDesign
   // Новый дизайн: без подписки и без платежей раздел сразу открывает выбор тарифа.
@@ -193,6 +207,12 @@ export default async function BillingPage({
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500 dark:text-slate-400">Выберите тариф. После подтверждения оплаты здесь появятся срок доступа и условия продления.</p>
           <Link href="/dashboard/plans" className="btn-primary mt-4 w-full sm:w-auto"><CreditCard className="h-4 w-4" />Выбрать тариф</Link>
         </section>
+      )}
+
+      {nextPurchaseDiscountText && (
+        <p className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm font-medium text-slate-950 dark:border-amber-400/20 dark:bg-amber-400/[0.06] dark:text-white">
+          {nextPurchaseDiscountText}
+        </p>
       )}
 
       {whitelistAddonOffer || deviceAddonOffer ? (

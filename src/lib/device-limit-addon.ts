@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from './remnawave'
+import { remnawaveDeviceLimitFor } from './reward-device-slots'
 
 export const DEVICE_LIMIT_ADDON_RECEIPT_NAME = 'Дополнительные устройства'
 
@@ -78,8 +79,9 @@ export async function provisionDeviceLimitAddon(paymentId: string) {
     return { subscription, remnawaveUser: null, isNew: false, idempotent: true }
   }
 
+  // Subscription.deviceLimit — оплаченный лимит; временное устройство из рулетки сверху.
   const updated = await remnawave.updateUser(remnawaveUserReference(payment.user), {
-    hwidDeviceLimit: targetLimit,
+    hwidDeviceLimit: remnawaveDeviceLimitFor(targetLimit, subscription),
   })
   const provisionedAt = payment.paidAt ?? new Date()
   const savedSubscription = await prisma.$transaction(async (tx) => {
@@ -118,7 +120,7 @@ export async function revokeDeviceLimitAddonForPayment(paymentId: string) {
   if (!hasRemnawaveUserReference(payment.user)) throw new Error('Профиль Remnawave не найден')
 
   await remnawave.updateUser(remnawaveUserReference(payment.user), {
-    hwidDeviceLimit: snapshot.fromLimit,
+    hwidDeviceLimit: remnawaveDeviceLimitFor(snapshot.fromLimit, subscription),
   })
   await prisma.subscription.updateMany({
     where: {

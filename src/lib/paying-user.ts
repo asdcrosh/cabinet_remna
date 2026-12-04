@@ -1,7 +1,7 @@
 import type { SubscriptionAccessType, SubscriptionStatus } from '@prisma/client'
 import { prisma } from './prisma'
 
-const ACTIVE_STATUSES: SubscriptionStatus[] = ['ACTIVE', 'LIMITED']
+export const ACTIVE_STATUSES: SubscriptionStatus[] = ['ACTIVE', 'LIMITED']
 
 export function isPayingSubscription(
   input: {

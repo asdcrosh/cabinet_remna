@@ -1050,6 +1050,11 @@ export function BonusBoxClient({
             {data.promoMerge?.enabled && (
               <PromoMergePanel merge={data.promoMerge} onMerged={refreshOverview} />
             )}
+            {data.activeDiscount && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm font-medium text-slate-950 dark:border-amber-400/20 dark:bg-amber-400/[0.06] dark:text-white">
+                {data.activeDiscount.text}
+              </div>
+            )}
             {data.activePromoRewards.length > 0 && (
               <ActivePromoRewards
                 rewards={data.activePromoRewards}
@@ -1236,6 +1241,10 @@ function BonusWheelResultOverlay({
             <span>{result.promoCode}</span>
             {result.promoCodeExpiresAt && <small>до {formatDateOnly(result.promoCodeExpiresAt)}</small>}
           </div>
+        )}
+
+        {result.activeDiscount && (
+          <div className="bonus-wheel-result-sync">{result.activeDiscount.text}</div>
         )}
 
         {!result.remoteSynced && prizeRequiresSubscription(result.prize) && (

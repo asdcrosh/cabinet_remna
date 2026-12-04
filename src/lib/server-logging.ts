@@ -1,6 +1,14 @@
-import { logError, logInfo } from './logger'
+import { logError, logInfo, logWarn } from './logger'
 
 let registered = false
+
+// Клиент закрыл соединение посреди запроса (Node: «aborted», ECONNRESET).
+// Это не сбой сервера: процесс должен жить дальше.
+export function isClientAbortError(error: unknown): boolean {
+  return error instanceof Error
+    && error.message === 'aborted'
+    && (error as NodeJS.ErrnoException).code === 'ECONNRESET'
+}
 
 export function registerServerLogging() {
   if (registered) return
@@ -17,6 +25,10 @@ export function registerServerLogging() {
   })
 
   process.on('uncaughtException', (error) => {
+    if (isClientAbortError(error)) {
+      logWarn('process.client_aborted', { message: error.message })
+      return
+    }
     logError('process.uncaught_exception', error)
     process.exit(1)
   })
