@@ -519,9 +519,10 @@ export function buildBroadcastPreviewScreen(input: RichScreenInput, draft: { the
 
 // Рассылка поставлена в очередь.
 export function buildBroadcastSentScreen(input: RichScreenInput, stats: { themeLabel: string; recipients: number;
-  limited: boolean; channelPosted?: boolean }) {
+  limited: boolean; channelPosted?: boolean; frequencySkipped?: number }) {
   const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🚀 Рассылка в очереди</h3>',
     table([['Тема', stats.themeLabel], ['👥 Получателей', String(stats.recipients)],
+      ...(stats.frequencySkipped && stats.frequencySkipped > 0 ? [[`Пропущено по лимиту частоты: ${stats.frequencySkipped}`]] : []),
       ['📣 Канал', stats.channelPosted ? 'Отправлено' : 'Не отправлено']])]
   if (stats.limited) parts.push('<p>⚠️ Достигнут лимит в 5000 получателей — часть аудитории не вошла.</p>')
   if (stats.channelPosted === false) parts.push('<p>⚠️ Пост в канал не ушёл — проверьте, что бот администратор канала с правом публикации.</p>')

@@ -19,6 +19,8 @@ export type BroadcastTheme = {
   title: string
   segment: BroadcastSegment
   segmentLabel: string
+  // Служебная тема: не попадает под лимит частоты рекламных рассылок.
+  service?: boolean
   button: { label: string; screen: string } | null
   hint: string
 }
@@ -66,6 +68,7 @@ export const broadcastThemes: BroadcastTheme[] = [
     title: 'Поддержка',
     segment: 'ALL',
     segmentLabel: 'Все пользователи',
+    service: true,
     button: { label: '🛟 Написать в поддержку', screen: 'support' },
     hint: 'Изменения в работе поддержки, график ответов, разбор частых вопросов.',
   },
@@ -202,6 +205,7 @@ export async function createBotBroadcast(adminUserId: string, themeKey: string, 
     body: validated.body,
     segment: theme.segment,
     channels: ['TELEGRAM'],
+    ...(theme.service ? { service: true } : {}),
     telegramBotButton: botButton,
     telegramImageFileId: image ?? null,
     createdById: admin.id,
@@ -235,7 +239,8 @@ export async function createBotBroadcast(adminUserId: string, themeKey: string, 
   // Тот же пост — в канал сервиса: кнопки бота заменяются ссылками-диаплинками.
   const channelPosted = await postBroadcastToChannel({
     text: validated.body, image: image ?? null, button: channelButtonFor(botButton) })
-  return { ok: true as const, theme, recipients: queued.recipients, limited: queued.limited, channelPosted }
+  return { ok: true as const, theme, recipients: queued.recipients, limited: queued.limited,
+    frequencySkipped: queued.frequencySkipped, channelPosted }
 }
 
 // В канале callback-кнопки бота бесполезны (бот отвечает только в личке),

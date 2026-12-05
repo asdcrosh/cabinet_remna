@@ -485,7 +485,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       const html = result.ok
         ? buildBroadcastSentScreen(await getBotScreenInput(callback.from.id, 'admin'),
           { themeLabel: result.theme.label, recipients: result.recipients, limited: result.limited,
-            channelPosted: result.channelPosted })
+            channelPosted: result.channelPosted, frequencySkipped: result.frequencySkipped })
         : await getBotBroadcastThemesScreen(callback.from.id, result.error)
       await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
       return

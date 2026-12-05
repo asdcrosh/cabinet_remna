@@ -9,6 +9,7 @@ import { createAdminNotification } from '@/lib/admin-notifications'
 import { rateLimit } from '@/lib/rate-limit'
 import { getBroadcastActionUrl, normalizeBroadcastActionHref } from '@/lib/broadcast-action-url'
 import { buildBroadcastAudiencePreview } from '@/lib/broadcast-audience'
+import { applyPromoFrequencyLimit } from '@/lib/broadcast-frequency'
 import { writeAuditLog } from '@/lib/audit-log'
 import { isFeatureEnabled } from '@/lib/feature-flags'
 import {
@@ -37,6 +38,7 @@ const schema = z.object({
   actionLabel: z.string().trim().max(32).optional().nullable(),
   actionOpenInTelegram: z.boolean().optional(),
   imageUrl: z.string().trim().url().max(600).optional().nullable().or(z.literal('')),
+  service: z.boolean().optional(),
   testMode: z.boolean().optional(),
   previewMode: z.boolean().optional(),
 })
@@ -65,6 +67,8 @@ const broadcastCampaignSelect = {
   emailFailed: true,
   emailUnknown: true,
   limited: true,
+  service: true,
+  frequencySkipped: true,
   createdAt: true,
   createdBy: { select: { email: true, name: true } },
 } satisfies Prisma.BroadcastCampaignSelect
@@ -128,8 +132,12 @@ export const POST = withAuth(async (req: Request) => {
     : await findBroadcastUsers(segment, inactiveDays ?? DEFAULT_INACTIVE_DAYS, input.channels)
 
   if (input.previewMode) {
+    const { users: allowedUsers, skipped } = await applyPromoFrequencyLimit(users, {
+      service: Boolean(input.service) || Boolean(input.testMode),
+      now: new Date(),
+    })
     return jsonResponse({
-      preview: buildBroadcastAudiencePreview(users, channels),
+      preview: { ...buildBroadcastAudiencePreview(allowedUsers, channels), frequencySkipped: skipped },
       limited: users.length === MAX_RECIPIENTS,
     })
   }
@@ -207,6 +215,7 @@ export const POST = withAuth(async (req: Request) => {
     actionLabel,
     actionOpenInTelegram: input.actionOpenInTelegram,
     imageUrl,
+    service: input.service,
     createdById: session.uid,
   })
 
@@ -236,6 +245,8 @@ export const POST = withAuth(async (req: Request) => {
       channels: campaign.channels,
       recipients: queued.recipients,
       limited: queued.limited,
+      service: Boolean(input.service),
+      frequencySkipped: queued.frequencySkipped,
     },
     request: req,
   })

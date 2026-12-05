@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   rateLimitKey: vi.fn(async () => ({ ok: true, retryAfter: 0 })),
   createAdminNotification: vi.fn(async () => {}),
   writeAuditLog: vi.fn(async () => {}),
-  createBroadcastCampaign: vi.fn(async () => ({ campaignId: 'camp-1', batchKey: 'batch-1', recipients: 42, limited: false })),
+  createBroadcastCampaign: vi.fn(async () => ({ campaignId: 'camp-1', batchKey: 'batch-1', recipients: 42, limited: false, frequencySkipped: 0 })),
 }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.prisma }))
@@ -113,7 +113,7 @@ describe('createBotBroadcast', () => {
     vi.clearAllMocks()
     mocks.isFeatureEnabled.mockResolvedValue(true)
     mocks.rateLimitKey.mockResolvedValue({ ok: true, retryAfter: 0 })
-    mocks.createBroadcastCampaign.mockResolvedValue({ campaignId: 'camp-1', batchKey: 'batch-1', recipients: 42, limited: false })
+    mocks.createBroadcastCampaign.mockResolvedValue({ campaignId: 'camp-1', batchKey: 'batch-1', recipients: 42, limited: false, frequencySkipped: 0 })
     mocks.prisma.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'ADMIN' })
   })
 
@@ -133,7 +133,7 @@ describe('createBotBroadcast', () => {
 
   it('queues a campaign with the theme button and segment', async () => {
     const result = await createBotBroadcast('admin-1', 'promo', 'Скидка 20% до конца недели')
-    expect(result).toEqual({ ok: true, theme: findBroadcastTheme('promo'), recipients: 42, limited: false, channelPosted: false })
+    expect(result).toEqual({ ok: true, theme: findBroadcastTheme('promo'), recipients: 42, limited: false, frequencySkipped: 0, channelPosted: false })
     expect(mocks.createBroadcastCampaign).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Акция',
       body: 'Скидка 20% до конца недели',
@@ -144,6 +144,23 @@ describe('createBotBroadcast', () => {
     }))
     expect(mocks.createAdminNotification).toHaveBeenCalled()
     expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_BROADCAST_CREATED' }))
+  })
+
+  it('marks the support theme as service and leaves promo regular', async () => {
+    expect(findBroadcastTheme('support')?.service).toBe(true)
+    expect(findBroadcastTheme('promo')?.service).toBeUndefined()
+
+    await createBotBroadcast('admin-1', 'support', 'Поддержка отвечает быстрее')
+    expect(mocks.createBroadcastCampaign).toHaveBeenLastCalledWith(expect.objectContaining({ service: true }))
+
+    await createBotBroadcast('admin-1', 'promo', 'Скидка 20% до конца недели')
+    expect(mocks.createBroadcastCampaign).toHaveBeenLastCalledWith(expect.not.objectContaining({ service: true }))
+  })
+
+  it('returns how many users were skipped by the frequency limit', async () => {
+    mocks.createBroadcastCampaign.mockResolvedValue({ campaignId: 'camp-1', batchKey: 'batch-1', recipients: 40, limited: false, frequencySkipped: 2 })
+    const result = await createBotBroadcast('admin-1', 'promo', 'Скидка 20% до конца недели')
+    expect(result).toMatchObject({ ok: true, recipients: 40, frequencySkipped: 2 })
   })
 
   it('queues a buttonless campaign for the news theme', async () => {
@@ -239,5 +256,9 @@ describe('broadcast bot screens', () => {
     const sent = buildBroadcastSentScreen(input, { themeLabel: '🎉 Акция и скидки', recipients: 128, limited: false })
     expect(sent).toContain('128')
     expect(sent).toContain('avp:bc:new')
+    expect(sent).not.toContain('Пропущено по лимиту частоты')
+    const skipped = buildBroadcastSentScreen(input, { themeLabel: '🎉 Акция и скидки', recipients: 126, limited: false, frequencySkipped: 2 })
+    expect(skipped).toContain('Пропущено по лимиту частоты: 2')
+    expect(skipped.indexOf('Получателей')).toBeLessThan(skipped.indexOf('Пропущено по лимиту частоты'))
   })
 })
