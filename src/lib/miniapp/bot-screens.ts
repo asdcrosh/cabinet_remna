@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { logError } from '@/lib/logger'
 import { abandonReasonReply, buildRetryUrls, findOwnAbandonedPayment, parseAbandonReasonCode, resolveRetryOrder } from '@/lib/abandoned-checkout'
 import { getMiniAppOverview } from './overview'
-import { buildAbandonReplyScreen, buildAdminTicketsScreen, buildBroadcastThemesScreen, buildRichScreen, buildRichPaymentScreen, buildSupportThreadScreen, type BotPaymentQuote, type BotPromoCode, type BotScreen, type BotThreadMessage, type RichScreenInput } from './rich-screens'
+import { buildAbandonReplyScreen, buildAdminTicketsScreen, buildBroadcastThemesScreen, buildDeviceAddonScreen, buildRichScreen, buildRichPaymentScreen, buildSupportThreadScreen, type BotPaymentQuote, type BotPromoCode, type BotScreen, type BotThreadMessage, type RichScreenInput } from './rich-screens'
 import { broadcastThemes, broadcastThemeView } from './broadcast-bot'
 import { miniAppBannerUrl, miniAppUrl } from './config'
 import { botSupportAttachmentUrl } from './attachment-sign'
@@ -210,6 +210,19 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
   return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account, devices),
     { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices, retry)
+}
+
+// Экран докупки устройства: экран устройств плюс свежий грант на оплату в мини-приложении.
+export async function getBotDeviceAddonScreen(telegramId: number) {
+  const hasBotRublePayments = telegramRubleMethods('bot').length > 0
+  const [input, account, yookassaAvailable] = await Promise.all([
+    getBotScreenInput(telegramId, 'devices'),
+    prisma.user.findUnique({ where: { telegramId: BigInt(telegramId) }, select: { id: true } }),
+    hasBotRublePayments ? isYookassaConfigured() : false,
+  ])
+  const planId = input.overview?.deviceAddon?.planId
+  const grant = account && planId && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
+  return buildDeviceAddonScreen(input, grant)
 }
 
 // Проверяет, что промокод доступен именно этому пользователю (выдан ему и не использован).

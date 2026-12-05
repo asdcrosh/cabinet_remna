@@ -8,6 +8,7 @@ import type { MiniAppOverview } from './model'
 import { AuthError } from '@/lib/auth/guard'
 import { starsEnabled, starsRateKopecks } from './stars'
 import { isAdminRole } from '@/lib/auth/roles'
+import { quoteDeviceAddon } from '@/lib/device-addon-quote'
 import { deviceLimitDisplay } from '@/lib/reward-device-slots'
 
 export async function getMiniAppOverview(userId: string): Promise<MiniAppOverview> {
@@ -37,6 +38,7 @@ export async function getMiniAppOverview(userId: string): Promise<MiniAppOvervie
     local,
   )
   return {
+    deviceAddon: local ? quoteDeviceAddon(local, new Date()) : null,
     name: user.name?.split(' ')[0] || user.telegramUsername || 'друг',
     subscription: presentation ? { title: presentation.title, description: presentation.description,
       usable: presentation.usable, daysLeft: presentation.daysLeft, expiresAt: presentation.expireAt?.toISOString() ?? null,

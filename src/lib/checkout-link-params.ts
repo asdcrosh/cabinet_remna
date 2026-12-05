@@ -9,6 +9,20 @@ export function parseRequestedDevices(
   return value >= range.min && value <= range.max ? value : undefined
 }
 
+// Параметр devices ссылки «докупить устройство»: берём его, только если это один из предложенных лимитов,
+// иначе предвыбираем первый вариант.
+export function parseRequestedAddonLimit(
+  raw: string | null | undefined,
+  options: ReadonlyArray<{ targetLimit: number }>
+): number | undefined {
+  if (options.length === 0) return undefined
+  if (raw && /^\d{1,4}$/.test(raw)) {
+    const value = Number(raw)
+    if (options.some(option => option.targetLimit === value)) return value
+  }
+  return options[0]!.targetLimit
+}
+
 export function isCheckoutRequested(raw: string | null | undefined) {
   return raw === '1'
 }

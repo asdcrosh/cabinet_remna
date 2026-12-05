@@ -85,4 +85,27 @@ describe('Telegram payment method switches', () => {
       expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: undefined, channel: 'MINIAPP' },
     )
   })
+
+  it('lets the Mini App buy a device add-on through YooKassa only', async () => {
+    vi.stubEnv('TELEGRAM_MINIAPP_CARD_ENABLED', 'true')
+    vi.stubEnv('TELEGRAM_STARS_ENABLED', 'true')
+    const addon = { purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: 3, paymentMethodType: 'bank_card' }
+    expect((await checkout(addon)).status).toBe(200)
+    expect(createPaymentForUser).toHaveBeenCalledWith(
+      expect.any(Request), 'user-one', { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' },
+    )
+    const stars = await checkout({ provider: 'TELEGRAM_STARS', purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: 3 })
+    expect(stars.status).toBe(400)
+    expect(await stars.json()).toEqual({ error: 'Для Stars доступна покупка подписки без автопродления и дополнений' })
+    expect((await checkout({ purchaseType: 'WHITELIST_ADDON', paymentMethodType: 'bank_card' })).status).toBe(400)
+    expect(createPaymentForUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a bot grant signed for another plan on a device add-on', async () => {
+    vi.stubEnv('TELEGRAM_BOT_CARD_ENABLED', 'true')
+    const grant = createBotCheckoutGrant('user-one', 'plan-two')
+    const response = await checkout({ purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: 3, paymentMethodType: 'bank_card', botCheckoutGrant: grant })
+    expect(response.status).toBe(403)
+    expect(createPaymentForUser).not.toHaveBeenCalled()
+  })
 })

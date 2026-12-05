@@ -481,6 +481,7 @@ enum NotificationType {
   BROADCAST
   ACCOUNT_SECURITY
   PROMO_CODE_EXPIRING
+  DEVICE_LIMIT_REACHED
 }
 
 enum NotificationChannel {

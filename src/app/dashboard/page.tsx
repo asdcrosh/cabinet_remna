@@ -342,10 +342,9 @@ export default async function DashboardHome() {
         {pendingPayment}
         {remnawaveNotice}
         {overview}
+        {deviceAddonOffer ? <HomeDeviceAddon {...deviceAddonOffer} paymentProviders={paymentProviders} /> : null}
         {whitelistAddonOffer ? (
           <HomeWhitelistAddon {...whitelistAddonOffer} paymentProviders={paymentProviders} />
-        ) : deviceAddonOffer ? (
-          <HomeDeviceAddon {...deviceAddonOffer} paymentProviders={paymentProviders} />
         ) : whitelistPlan ? <HomeWhitelistPlans planId={whitelistPlan.id} /> : null}
         {features.bonusBox ? (
           <Suspense fallback={null}>

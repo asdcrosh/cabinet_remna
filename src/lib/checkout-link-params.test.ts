@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canAutoOpenCheckout, isCheckoutRequested, parseRequestedDevices } from './checkout-link-params'
+import { canAutoOpenCheckout, isCheckoutRequested, parseRequestedAddonLimit, parseRequestedDevices } from './checkout-link-params'
 
 describe('parseRequestedDevices', () => {
   const range = { min: 3, max: 10, adjustable: true }
@@ -43,5 +43,24 @@ describe('canAutoOpenCheckout', () => {
 
   it('открывает сразу, если в ссылке нет промокода', () => {
     expect(canAutoOpenCheckout({ hasLinkedPromo: false, promoStatus: 'validating' })).toBe(true)
+  })
+})
+
+describe('parseRequestedAddonLimit', () => {
+  const options = [{ targetLimit: 3 }, { targetLimit: 4 }, { targetLimit: 5 }]
+
+  it('preselects a requested limit that is among the options', () => {
+    expect(parseRequestedAddonLimit('4', options)).toBe(4)
+    expect(parseRequestedAddonLimit('5', options)).toBe(5)
+  })
+
+  it('falls back to the first option when the value is missing, malformed or out of range', () => {
+    for (const raw of [null, undefined, '', 'abc', '3.5', '-4', '2', '6', '999999', '0']) {
+      expect(parseRequestedAddonLimit(raw, options)).toBe(3)
+    }
+  })
+
+  it('returns undefined without options', () => {
+    expect(parseRequestedAddonLimit('4', [])).toBeUndefined()
   })
 })

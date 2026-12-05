@@ -5,7 +5,7 @@ import { downloadTelegramFile, miniAppBotCall } from './bot-api'
 import { miniAppUrl } from './config'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { getBotAbandonReplyScreen, getBotAdminThreadScreen, getBotAdminTicketsScreen, getBotBroadcastThemesScreen, getBotPaymentScreen, getBotPlansPromoScreen, getBotRetryScreen, getBotScreen, getBotScreenInput, getBotSupportThreadScreen, validateBotPromoCode } from './bot-screens'
+import { getBotAbandonReplyScreen, getBotAdminThreadScreen, getBotAdminTicketsScreen, getBotBroadcastThemesScreen, getBotDeviceAddonScreen, getBotPaymentScreen, getBotPlansPromoScreen, getBotRetryScreen, getBotScreen, getBotScreenInput, getBotSupportThreadScreen, validateBotPromoCode } from './bot-screens'
 import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
 import { broadcastThemeView, createBotBroadcast, extractBroadcastButton, findBroadcastTheme, parseBroadcastDraft, serializeBroadcastDraft, validateBroadcastText, type BroadcastDraft } from './broadcast-bot'
 import { channelGate, claimChannelReward } from './channel-referrals'
@@ -241,6 +241,11 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       const html = promo
         ? await getBotPaymentScreen(callback.from.id, planId, promo)
         : await getBotScreen(callback.from.id, 'plans', 'Промокод недоступен — возможно, он уже использован или истёк')
+      await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
+      return
+    }
+    if (action === 'addev') {
+      const html = await getBotDeviceAddonScreen(callback.from.id)
       await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
       return
     }

@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   visitCount: vi.fn(),
   rewardAggregate: vi.fn(),
   settings: vi.fn(),
+  notificationFindMany: vi.fn(),
+  logFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -15,11 +17,13 @@ vi.mock('@/lib/prisma', () => ({
     user: { findMany: mocks.userFindMany, count: mocks.userCount },
     referralLinkVisit: { count: mocks.visitCount },
     referralReward: { aggregate: mocks.rewardAggregate },
+    userNotification: { findMany: mocks.notificationFindMany },
+    notificationLog: { findMany: mocks.logFindMany },
   },
 }))
 vi.mock('@/lib/referral-settings', () => ({ getEffectiveReferralSettings: mocks.settings }))
 
-import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel, getReferralFunnel } from './product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getOnboardingFunnel, getDeviceUpsellFunnel, getReferralFunnel } from './product-analytics'
 import { referralQualifyingPaymentWhere } from './referral-rewards'
 
 describe('conversionPercent', () => {
@@ -187,5 +191,69 @@ describe('getReferralFunnel', () => {
     expect(mocks.userCount).toHaveBeenCalledWith({
       where: expect.objectContaining({ payments: { some: referralQualifyingPaymentWhere(1) } }),
     })
+  })
+})
+
+describe('getDeviceUpsellFunnel', () => {
+  const since = new Date('2026-11-01T00:00:00Z')
+  const now = new Date('2026-12-01T00:00:00Z')
+  const key = (id: string) => `DEVICE_LIMIT_REACHED:device-full:${id}:2026-12-10T00:00:00.000Z`
+  const day = (d: number) => new Date(Date.UTC(2026, 10, d))
+
+  it('считает предложения без дублей и покупки в течение 14 дней после предложения', async () => {
+    mocks.notificationFindMany.mockResolvedValueOnce([
+      { userId: 'u1', dedupeKey: key('s1'), createdAt: day(10) },
+      { userId: 'u2', dedupeKey: key('s2'), createdAt: day(12) },
+      { userId: 'u3', dedupeKey: key('s3'), createdAt: day(3) },
+    ])
+    mocks.logFindMany.mockResolvedValueOnce([
+      { userId: 'u1', dedupeKey: key('s1'), createdAt: day(10) },
+      { userId: 'u1', dedupeKey: key('s1'), createdAt: day(10) },
+      { userId: 'u4', dedupeKey: key('s4'), createdAt: day(20) },
+    ])
+    mocks.findMany.mockResolvedValueOnce([
+      { userId: 'u1', amountKopecks: 10000, createdAt: day(11) },
+      { userId: 'u2', amountKopecks: 5000, createdAt: day(26) },
+      { userId: 'u3', amountKopecks: 7000, createdAt: day(18) },
+      { userId: 'u4', amountKopecks: 3000, createdAt: day(19) },
+      { userId: 'u5', amountKopecks: 9000, createdAt: day(15) },
+    ])
+
+    const result = await getDeviceUpsellFunnel(since, now)
+
+    expect(result).toEqual({ offersSent: 4, purchasesAfterOffer: 2, revenueKopecks: 15000, purchasesTotal: 5 })
+    expect(mocks.notificationFindMany).toHaveBeenCalledWith({
+      where: { dedupeKey: { startsWith: 'DEVICE_LIMIT_REACHED:device-full:' }, createdAt: { gte: since } },
+      select: { userId: true, dedupeKey: true, createdAt: true },
+    })
+    expect(mocks.findMany).toHaveBeenCalledWith({
+      where: { purchaseType: 'DEVICE_LIMIT_ADDON', status: 'SUCCEEDED', createdAt: { gte: since, lte: now } },
+      select: { userId: true, amountKopecks: true, createdAt: true },
+    })
+  })
+
+  it('считает покупку один раз при нескольких предложениях и берёт раннее время дубля', async () => {
+    mocks.notificationFindMany.mockResolvedValueOnce([
+      { userId: 'u1', dedupeKey: key('s1'), createdAt: day(2) },
+      { userId: 'u1', dedupeKey: key('s2'), createdAt: day(10) },
+    ])
+    mocks.logFindMany.mockResolvedValueOnce([{ userId: 'u1', dedupeKey: key('s1'), createdAt: day(1) }])
+    mocks.findMany.mockResolvedValueOnce([{ userId: 'u1', amountKopecks: 10000, createdAt: day(12) }])
+
+    const result = await getDeviceUpsellFunnel(since, now)
+
+    expect(result).toEqual({ offersSent: 2, purchasesAfterOffer: 1, revenueKopecks: 10000, purchasesTotal: 1 })
+  })
+
+  it('не засчитывает покупку раньше предложения и возвращает нули без данных', async () => {
+    mocks.notificationFindMany.mockResolvedValueOnce([{ userId: 'u1', dedupeKey: key('s1'), createdAt: day(10) }])
+    mocks.logFindMany.mockResolvedValueOnce([])
+    mocks.findMany.mockResolvedValueOnce([{ userId: 'u1', amountKopecks: 10000, createdAt: day(9) }])
+    expect(await getDeviceUpsellFunnel(since, now)).toEqual({ offersSent: 1, purchasesAfterOffer: 0, revenueKopecks: 0, purchasesTotal: 1 })
+
+    mocks.notificationFindMany.mockResolvedValueOnce([])
+    mocks.logFindMany.mockResolvedValueOnce([])
+    mocks.findMany.mockResolvedValueOnce([])
+    expect(await getDeviceUpsellFunnel(since, now)).toEqual({ offersSent: 0, purchasesAfterOffer: 0, revenueKopecks: 0, purchasesTotal: 0 })
   })
 })

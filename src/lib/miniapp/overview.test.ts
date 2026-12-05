@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -72,5 +72,47 @@ describe('Mini App overview admin flag', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+  describe('deviceAddon', () => {
+    const now = new Date('2026-12-04T12:00:00.000Z')
+    function paidSubscription(plan: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'sub-1', planId: 'plan-30', accessType: 'PAID', status: 'ACTIVE',
+        expireAt: new Date('2027-01-03T12:00:00.000Z'), graceExpireAt: null, pendingSync: false,
+        deviceLimit: 2, rewardDeviceSlots: 0, rewardDeviceExpireAt: null,
+        plan: { name: 'Доступ 30 дн.', unlimitedDuration: false, unlimitedDevices: false, deviceLimit: 2,
+          maxDeviceLimit: 5, deviceAddonEnabled: true, extraDevicePriceKopecks: 10000, durationDays: 30, ...plan },
+        ...overrides,
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(now)
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('offers the paid subscriber the next device limit first', async () => {
+      mocks.findUnique.mockResolvedValue({ ...account('USER'), subscriptions: [paidSubscription({})] })
+      const { deviceAddon } = await getMiniAppOverview('user-1')
+      expect(deviceAddon).toMatchObject({ planId: 'plan-30', subscriptionId: 'sub-1', currentLimit: 2, maxLimit: 5 })
+      expect(deviceAddon?.options[0]).toEqual({ targetLimit: 3, priceKopecks: expect.any(Number) })
+      expect(deviceAddon?.options[0]!.priceKopecks).toBeGreaterThan(0)
+    })
+
+    it('has no offer on an unlimited-devices plan', async () => {
+      mocks.findUnique.mockResolvedValue({ ...account('USER'), subscriptions: [paidSubscription({ unlimitedDevices: true }, { deviceLimit: null })] })
+      expect((await getMiniAppOverview('user-1')).deviceAddon).toBeNull()
+    })
+
+    it('has no offer when the limit is already at the maximum', async () => {
+      mocks.findUnique.mockResolvedValue({ ...account('USER'), subscriptions: [paidSubscription({}, { deviceLimit: 5 })] })
+      expect((await getMiniAppOverview('user-1')).deviceAddon).toBeNull()
+    })
+
+    it('has no offer without a subscription', async () => {
+      mocks.findUnique.mockResolvedValue(account('USER'))
+      expect((await getMiniAppOverview('user-1')).deviceAddon).toBeNull()
+    })
   })
 })

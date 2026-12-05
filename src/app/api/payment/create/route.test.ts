@@ -236,6 +236,32 @@ describe('payment create route', () => {
     }))
   })
 
+  it('lets Telegram pay a device add-on through YooKassa without promo or auto-renewal', async () => {
+    const expireAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, telegramId: 123n })
+    mocks.getRemnawaveUser.mockResolvedValue({ response: { expireAt: expireAt.toISOString() } })
+    mocks.prisma.subscription.findFirst.mockResolvedValue({
+      id: 'subscription-1', userId: user.id, planId: plan.id, status: 'ACTIVE', expireAt, deviceLimit: 5,
+      plan: { id: plan.id, name: plan.name },
+    })
+    mocks.txPaymentCreate.mockResolvedValue({
+      ...localPayment, subscriptionId: 'subscription-1', purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: 6, amountKopecks: 5000,
+    })
+    const addon = { purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: 6 }
+    const response = await createPaymentForUser(paymentRequest(addon), user.id, { telegramBot: true, paymentMethodType: 'bank_card', channel: 'MINIAPP' })
+    expect(response.status).toBe(200)
+    expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ purchaseType: 'DEVICE_LIMIT_ADDON', deviceLimit: '6' }),
+      returnUrl: `https://cabinet.example/miniapp?tab=devices&paid=1&payment=${localPayment.id}`,
+    }))
+    mocks.createPayment.mockClear()
+    for (const extra of [{ promoCode: 'SALE' }, { autoRenewalConsent: true }, { whitelistAddon: true }]) {
+      expect((await createPaymentForUser(paymentRequest({ ...addon, ...extra }), user.id, { telegramBot: true })).status).toBe(400)
+    }
+    expect((await createPaymentForUser(paymentRequest({ ...addon, provider: 'PLATEGA' }), user.id, { telegramBot: true })).status).toBe(400)
+    expect(mocks.createPayment).not.toHaveBeenCalled()
+  })
+
   it('creates a Stars invoice only for the authenticated Telegram account', async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ ...user, email: 'telegram-123@pending.invalid', emailVerifiedAt: null, telegramId: 123n })
     const request = paymentRequest({ provider: 'TELEGRAM_STARS' })

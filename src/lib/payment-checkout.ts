@@ -99,7 +99,9 @@ export async function createPaymentForUser(
   const miniAppCardSubscription = options.telegramBot && provider === 'YOOKASSA'
     && purchaseType === 'SUBSCRIPTION' && !whitelistAddon
     && (!autoRenewalConsent || options.paymentMethodType === 'bank_card')
-  if (options.telegramBot && provider !== 'TELEGRAM_STARS' && !miniAppCardSubscription && (
+  const miniAppDeviceAddon = options.telegramBot && provider === 'YOOKASSA'
+    && purchaseType === 'DEVICE_LIMIT_ADDON' && !promoCode && !autoRenewalConsent && !whitelistAddon
+  if (options.telegramBot && provider !== 'TELEGRAM_STARS' && !miniAppCardSubscription && !miniAppDeviceAddon && (
     purchaseType !== 'WHITELIST_ADDON' || provider === 'PAYANYWAY'
     || promoCode || whitelistAddon || autoRenewalConsent
   )) {
@@ -763,7 +765,7 @@ export async function createPaymentForUser(
   const returnUrl = options.returnUrl ?? (options.mobileApp
     ? `${baseUrl}/app/payment-return?payment=${localPayment.id}`
     : options.telegramBot
-      ? `${baseUrl}/miniapp?tab=plans&paid=1&payment=${localPayment.id}`
+      ? `${baseUrl}/miniapp?tab=${isDeviceLimitAddon ? 'devices' : 'plans'}&paid=1&payment=${localPayment.id}`
       : `${baseUrl}/dashboard/billing?paid=1&payment=${localPayment.id}`)
   const description = isWhitelistAddon
     ? WHITELIST_ADDON_RECEIPT_NAME

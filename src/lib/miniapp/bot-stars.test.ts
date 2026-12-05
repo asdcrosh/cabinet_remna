@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   settle: vi.fn(), refund: vi.fn(), getBotScreen: vi.fn(),
   findPayment: vi.fn(), updatePayment: vi.fn(),
   findFirstUser: vi.fn(), updateManyUser: vi.fn(),
-  retryScreen: vi.fn(), abandonReplyScreen: vi.fn(),
+  retryScreen: vi.fn(), abandonReplyScreen: vi.fn(), deviceAddonScreen: vi.fn(),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall }))
@@ -15,7 +15,8 @@ vi.mock('./stars', () => ({ starsEnabled: () => true }))
 vi.mock('./stars-payments', () => ({ answerStarsPreCheckout: vi.fn(), isOurStarsPayload: vi.fn(),
   refundStarsPayment: mocks.refund, settleStarsPayment: mocks.settle }))
 vi.mock('./bot-screens', () => ({ getBotScreen: mocks.getBotScreen, getBotPaymentScreen: mocks.paymentScreen,
-  getBotRetryScreen: mocks.retryScreen, getBotAbandonReplyScreen: mocks.abandonReplyScreen }))
+  getBotRetryScreen: mocks.retryScreen, getBotAbandonReplyScreen: mocks.abandonReplyScreen,
+  getBotDeviceAddonScreen: mocks.deviceAddonScreen }))
 vi.mock('./rich-screens', () => ({ botScreens: [],
   buildStarsInvoiceScreen: vi.fn(() => '<h3>⭐ Счёт на оплату</h3>') }))
 vi.mock('./channel-referrals', () => ({ claimChannelReward: vi.fn(), channelGate: vi.fn(async () => null) }))
@@ -42,6 +43,7 @@ describe('Telegram bot Stars checkout', () => {
     mocks.checkout.mockResolvedValue(Response.json({ confirmationUrl: 'https://t.me/$invoice',
       localPaymentId: 'ck12345678901234567890', starsAmount: 44 }))
     mocks.paymentScreen.mockResolvedValue('<h3>Выберите способ оплаты</h3>')
+    mocks.deviceAddonScreen.mockResolvedValue('<h3>Докупка устройства</h3>')
     mocks.findPayment.mockResolvedValue(null)
     mocks.updatePayment.mockResolvedValue({})
     mocks.findFirstUser.mockResolvedValue(null)
@@ -83,6 +85,17 @@ describe('Telegram bot Stars checkout', () => {
     expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
       chat_id: 123, message_id: 4, rich_message: { html: '<h3>Ответ</h3>' },
     }))
+  })
+
+  it('opens the device add-on screen without creating a charge', async () => {
+    await handleMiniAppUpdate({ update_id: 2, callback_query: { id: 'callback-2', from: { id: 123 },
+      data: 'avp:addev', message: { message_id: 2, chat: { id: 123, type: 'private' } } } })
+
+    expect(mocks.deviceAddonScreen).toHaveBeenCalledWith(123)
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
+      chat_id: 123, message_id: 2, rich_message: { html: '<h3>Докупка устройства</h3>' },
+    }))
+    expect(mocks.checkout).not.toHaveBeenCalled()
   })
 
   it('opens the payment method screen without creating a charge', async () => {

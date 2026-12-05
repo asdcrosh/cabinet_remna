@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, Bell, Check, CheckCheck, Gift, LifeBuoy, Megaphone, ShieldAlert, WalletCards } from 'lucide-react'
+import { ArrowRight, Bell, Check, CheckCheck, Gift, LifeBuoy, Megaphone, MonitorSmartphone, ShieldAlert, WalletCards } from 'lucide-react'
 import type { UserNotificationView } from '@/lib/user-notifications'
 import {
   groupNotifications,
@@ -272,10 +272,12 @@ function defaultActionLabel(type: UserNotificationView['type']) {
   if (type === 'SUBSCRIPTION_EXPIRING' || type === 'SUBSCRIPTION_TERMINATED') return 'Продлить'
   if (type === 'SUPPORT_REPLY') return 'Открыть ответ'
   if (type === 'BONUS_GRANTED') return 'Открыть бонус'
+  if (type === 'DEVICE_LIMIT_REACHED') return 'Добавить устройство'
   return 'Открыть'
 }
 
 function notificationIcon(type: UserNotificationView['type']) {
+  if (type === 'DEVICE_LIMIT_REACHED') return MonitorSmartphone
   const group = notificationGroup(type)
   if (group === 'payments') return WalletCards
   if (group === 'subscription') return ShieldAlert

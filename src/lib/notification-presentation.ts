@@ -37,7 +37,7 @@ export function groupNotifications(notifications: UserNotificationView[]) {
 
 export function notificationPriority(type: UserNotificationView['type']): NotificationPriority {
   if (type === 'PAYMENT_FAILED' || type === 'PAYMENT_STUCK' || type === 'SUBSCRIPTION_TERMINATED' || type === 'TRAFFIC_LIMIT') return 'action'
-  if (type === 'SUBSCRIPTION_EXPIRING' || type === 'WHITELIST_ADDON_EXPIRING' || type === 'SUPPORT_REPLY') return 'attention'
+  if (type === 'SUBSCRIPTION_EXPIRING' || type === 'WHITELIST_ADDON_EXPIRING' || type === 'DEVICE_LIMIT_REACHED' || type === 'SUPPORT_REPLY') return 'attention'
   return 'updates'
 }
 
@@ -46,6 +46,7 @@ export function notificationGroup(type: UserNotificationView['type']): Notificat
   if (
     type === 'SUBSCRIPTION_EXPIRING'
     || type === 'WHITELIST_ADDON_EXPIRING'
+    || type === 'DEVICE_LIMIT_REACHED'
     || type === 'SUBSCRIPTION_TERMINATED'
     || type === 'SUBSCRIPTION_PAUSED'
     || type === 'SUBSCRIPTION_RESUMED'
