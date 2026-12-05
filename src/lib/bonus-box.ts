@@ -123,6 +123,7 @@ export type BonusBoxSettings = {
   promoMergeEnabled: boolean
   promoMergeCoefficient: number
   promoMergeCapPercent: number
+  weeklyReminderEnabled: boolean
 }
 
 export class BonusBoxError extends Error {
@@ -315,6 +316,7 @@ export async function getBonusBoxSettings(
     promoMergeEnabled: settings?.promoMergeEnabled ?? config.promoMergeEnabled,
     promoMergeCoefficient: clamp(settings?.promoMergeCoefficient ?? config.promoMergeCoefficient, 10, 100),
     promoMergeCapPercent: clamp(settings?.promoMergeCapPercent ?? config.promoMergeCapPercent, 5, 99),
+    weeklyReminderEnabled: settings?.weeklyReminderEnabled ?? true,
   }
 }
 
@@ -330,6 +332,7 @@ export async function updateBonusBoxSettings(input: BonusBoxSettings) {
       promoMergeEnabled: input.promoMergeEnabled,
       promoMergeCoefficient: clamp(input.promoMergeCoefficient, 10, 100),
       promoMergeCapPercent: clamp(input.promoMergeCapPercent, 5, 99),
+      weeklyReminderEnabled: input.weeklyReminderEnabled,
     },
     update: {
       pityEnabled: input.pityEnabled,
@@ -339,6 +342,7 @@ export async function updateBonusBoxSettings(input: BonusBoxSettings) {
       promoMergeEnabled: input.promoMergeEnabled,
       promoMergeCoefficient: clamp(input.promoMergeCoefficient, 10, 100),
       promoMergeCapPercent: clamp(input.promoMergeCapPercent, 5, 99),
+      weeklyReminderEnabled: input.weeklyReminderEnabled,
     },
   })
 }

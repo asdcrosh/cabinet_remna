@@ -10,6 +10,7 @@ export type BonusBoxSettingsAdminRow = {
   promoMergeEnabled: boolean
   promoMergeCoefficient: number
   promoMergeCapPercent: number
+  weeklyReminderEnabled: boolean
 }
 
 export type BonusBoxPrizeAdminRow = {

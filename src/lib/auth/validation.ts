@@ -296,6 +296,7 @@ export const adminBonusBoxSettingsSchema = z.object({
   promoMergeEnabled: z.boolean().default(true),
   promoMergeCoefficient: z.coerce.number().int().min(10, 'Минимум 10%').max(100, 'Максимум 100%').default(70),
   promoMergeCapPercent: z.coerce.number().int().min(5, 'Минимум 5%').max(99, 'Максимум 99%').default(30),
+  weeklyReminderEnabled: z.boolean().default(true),
 })
 
 const adminPlanBaseSchema = z.object({

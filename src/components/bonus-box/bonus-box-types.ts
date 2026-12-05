@@ -56,6 +56,7 @@ export type BonusBoxConfigView = {
   promoMergeEnabled?: boolean;
   promoMergeCoefficient?: number;
   promoMergeCapPercent?: number;
+  weeklyReminderEnabled?: boolean;
 };
 
 export type BonusBoxPityProgress = {

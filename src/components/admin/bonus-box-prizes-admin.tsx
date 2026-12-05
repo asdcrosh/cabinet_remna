@@ -291,6 +291,14 @@ export function BonusBoxPrizesAdmin({
             onChange: (value) => setSettingsForm((current) => ({ ...current, promoMergeCoefficient: value })),
           }}
         />
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-white/[0.035]">
+          <Switch
+            checked={settingsForm.weeklyReminderEnabled}
+            onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, weeklyReminderEnabled: checked }))}
+            label="Напоминание о рулетке"
+            description="В день еженедельной попытки вечером пишем тем, у кого есть неиспользованное вращение."
+          />
+        </div>
       </div>
       <div className="mt-3 flex justify-end">
         <button type="button" className="btn-primary w-full justify-center sm:w-auto" onClick={saveSettings} disabled={settingsLoading}>
