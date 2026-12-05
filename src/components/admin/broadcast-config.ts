@@ -42,6 +42,8 @@ export type BroadcastHistoryItem = {
   emailFailed: number
   emailUnknown: number
   limited: boolean
+  service: boolean
+  frequencySkipped: number
   createdAt: string
   createdBy: string | null
 }
