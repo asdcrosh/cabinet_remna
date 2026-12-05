@@ -21,12 +21,13 @@ export function isWeeklyReminderWindow(now: Date, weeklyDay: number) {
   return moscow.getUTCDay() === weeklyDay && moscow.getUTCHours() >= REMINDER_FROM_HOUR_MSK
 }
 
-export function weeklyReminderDedupeKey(now: Date, weeklyDay: number) {
+export function weeklyReminderDedupeKey(userId: string, now: Date, weeklyDay: number) {
   // Дата считается так же, как при начислении (полночь по часовому поясу сервера).
   const date = getCurrentWeeklyBonusDate(now, weeklyDay)
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
-  return `bonus-weekly:${date.getFullYear()}-${month}-${day}`
+  // NotificationLog уникален по (канал, ключ) без привязки к пользователю — поэтому userId в ключе.
+  return `bonus-weekly:${userId}:${date.getFullYear()}-${month}-${day}`
 }
 
 function startOfMoscowDay(now: Date) {
@@ -50,7 +51,6 @@ export async function sendWeeklyBonusBoxReminders(options: {
   const settings = await getBonusBoxSettings()
   if (!settings.weeklyReminderEnabled) return result
 
-  const dedupeKey = weeklyReminderDedupeKey(now, config.weeklyDay)
   const dayStart = startOfMoscowDay(now)
   const appUrl = getAppUrl()
 
@@ -115,7 +115,7 @@ export async function sendWeeklyBonusBoxReminders(options: {
     const outcome = await notifyUser({
       userId,
       type: 'BONUS_GRANTED',
-      dedupeKey,
+      dedupeKey: weeklyReminderDedupeKey(userId, now, config.weeklyDay),
       title: TITLE,
       body: BODY,
       actionHref: ACTION_HREF,

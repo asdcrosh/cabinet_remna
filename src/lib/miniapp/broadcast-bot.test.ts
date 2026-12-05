@@ -143,7 +143,10 @@ describe('createBotBroadcast', () => {
       createdById: 'admin-1',
     }))
     expect(mocks.createAdminNotification).toHaveBeenCalled()
-    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_BROADCAST_CREATED' }))
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'ADMIN_BROADCAST_CREATED',
+      metadata: expect.objectContaining({ service: false, frequencySkipped: 0 }),
+    }))
   })
 
   it('marks the support theme as service and leaves promo regular', async () => {
@@ -155,6 +158,13 @@ describe('createBotBroadcast', () => {
 
     await createBotBroadcast('admin-1', 'promo', 'Скидка 20% до конца недели')
     expect(mocks.createBroadcastCampaign).toHaveBeenLastCalledWith(expect.not.objectContaining({ service: true }))
+  })
+
+  it('queues the incident theme as service', async () => {
+    expect(findBroadcastTheme('incident')?.service).toBe(true)
+    expect(findBroadcastTheme('news')?.service).toBeUndefined()
+    await createBotBroadcast('admin-1', 'incident', 'Сегодня возможны сбои из-за работ')
+    expect(mocks.createBroadcastCampaign).toHaveBeenLastCalledWith(expect.objectContaining({ service: true, segment: 'ALL', telegramBotButton: null }))
   })
 
   it('returns how many users were skipped by the frequency limit', async () => {
@@ -258,7 +268,8 @@ describe('broadcast bot screens', () => {
     expect(sent).toContain('avp:bc:new')
     expect(sent).not.toContain('Пропущено по лимиту частоты')
     const skipped = buildBroadcastSentScreen(input, { themeLabel: '🎉 Акция и скидки', recipients: 126, limited: false, frequencySkipped: 2 })
-    expect(skipped).toContain('Пропущено по лимиту частоты: 2')
-    expect(skipped.indexOf('Получателей')).toBeLessThan(skipped.indexOf('Пропущено по лимиту частоты'))
+    expect(skipped).toContain('⏸ Пропущено по лимиту')
+    expect(skipped.indexOf('Получателей')).toBeLessThan(skipped.indexOf('Пропущено по лимиту'))
+    expect(skipped).toMatch(/Пропущено по лимиту<\/[^>]+>\s*<[^>]+>2</)
   })
 })

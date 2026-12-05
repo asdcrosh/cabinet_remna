@@ -161,7 +161,10 @@ export function BroadcastAdmin({
         setHistory((current) => [result.campaign!, ...current].slice(0, 12))
         setHistoryTotal((current) => current + 1)
       }
-      if (!testMode) window.localStorage.removeItem(BROADCAST_DRAFT_KEY)
+      if (!testMode) {
+        window.localStorage.removeItem(BROADCAST_DRAFT_KEY)
+        setService(false)
+      }
       toast(testMode ? 'Тестовая рассылка отправлена вам' : result.queued ? 'Рассылка поставлена в очередь' : result.limited ? 'Рассылка отправлена первым 5000 получателей' : 'Рассылка отправлена', 'success')
     } catch {
       // apiFetch покажет ошибку.
@@ -251,6 +254,7 @@ export function BroadcastAdmin({
   }
 
   function applyTemplate(template: BroadcastTemplateItem) {
+    setService(false)
     setTitle(template.title)
     setBody(template.body)
     const nextSegment = normalizeSegment(template.segment)
@@ -306,6 +310,7 @@ export function BroadcastAdmin({
   }
 
   function applyHistoryItem(item: BroadcastHistoryItem) {
+    setService(Boolean(item.service))
     setTitle(item.title)
     setBody(item.body)
     const nextSegment = normalizeSegment(item.segment)

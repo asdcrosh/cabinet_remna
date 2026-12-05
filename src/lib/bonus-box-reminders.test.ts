@@ -55,7 +55,11 @@ describe('isWeeklyReminderWindow', () => {
 
 describe('weeklyReminderDedupeKey', () => {
   it('uses the weekly bonus date', () => {
-    expect(weeklyReminderDedupeKey(FRIDAY_EVENING, 5)).toBe('bonus-weekly:2026-12-11')
+    expect(weeklyReminderDedupeKey('u1', FRIDAY_EVENING, 5)).toBe('bonus-weekly:u1:2026-12-11')
+  })
+
+  it('gives different users different keys', () => {
+    expect(weeklyReminderDedupeKey('u1', FRIDAY_EVENING, 5)).not.toBe(weeklyReminderDedupeKey('u2', FRIDAY_EVENING, 5))
   })
 })
 
@@ -81,7 +85,7 @@ describe('sendWeeklyBonusBoxReminders', () => {
     expect(mocks.notifyUser).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'u1',
       type: 'BONUS_GRANTED',
-      dedupeKey: 'bonus-weekly:2026-12-11',
+      dedupeKey: 'bonus-weekly:u1:2026-12-11',
       title: 'Есть вращение рулетки',
       body: 'Крутите — может выпасть скидка или дополнительное устройство.',
       telegramText: '<b>Есть вращение рулетки</b>\nКрутите — может выпасть скидка или дополнительное устройство.',

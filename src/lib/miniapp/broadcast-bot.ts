@@ -73,6 +73,16 @@ export const broadcastThemes: BroadcastTheme[] = [
     hint: 'Изменения в работе поддержки, график ответов, разбор частых вопросов.',
   },
   {
+    key: 'incident',
+    label: '⚠️ Сбой или важное изменение',
+    title: 'Важное сообщение',
+    segment: 'ALL',
+    segmentLabel: 'Все пользователи',
+    service: true,
+    button: null,
+    hint: 'Технические работы, сбои, изменения в сервисе. Уходит всем, без лимита частоты.',
+  },
+  {
     key: 'news',
     label: '📢 Общая новость',
     title: 'Новости сервиса',
@@ -233,6 +243,8 @@ export async function createBotBroadcast(adminUserId: string, themeKey: string, 
       channels: ['TELEGRAM'],
       recipients: queued.recipients,
       limited: queued.limited,
+      service: Boolean(theme.service),
+      frequencySkipped: queued.frequencySkipped,
     },
   })
 
