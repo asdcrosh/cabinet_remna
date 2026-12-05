@@ -8,6 +8,8 @@ import { remnashopQuery } from '@/lib/remnashop-db'
 import { logWarn } from '@/lib/logger'
 import type { BroadcastDeliveryPayload } from '@/lib/broadcast-delivery'
 import { getBroadcastActionUrl } from '@/lib/broadcast-action-url'
+import { canUseBroadcastChannel } from '@/lib/broadcast-audience'
+import { applyPromoFrequencyLimit } from '@/lib/broadcast-frequency'
 
 // Ядро рассылок: аудитория, персонализация и постановка кампании в очередь.
 // Используется и HTTP-роутом админки, и рассылкой из Telegram-бота.
@@ -27,6 +29,7 @@ export const broadcastUserSelect = {
   emailVerifiedAt: true,
   name: true,
   telegramId: true,
+  telegramBlockedAt: true,
   referralCode: true,
   notificationPreference: {
     select: {
@@ -72,11 +75,15 @@ export async function createBroadcastCampaign(input: {
   imageUrl?: string | null
   telegramBotButton?: BroadcastBotButton | null
   telegramImageFileId?: string | null
+  service?: boolean
   createdById: string
 }) {
   const inactiveDays = input.segment === 'INACTIVE_N_DAYS' ? input.inactiveDays ?? DEFAULT_INACTIVE_DAYS : null
   const channels = new Set(input.channels)
-  const users = await findBroadcastUsers(input.segment, inactiveDays ?? DEFAULT_INACTIVE_DAYS, input.channels)
+  const service = Boolean(input.service)
+  const segmentUsers = await findBroadcastUsers(input.segment, inactiveDays ?? DEFAULT_INACTIVE_DAYS, input.channels)
+  const { users: allowedUsers, skipped: frequencySkipped } = await applyPromoFrequencyLimit(segmentUsers, { service, now: new Date() })
+  const users = allowedUsers.filter((user) => input.channels.some((channel) => canUseBroadcastChannel(user, channel)))
   const actionHref = input.actionHref ?? null
   const actionUrl = getBroadcastActionUrl(actionHref, getAppUrl())
   const actionOpenInTelegram = Boolean(input.actionOpenInTelegram && actionHref)
@@ -94,7 +101,9 @@ export async function createBroadcastCampaign(input: {
       actionOpenInTelegram,
       imageUrl: input.imageUrl ?? null,
       recipients: users.length,
-      limited: users.length === MAX_RECIPIENTS,
+      limited: segmentUsers.length === MAX_RECIPIENTS,
+      service,
+      frequencySkipped,
       createdById: input.createdById,
     },
     select: { id: true },
@@ -134,7 +143,8 @@ export async function createBroadcastCampaign(input: {
     campaignId: campaign.id,
     batchKey,
     recipients: users.length,
-    limited: users.length === MAX_RECIPIENTS,
+    limited: segmentUsers.length === MAX_RECIPIENTS,
+    frequencySkipped,
   }
 }
 

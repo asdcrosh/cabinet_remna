@@ -33,6 +33,8 @@ const BROADCAST_DRAFT_KEY = 'remnawave-cabinet:broadcast-draft'
 type BroadcastAudiencePreview = {
   recipients: number
   channels: { inApp: number; telegram: number; email: number }
+  telegramBlocked: number
+  frequencySkipped: number
 }
 
 type BroadcastDeliveryFilter = 'ALL' | 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'UNKNOWN' | 'CANCELED'
@@ -66,6 +68,7 @@ export function BroadcastAdmin({
   const [actionHref, setActionHref] = useState('/dashboard')
   const [actionLabel, setActionLabel] = useState('Открыть кабинет')
   const [actionOpenInTelegram, setActionOpenInTelegram] = useState(false)
+  const [service, setService] = useState(false)
   const [actionMode, setActionMode] = useState<'preset' | 'custom'>('preset')
   const [imageUrl, setImageUrl] = useState('')
   const [uploadingImage, setUploadingImage] = useState(false)
@@ -102,6 +105,7 @@ export function BroadcastAdmin({
         actionLabel: string
         actionOpenInTelegram: boolean
         imageUrl: string
+        service: boolean
       }>
       if (draft.title) setTitle(draft.title)
       if (draft.body) setBody(draft.body)
@@ -115,20 +119,21 @@ export function BroadcastAdmin({
       if (typeof draft.actionLabel === 'string') setActionLabel(draft.actionLabel)
       if (typeof draft.actionOpenInTelegram === 'boolean') setActionOpenInTelegram(draft.actionOpenInTelegram)
       if (typeof draft.imageUrl === 'string') setImageUrl(draft.imageUrl)
+      if (typeof draft.service === 'boolean') setService(draft.service)
     } catch {
       window.localStorage.removeItem(BROADCAST_DRAFT_KEY)
     }
   }, [])
 
   useEffect(() => {
-    const draft = { title, body, segment, inactiveDays, selectedChannels, actionHref, actionLabel, actionOpenInTelegram, imageUrl }
+    const draft = { title, body, segment, inactiveDays, selectedChannels, actionHref, actionLabel, actionOpenInTelegram, imageUrl, service }
     window.localStorage.setItem(BROADCAST_DRAFT_KEY, JSON.stringify(draft))
-  }, [actionHref, actionLabel, actionOpenInTelegram, body, imageUrl, inactiveDays, segment, selectedChannels, title])
+  }, [actionHref, actionLabel, actionOpenInTelegram, body, imageUrl, inactiveDays, segment, selectedChannels, service, title])
 
   useEffect(() => {
     setAudiencePreview(null)
     setAudiencePreviewLimited(false)
-  }, [inactiveDays, segment, selectedChannels])
+  }, [inactiveDays, segment, selectedChannels, service])
 
   async function submit(testMode = false) {
     const campaignTitle = getBroadcastTitle()
@@ -147,6 +152,7 @@ export function BroadcastAdmin({
           actionLabel,
           actionOpenInTelegram,
           imageUrl: imageUrl.trim() || null,
+          service,
           testMode,
         }),
       })
@@ -155,7 +161,10 @@ export function BroadcastAdmin({
         setHistory((current) => [result.campaign!, ...current].slice(0, 12))
         setHistoryTotal((current) => current + 1)
       }
-      if (!testMode) window.localStorage.removeItem(BROADCAST_DRAFT_KEY)
+      if (!testMode) {
+        window.localStorage.removeItem(BROADCAST_DRAFT_KEY)
+        setService(false)
+      }
       toast(testMode ? 'Тестовая рассылка отправлена вам' : result.queued ? 'Рассылка поставлена в очередь' : result.limited ? 'Рассылка отправлена первым 5000 получателей' : 'Рассылка отправлена', 'success')
     } catch {
       // apiFetch покажет ошибку.
@@ -180,6 +189,7 @@ export function BroadcastAdmin({
           actionLabel,
           actionOpenInTelegram,
           imageUrl: imageUrl.trim() || null,
+          service,
           previewMode: true,
         }),
       })
@@ -244,6 +254,7 @@ export function BroadcastAdmin({
   }
 
   function applyTemplate(template: BroadcastTemplateItem) {
+    setService(false)
     setTitle(template.title)
     setBody(template.body)
     const nextSegment = normalizeSegment(template.segment)
@@ -299,6 +310,7 @@ export function BroadcastAdmin({
   }
 
   function applyHistoryItem(item: BroadcastHistoryItem) {
+    setService(Boolean(item.service))
     setTitle(item.title)
     setBody(item.body)
     const nextSegment = normalizeSegment(item.segment)
@@ -514,6 +526,19 @@ export function BroadcastAdmin({
             </div>
           </div>
 
+          <label className="mt-4 flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4"
+              checked={service}
+              onChange={(event) => setService(event.target.checked)}
+            />
+            <span>
+              <span className="text-sm font-medium">Служебное — без лимита частоты</span>
+              <span className="block text-xs text-slate-500">Для сбоев и важных изменений. Рекламу так не отправляйте.</span>
+            </span>
+          </label>
+
           <div data-testid="broadcast-audience-preview" className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/5">
             {audiencePreview ? (
               <div className="grid gap-2 text-sm sm:grid-cols-4">
@@ -521,6 +546,8 @@ export function BroadcastAdmin({
                 <AudienceMetric label="Кабинет" value={audiencePreview.channels.inApp} muted={!selectedChannels.includes('IN_APP')} />
                 <AudienceMetric label="Telegram" value={audiencePreview.channels.telegram} muted={!selectedChannels.includes('TELEGRAM')} />
                 <AudienceMetric label="Email" value={audiencePreview.channels.email} muted={!selectedChannels.includes('EMAIL')} />
+                {!service ? <AudienceMetric label="Пропущено по лимиту" value={audiencePreview.frequencySkipped} /> : null}
+                {selectedChannels.includes('TELEGRAM') ? <AudienceMetric label="Заблокировали бота" value={audiencePreview.telegramBlocked} /> : null}
                 {audiencePreviewLimited ? (
                   <p className="sm:col-span-4 text-xs text-amber-700 dark:text-amber-300">
                     Лимит одной рассылки: первые 5000 получателей.
@@ -530,6 +557,11 @@ export function BroadcastAdmin({
             ) : (
               <p className="text-sm text-slate-500">Количество учитывает доступные каналы и личные настройки рассылок.</p>
             )}
+            {segment === 'ALL' ? (
+              <p className="mt-2 text-xs text-slate-500">
+                Сегмент «Все» включает тех, кто давно не пользуется сервисом. Точнее — «Активная подписка» или «Истекла подписка».
+              </p>
+            ) : null}
           </div>
 
           <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-between">
@@ -1000,7 +1032,12 @@ function BroadcastHistory({
             <div key={item.id} className="min-w-0 p-3">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
-                  <div className="truncate font-semibold">{item.title}</div>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="truncate font-semibold">{item.title}</div>
+                    {item.service ? (
+                      <span className="shrink-0 rounded-full bg-cyan-50 px-2 py-0.5 text-xs font-semibold text-cyan-800 dark:bg-cyan-500/10 dark:text-cyan-100">Служебное</span>
+                    ) : null}
+                  </div>
                   <div className="mt-1 text-xs text-slate-500">
                     {formatDateTime(item.createdAt)} · {segmentLabel(item.segment, item.inactiveDays ?? undefined)} · {item.createdBy || 'Система'}
                   </div>
@@ -1020,7 +1057,7 @@ function BroadcastHistory({
                 </div>
               </div>
               <div className="mt-2 text-xs text-slate-500">
-                Кабинет {item.inAppCount} · Telegram {item.telegramSent}{item.telegramFailed ? ` (${item.telegramFailed} ошибок)` : ''}{item.telegramUnknown ? ` (${item.telegramUnknown} без подтверждения)` : ''} · Email {item.emailSent}{item.emailFailed ? ` (${item.emailFailed} ошибок)` : ''}{item.emailUnknown ? ` (${item.emailUnknown} без подтверждения)` : ''}
+                Кабинет {item.inAppCount} · Telegram {item.telegramSent}{item.telegramFailed ? ` (${item.telegramFailed} ошибок)` : ''}{item.telegramUnknown ? ` (${item.telegramUnknown} без подтверждения)` : ''} · Email {item.emailSent}{item.emailFailed ? ` (${item.emailFailed} ошибок)` : ''}{item.emailUnknown ? ` (${item.emailUnknown} без подтверждения)` : ''}{item.frequencySkipped > 0 ? ` · Пропущено по лимиту ${item.frequencySkipped}` : ''}
               </div>
               {item.limited ? <div className="mt-2 text-xs text-amber-600">Отправлено первым 5000 получателей</div> : null}
             </div>

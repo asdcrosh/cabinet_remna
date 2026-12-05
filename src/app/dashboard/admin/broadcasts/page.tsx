@@ -39,6 +39,8 @@ export default async function BroadcastsPage() {
         emailFailed: true,
         emailUnknown: true,
         limited: true,
+        service: true,
+        frequencySkipped: true,
         createdAt: true,
         createdBy: { select: { email: true, name: true } },
       },

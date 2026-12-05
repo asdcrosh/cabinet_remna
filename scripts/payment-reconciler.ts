@@ -5,6 +5,7 @@ import { notifyTrafficLimit } from '../src/lib/notifications'
 import { reconcileSubscriptionExpiryNotifications } from '../src/lib/subscription-expiry-notifications'
 import { reconcileAbandonedCheckoutReminders } from '../src/lib/abandoned-checkout'
 import { reconcileOnboardingNotifications } from '../src/lib/onboarding-notifications'
+import { sendWeeklyBonusBoxReminders } from '../src/lib/bonus-box-reminders'
 import { reconcilePromoExpiryReminders } from '../src/lib/promo-expiry-reminders'
 import { syncPaymentProvisioning } from '../src/lib/payment-sync'
 import { provisionPaymentSubscription } from '../src/lib/provisioning'
@@ -43,6 +44,7 @@ const remnashopSyncRetryBatchSize = readPositiveInt('REMNASHOP_SYNC_RETRY_BATCH_
 const subscriptionHealthIntervalMs = readPositiveInt('SUBSCRIPTION_HEALTH_INTERVAL_SECONDS', 600) * 1000
 const subscriptionHealthBatchSize = readPositiveInt('SUBSCRIPTION_HEALTH_BATCH_SIZE', 10)
 const deviceLimitOffersIntervalMs = 6 * 60 * 60 * 1000
+const bonusBoxRemindersIntervalMs = 30 * 60 * 1000
 const vpnConnectionSyncIntervalMs = readPositiveInt('VPN_CONNECTION_SYNC_INTERVAL_SECONDS', 900) * 1000
 const adminTelegramBatchSize = readPositiveInt('ADMIN_TELEGRAM_NOTIFICATION_BATCH_SIZE', 20)
 const autoRenewalBatchSize = readPositiveInt('AUTO_RENEWAL_BATCH_SIZE', 20)
@@ -57,6 +59,7 @@ let lastRemnashopUsersSyncAt = 0
 let lastSubscriptionHealthAt = 0
 let lastVpnConnectionSyncAt = 0
 let lastDeviceLimitOffersAt = 0
+let lastBonusBoxRemindersAt = 0
 let deviceLimitOffersAfterId: string | null = null
 let lastReleaseCheckAt = 0
 let promoReminderRun: Promise<void> | undefined
@@ -93,6 +96,7 @@ async function runOnce() {
   await runTask('subscription_health.batch_failed', syncSubscriptionHealthIfDue)
   await runTask('vpn_connection_sync.batch_failed', syncVpnConnectionsIfDue)
   await runTask('device_limit_offers.batch_failed', reconcileDeviceLimitOffersIfDue)
+  await runTask('bonus_box_reminders.batch_failed', sendWeeklyBonusBoxRemindersIfDue)
   await runTask('release_notifications.batch_failed', checkReleasesIfDue)
   const gracePeriods = await runTask(
     'subscription_grace.batch_failed',
@@ -323,6 +327,13 @@ async function reconcileDeviceLimitOffersIfDue() {
   const result = await reconcileDeviceLimitOffers({ afterId: deviceLimitOffersAfterId, shouldStop: () => stopped })
   deviceLimitOffersAfterId = result.nextAfterId
   if (result.offered > 0 || result.failed > 0) logInfo('device_limit_offers.completed', result)
+}
+
+async function sendWeeklyBonusBoxRemindersIfDue() {
+  if (Date.now() - lastBonusBoxRemindersAt < bonusBoxRemindersIntervalMs) return
+  lastBonusBoxRemindersAt = Date.now()
+  const result = await sendWeeklyBonusBoxReminders({ batchSize: notificationBatchSize, shouldStop: () => stopped })
+  if (result.sent > 0) logInfo('bonus_box_reminders.completed', result)
 }
 
 async function retryRemnashopSyncEvents() {

@@ -25,6 +25,7 @@ import { readDeviceLimitAddonSnapshot } from './device-limit-addon'
 import { sendPushToUser } from './push'
 import { sendSupportReplyBotMessage } from './miniapp/support-notify'
 import { sendBroadcastBotMessage } from './miniapp/broadcast-notify'
+import { isTelegramUnreachableStatus, markTelegramBlocked } from './telegram-blocked'
 import {
   ABANDON_REASON_CODES,
   buildRetryUrls,
@@ -72,6 +73,7 @@ export async function notifyUser(input: NotifyUserInput) {
       emailVerifiedAt: true,
       name: true,
       telegramId: true,
+      telegramBlockedAt: true,
       notificationPreference: {
         select: {
           inAppEnabled: true,
@@ -102,7 +104,7 @@ export async function notifyUser(input: NotifyUserInput) {
     })
   }
 
-  const telegram = broadcastsAllowed && preferences?.telegramEnabled !== false && user.telegramId && input.telegramText && process.env.TELEGRAM_BOT_TOKEN?.trim()
+  const telegram = broadcastsAllowed && preferences?.telegramEnabled !== false && !user.telegramBlockedAt && user.telegramId && input.telegramText && process.env.TELEGRAM_BOT_TOKEN?.trim()
     ? await sendWithDedupe({
         userId: user.id,
         type: input.type,
@@ -126,15 +128,22 @@ export async function notifyUser(input: NotifyUserInput) {
           }
           // Обычный бот умеет одну url-кнопку: берём первую ссылку из списка.
           const fallbackUrlButton = botButtons.find((button) => button.url)
-          await sendTelegramMessage({
-            chatId: user.telegramId!,
-            text: input.telegramText!,
-            // sendPhoto принимает и file_id, поэтому фото из бота сохраняется и в откате.
-            imageUrl: input.telegramImageUrl ?? input.telegramImageFileId,
-            actionUrl: input.telegramActionUrl ?? fallbackUrlButton?.url,
-            actionLabel: input.telegramActionUrl ? input.telegramActionLabel : fallbackUrlButton?.label ?? input.telegramActionLabel,
-            actionOpenInTelegram: input.telegramActionOpenInTelegram,
-          })
+          try {
+            await sendTelegramMessage({
+              chatId: user.telegramId!,
+              text: input.telegramText!,
+              // sendPhoto принимает и file_id, поэтому фото из бота сохраняется и в откате.
+              imageUrl: input.telegramImageUrl ?? input.telegramImageFileId,
+              actionUrl: input.telegramActionUrl ?? fallbackUrlButton?.url,
+              actionLabel: input.telegramActionUrl ? input.telegramActionLabel : fallbackUrlButton?.label ?? input.telegramActionLabel,
+              actionOpenInTelegram: input.telegramActionOpenInTelegram,
+            })
+          } catch (error) {
+            if (error instanceof DefinitiveDeliveryError && isTelegramUnreachableStatus(error.status, error.message)) {
+              await markTelegramBlocked(user.id)
+            }
+            throw error
+          }
         },
       })
     : 'skipped' as NotifyResult
@@ -1300,8 +1309,7 @@ export async function sendPromoReminderExternal(
     if (!(error instanceof DefinitiveDeliveryError) || error.status == null || error.status >= 500) return 'unknown'
     if (error.status === 429) return 'retry'
     if (recipient.channel === 'TELEGRAM') {
-      return error.status === 403 || (error.status === 400 && /chat not found/i.test(error.message))
-        ? 'unavailable' : 'unknown'
+      return isTelegramUnreachableStatus(error.status, error.message) ? 'unavailable' : 'unknown'
     }
     return 'unavailable'
   }

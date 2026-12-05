@@ -321,7 +321,7 @@ export async function runBonusBoxLifecycleNotifications(userId: string) {
     tasks.push(notifyUser({
       userId,
       type: 'BONUS_GRANTED',
-      dedupeKey: `bonus-attempts-expire:${day}`,
+      dedupeKey: `bonus-attempts-expire:${userId}:${day}`,
       title: 'Попытки скоро сгорят',
       body: `${attempts.length} открытий нужно использовать до ${formatShortDate(firstExpiry)}.`,
       actionHref: '/dashboard/bonus-box',
