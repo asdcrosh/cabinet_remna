@@ -5,6 +5,7 @@ import { sendPromoReminderExternal } from './notifications'
 import { prisma } from './prisma'
 import { promoReminderRecipients, resolvePromoReminderCheckout } from './promo-reminder-checkout'
 import { sendPushToUser } from './push'
+import { markTelegramBlocked } from './telegram-blocked'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const RETRY_DELAY_MS = 5 * 60 * 1000
@@ -88,7 +89,7 @@ async function deliverReminder(userId: string, promoCodeId: string, now: () => D
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      telegramId: true, email: true, emailVerifiedAt: true,
+      telegramId: true, telegramBlockedAt: true, email: true, emailVerifiedAt: true,
       notificationPreference: true,
       mobileSessions: {
         where: { revokedAt: null, expiresAt: { gt: now() } },
@@ -100,7 +101,7 @@ async function deliverReminder(userId: string, promoCodeId: string, now: () => D
   const preferences = user.notificationPreference
   const channels: PromoReminderChannel[] = []
   if (preferences?.inAppEnabled !== false && user.mobileSessions.length > 0) channels.push('APP')
-  if (preferences?.telegramEnabled !== false && user.telegramId && process.env.TELEGRAM_BOT_TOKEN?.trim()) channels.push('TELEGRAM')
+  if (preferences?.telegramEnabled !== false && user.telegramId && !user.telegramBlockedAt && process.env.TELEGRAM_BOT_TOKEN?.trim()) channels.push('TELEGRAM')
   if (preferences?.emailEnabled !== false && hasVerifiedEmail(user) && process.env.EMAIL_VERIFICATION_WEBHOOK_URL?.trim()) channels.push('EMAIL')
   if (channels.length === 0) return false
 
@@ -151,6 +152,7 @@ async function deliverReminder(userId: string, promoCodeId: string, now: () => D
       channel === 'TELEGRAM' ? { channel, telegramId: user.telegramId! } : { channel, email: user.email },
       notification,
     )
+    if (channel === 'TELEGRAM' && result === 'unavailable') await markTelegramBlocked(userId)
     const canFallback = channel === 'TELEGRAM' && result === 'unavailable' && channels.includes('EMAIL')
     const status = result === 'sent' ? 'SENT'
       : result === 'unknown' ? 'UNKNOWN'

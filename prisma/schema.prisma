@@ -88,6 +88,8 @@ model User {
   personalDiscountPercent     Int      @default(0)
   nextPurchaseDiscountPercent Int      @default(0)
   nextPurchaseDiscountExpiresAt DateTime?
+  // Telegram ответил, что бот заблокирован или чат недоступен; снимается при любом сообщении от пользователя.
+  telegramBlockedAt DateTime?
 
   // Реферальная система: код пользователя и кто его пригласил.
   referralCode             String?          @unique
@@ -520,6 +522,10 @@ model BroadcastCampaign {
   emailFailed          Int              @default(0)
   emailUnknown         Int              @default(0)
   limited              Boolean          @default(false)
+  // Служебная рассылка не считается в лимит частоты.
+  service              Boolean          @default(false)
+  // Сколько получателей пропущено из-за лимита частоты.
+  frequencySkipped     Int              @default(0)
   createdById          String?
   createdAt            DateTime         @default(now())
 
@@ -1858,6 +1864,7 @@ model BonusBoxSetting {
   promoMergeEnabled       Boolean  @default(true)
   promoMergeCoefficient   Int      @default(70)
   promoMergeCapPercent    Int      @default(30)
+  weeklyReminderEnabled   Boolean  @default(true)
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }

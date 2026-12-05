@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   enabled: vi.fn(() => true), validSecret: vi.fn(() => true), owned: vi.fn(),
-  parse: vi.fn(), handle: vi.fn(), forward: vi.fn(),
+  parse: vi.fn(), handle: vi.fn(), forward: vi.fn(), clear: vi.fn(),
 }))
 vi.mock('@/lib/miniapp/config', () => ({ miniAppEnabled: mocks.enabled }))
 vi.mock('@/lib/miniapp/bot', () => ({
@@ -10,6 +10,10 @@ vi.mock('@/lib/miniapp/bot', () => ({
   isMiniAppOwnedUpdate: mocks.owned,
   telegramUpdateSchema: { safeParse: mocks.parse },
   handleMiniAppUpdate: mocks.handle,
+}))
+vi.mock('@/lib/telegram-blocked', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/telegram-blocked')>()),
+  clearTelegramBlocked: mocks.clear,
 }))
 vi.mock('@/lib/miniapp/legacy-forward', () => ({ forwardLegacyTelegramUpdate: mocks.forward }))
 
@@ -30,6 +34,7 @@ describe('Telegram webhook handover', () => {
     mocks.forward.mockResolvedValue(true)
     mocks.parse.mockReturnValue({ success: true, data: { update_id: 1 } })
     mocks.handle.mockResolvedValue(undefined)
+    mocks.clear.mockResolvedValue(undefined)
   })
 
   it('forwards the original bytes for an old callback and acknowledges only a successful handoff', async () => {
@@ -55,5 +60,18 @@ describe('Telegram webhook handover', () => {
     mocks.validSecret.mockReturnValue(false)
     expect((await POST(update('{"update_id":1}'))).status).toBe(403)
     expect(mocks.forward).not.toHaveBeenCalled()
+  })
+
+  it('clears the blocked mark when a user writes from a private chat', async () => {
+    const raw = JSON.stringify({ update_id: 1, message: { from: { id: 42 }, chat: { id: 42, type: 'private' }, text: '/start' } })
+    expect((await POST(update(raw))).status).toBe(200)
+    expect(mocks.clear).toHaveBeenCalledWith(42n)
+  })
+
+  it('answers as usual when clearing the mark throws', async () => {
+    mocks.clear.mockRejectedValue(new Error('db down'))
+    const raw = JSON.stringify({ update_id: 1, message: { from: { id: 42 }, chat: { id: 42, type: 'private' }, text: '/start' } })
+    expect((await POST(update(raw))).status).toBe(200)
+    expect(mocks.forward).toHaveBeenCalledWith(raw)
   })
 })

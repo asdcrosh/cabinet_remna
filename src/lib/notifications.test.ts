@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => {
   const prisma = {
     user: {
       findUnique: vi.fn(),
+      updateMany: vi.fn(),
     },
     notificationLog: {
       createMany: vi.fn(),
@@ -343,6 +344,93 @@ describe('notifyUser', () => {
     expect(mocks.prisma.notificationLog.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: expect.stringContaining('Telegram failed') }) })
     )
+  })
+
+  it('does not send Telegram to a user who blocked the bot', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.test',
+      emailVerifiedAt: new Date(),
+      name: 'User',
+      telegramId: 123n,
+      telegramBlockedAt: new Date(),
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+
+    const result = await notifyUser({
+      userId: 'user-1',
+      type: 'PAYMENT_SUCCESS',
+      dedupeKey: 'payment-1',
+      title: 'Оплата прошла',
+      body: 'Оплата прошла',
+      telegramText: '<b>Оплата прошла</b>',
+      emailSubject: 'Оплата прошла',
+      emailText: 'Оплата прошла',
+      emailHtml: '<p>Оплата прошла</p>',
+      emailDeliveryMode: 'fallback',
+    })
+
+    expect(result).toEqual({ telegram: 'skipped', email: 'sent' })
+    expect(mocks.prisma.userNotification.createMany).toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('api.telegram.org'), expect.anything())
+  })
+
+  it('marks the user blocked when Telegram answers 403', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.test',
+      emailVerifiedAt: null,
+      name: 'User',
+      telegramId: 123n,
+      telegramBlockedAt: null,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 })
+    global.fetch = vi.fn(async () => new Response('Forbidden: bot was blocked by the user', { status: 403 })) as typeof fetch
+
+    const result = await notifyUser({
+      userId: 'user-1',
+      type: 'PAYMENT_FAILED',
+      dedupeKey: 'payment-1',
+      title: 'Платёж отменён',
+      body: 'Платёж отменён',
+      telegramText: 'Платёж отменён',
+    })
+
+    expect(result.telegram).toBe('failed')
+    expect(mocks.prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'user-1', telegramBlockedAt: null },
+      data: { telegramBlockedAt: expect.any(Date) },
+    })
+  })
+
+  it('does not mark on network failure', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.test',
+      emailVerifiedAt: null,
+      name: 'User',
+      telegramId: 123n,
+      telegramBlockedAt: null,
+    })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    global.fetch = vi.fn(async () => { throw new Error('fetch failed') }) as typeof fetch
+
+    const result = await notifyUser({
+      userId: 'user-1',
+      type: 'PAYMENT_FAILED',
+      dedupeKey: 'payment-1',
+      title: 'Платёж отменён',
+      body: 'Платёж отменён',
+      telegramText: 'Платёж отменён',
+    })
+
+    expect(result.telegram).toBe('unknown')
+    expect(mocks.prisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('keeps an ambiguous network result as unknown and does not resend it', async () => {

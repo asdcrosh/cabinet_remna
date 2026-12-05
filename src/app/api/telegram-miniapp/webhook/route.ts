@@ -2,6 +2,7 @@ import { jsonResponse } from '@/lib/json-response'
 import { miniAppEnabled } from '@/lib/miniapp/config'
 import { handleMiniAppUpdate, isMiniAppOwnedUpdate, isPendingBotDialogUpdate, telegramUpdateSchema, validWebhookSecret } from '@/lib/miniapp/bot'
 import { forwardLegacyTelegramUpdate } from '@/lib/miniapp/legacy-forward'
+import { clearTelegramBlocked, extractTelegramActorId } from '@/lib/telegram-blocked'
 
 export const runtime = 'nodejs'
 export async function POST(req: Request) {
@@ -26,6 +27,11 @@ export async function POST(req: Request) {
   raw += decoder.decode()
   let value: unknown
   try { value = JSON.parse(raw) } catch { return jsonResponse({ error: 'Invalid JSON' }, { status: 400 }) }
+  // Пользователь написал сам, значит бот снова доступен; снимаем пометку и для обновлений старого обработчика.
+  const actor = extractTelegramActorId(value)
+  if (actor) {
+    try { await clearTelegramBlocked(BigInt(actor)) } catch { /* Пометка не должна мешать обработке обновления. */ }
+  }
   if (!isMiniAppOwnedUpdate(value)) {
     // Свободный текст с ожидающим диалогом (например, сообщение в поддержку)
     // обрабатывает новый бот, а не старый.
