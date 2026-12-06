@@ -43,6 +43,8 @@ export interface PlanCardProps {
   price: string;
   priceKopecks: number;
   monthlyPrice: string;
+  monthlyPriceKopecks?: number | null;
+  monthlyHint?: string | null;
   savingsPercent: number;
   durationDays: number;
   unlimitedDuration: boolean;
@@ -628,7 +630,7 @@ export function PlanCard({
               popular && (
                 <span className="badge shrink-0 bg-slate-950 text-white dark:bg-white dark:text-slate-950">
                   <Sparkles className="mr-1 h-3 w-3" />
-                  Популярный
+                  Выгодно
                 </span>
               )
             )}

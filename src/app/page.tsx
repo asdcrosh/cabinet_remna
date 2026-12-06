@@ -168,7 +168,7 @@ export default async function HomePage() {
                   key={plan.id}
                   className={`relative flex min-h-64 flex-col rounded-2xl border bg-white p-5 dark:bg-white/[0.035] sm:p-6 ${plan.isFeatured ? 'border-brand-300 ring-1 ring-brand-200/70 dark:border-brand-300/30 dark:ring-brand-300/10' : 'border-slate-200 dark:border-white/[0.09]'}`}
                 >
-                  {plan.isFeatured ? <span className="mb-4 w-fit rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 dark:bg-brand-400/10 dark:text-brand-200">Популярный выбор</span> : null}
+                  {plan.isFeatured ? <span className="mb-4 w-fit rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 dark:bg-brand-400/10 dark:text-brand-200">Выгодно</span> : null}
                   <h3 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">{plan.name}</h3>
                   <p className="mt-2 min-h-12 text-sm leading-6 text-slate-500 dark:text-slate-400">
                     {plan.description || `${formatPlanPeriod(plan.durationDays, plan.unlimitedDuration)} доступа к VPN.`}

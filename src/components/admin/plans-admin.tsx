@@ -588,7 +588,7 @@ function SortablePlanCard({
           <span>Без серверных групп</span>
         )}
         <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-          {plan.isFeatured && <PlanTag>Популярный</PlanTag>}
+          {plan.isFeatured && <PlanTag>Выгодно</PlanTag>}
           {!plan.promoCodesEnabled && <PlanTag>Без скидок</PlanTag>}
           {plan.deviceAddonEnabled && (
             <PlanTag>Доп. устройства +{formatPrice(plan.extraDevicePriceKopecks)}</PlanTag>
@@ -869,7 +869,7 @@ function PlanEditor({
         </Field>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <Toggle checked={form.isActive} onChange={(value) => set('isActive', value)} label="Опубликован" description="Доступен в каталоге" />
-          <Toggle checked={form.isFeatured} onChange={(value) => set('isFeatured', value)} label="Популярный" description="Выделен в списке" />
+          <Toggle checked={form.isFeatured} onChange={(value) => set('isFeatured', value)} label="Выгодно" description="Метка и первое место в списке тарифов" />
           <Toggle checked={form.isPromo} onChange={(value) => set('isPromo', value)} label="Пробный" description="Промо-тариф" />
           <Toggle checked={form.promoCodesEnabled} onChange={(value) => set('promoCodesEnabled', value)} label="Промокоды" description="Скидки разрешены" />
         </div>
