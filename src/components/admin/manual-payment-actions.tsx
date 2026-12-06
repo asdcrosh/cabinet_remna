@@ -6,6 +6,7 @@ import { Ban, Loader2, Pencil } from 'lucide-react'
 import { AdminModal } from './admin-modal'
 import { apiFetch } from '@/lib/api-client'
 import type { ManualPaymentMethod } from '@/lib/manual-payment-status'
+import { formatRubles, parseRubles, resolvePaidAtIso, toDateInput } from './manual-payment-actions-model'
 
 const METHOD_LABELS: Record<ManualPaymentMethod, string> = {
   TRANSFER: 'Перевод',
@@ -30,6 +31,10 @@ export function ManualPaymentActions({ paymentId, amountKopecks, method, paidAt 
 
   function open(next: 'correct' | 'cancel') {
     setError(null)
+    setAmount(formatRubles(amountKopecks))
+    setMethodValue(method)
+    setDate(toDateInput(paidAt))
+    setReason('')
     setDialog(next)
   }
 
@@ -65,12 +70,12 @@ export function ManualPaymentActions({ paymentId, amountKopecks, method, paidAt 
       setError('Укажите дату оплаты')
       return
     }
-    const paidAtDate = new Date(`${date}T12:00:00`)
-    if (Number.isNaN(paidAtDate.getTime())) {
+    const paidAtIso = resolvePaidAtIso(date, paidAt)
+    if (!paidAtIso) {
       setError('Некорректная дата оплаты')
       return
     }
-    void submit({ action: 'correct', amountKopecks: kopecks, method: methodValue, paidAt: paidAtDate.toISOString() })
+    void submit({ action: 'correct', amountKopecks: kopecks, method: methodValue, paidAt: paidAtIso })
   }
 
   function cancelPayment() {
@@ -123,7 +128,7 @@ export function ManualPaymentActions({ paymentId, amountKopecks, method, paidAt 
           </label>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-slate-500">Дата оплаты</span>
-            <input className="input" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            <input className="input" type="date" max={toDateInput(new Date().toISOString())} value={date} onChange={(event) => setDate(event.target.value)} />
           </label>
           {errorBlock}
         </div>
@@ -157,23 +162,4 @@ export function ManualPaymentActions({ paymentId, amountKopecks, method, paidAt 
       </AdminModal>
     </>
   )
-}
-
-function formatRubles(kopecks: number) {
-  const rubles = kopecks / 100
-  return Number.isInteger(rubles) ? String(rubles) : rubles.toFixed(2)
-}
-
-function parseRubles(value: string): number | null {
-  const normalized = value.trim().replace(/\s/g, '').replace(',', '.')
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null
-  const kopecks = Math.round(Number(normalized) * 100)
-  return Number.isSafeInteger(kopecks) && kopecks > 0 ? kopecks : null
-}
-
-function toDateInput(iso: string) {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
