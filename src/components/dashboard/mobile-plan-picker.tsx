@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn'
 import { apiFetch } from '@/lib/api-client'
 import { canAutoOpenCheckout, parseRequestedDevices, type LinkedPromoStatus } from '@/lib/checkout-link-params'
 import { formatPrice } from '@/lib/format'
+import { formatMonthlyHint, planMonthlyPriceKopecks, showsMonthlyPrice } from '@/lib/plan-showcase'
 import { Modal } from '@/components/ui/modal'
 import { PlanCard, type PlanCardProps } from './plan-card'
 import styles from './plan-catalog.module.css'
@@ -182,7 +183,8 @@ function PlanOptionDetails({ plan }: { plan: CatalogPlan }) {
   return (
     <span className={styles.details}>
       <span className={styles.badges}>
-        {plan.current ? <PlanPickerBadge>Текущий тариф</PlanPickerBadge> : plan.popular ? <PlanPickerBadge>Популярный</PlanPickerBadge> : null}
+        {plan.current ? <PlanPickerBadge>Текущий тариф</PlanPickerBadge> : null}
+        {plan.popular ? <PlanPickerBadge>Выгодно</PlanPickerBadge> : null}
         {plan.isPromo ? <PlanPickerBadge>Пробный</PlanPickerBadge> : discountPercent > 0 ? <PlanPickerBadge>Ваша скидка −{discountPercent}%</PlanPickerBadge> : null}
       </span>
       <span className={styles.duration}>{plan.unlimitedDuration ? 'Бессрочно' : `${plan.durationDays} ${dayLabel(plan.durationDays)}`}</span>
@@ -208,6 +210,20 @@ function dailyRateLabel(plan: CatalogPlan) {
   if (plan.unlimitedDuration) return 'Разовая оплата'
   const dailyPrice = Math.round(discountedPlanPriceKopecks(plan) / Math.max(1, plan.durationDays))
   return `${formatPrice(dailyPrice)} в день`
+}
+
+function priceCaption(plan: CatalogPlan, discountedKopecks: number) {
+  const discounted = discountedKopecks < plan.priceKopecks
+  const shown = discounted ? { ...plan, priceKopecks: discountedKopecks } : plan
+  if (showsMonthlyPrice({ ...shown, isPromo: Boolean(shown.isPromo) })) {
+    if (discounted) {
+      const monthlyKopecks = planMonthlyPriceKopecks(discountedKopecks, plan.durationDays)
+      if (monthlyKopecks > 0) return formatMonthlyHint(monthlyKopecks, plan.savingsPercent)
+    } else if (plan.monthlyHint) {
+      return plan.monthlyHint
+    }
+  }
+  return dailyRateLabel(plan)
 }
 
 function displayedDiscountPercent(plan: CatalogPlan) {
@@ -240,7 +256,7 @@ function PlanOptionPrice({ plan }: { plan: CatalogPlan }) {
         <strong>{formatPrice(priceKopecks)}</strong>
         {priceKopecks < plan.priceKopecks ? <del className="text-xs text-[var(--app-muted)]">{formatPrice(plan.priceKopecks)}</del> : null}
       </span>
-      <small>{dailyRateLabel(plan)}</small>
+      <small>{priceCaption(plan, priceKopecks)}</small>
     </>
   )
 }

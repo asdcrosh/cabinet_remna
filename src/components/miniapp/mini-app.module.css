@@ -108,7 +108,6 @@
 .planBuy label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 .planBuy select, .sheetField select { width: 100%; min-height: 44px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-surface); color: var(--app-text); font-size: 16px; }
 .planBuy > p { margin-top: 10px; }
-.planPrice { margin-top: 14px; color: var(--app-accent-text); font-size: 22px; font-weight: 700; letter-spacing: -.03em; }
 .rublePrice { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--app-border); }
 .rublePrice span { color: var(--app-muted); font-size: 13px; }
 .rublePrice strong { font-size: 24px; font-weight: 650; letter-spacing: -.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -121,8 +120,12 @@
 /* Карточка тарифа из #51: цена сразу в заголовке, срок, устройства и трафик чипами. */
 .planHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .planHead > div { min-width: 0; }
-.planHead > strong { flex: none; color: var(--app-text); font-size: 22px; font-weight: 650; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.planPriceBox > strong { color: var(--app-text); font-size: 22px; font-weight: 650; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plan .currentPlan { display: inline-block; color: var(--app-accent-text); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.plan .popularPlan { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--app-ink); color: var(--app-ink-on); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.plan .currentPlan + .popularPlan { margin-left: 8px; }
+.planPriceBox { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.planPriceBox small { color: var(--app-muted); font-size: 12px; font-weight: 400; letter-spacing: normal; text-transform: none; text-align: right; white-space: nowrap; }
 .plan .planMeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .planMeta span { padding: 3px 8px; border-radius: 8px; background: var(--app-surface-soft); color: var(--app-text); font-size: 12px; }
 .rate { margin: 0 0 4px; color: var(--app-muted); font-size: 13px; }

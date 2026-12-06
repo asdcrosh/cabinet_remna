@@ -1,14 +1,15 @@
 import { buildPlanCatalog } from '@/lib/plan-catalog'
+import { planMonthlyPriceKopecks, showsMonthlyPrice } from '@/lib/plan-showcase'
 
 export function planMonthlyRubles(plan: { priceKopecks: number; durationDays: number }) {
-  return Math.round(plan.priceKopecks * 30 / plan.durationDays / 100)
+  return planMonthlyPriceKopecks(plan.priceKopecks, plan.durationDays) / 100
 }
 
 // Цены за месяц по платным срочным тарифам, доступным пользователю; первая самая низкая — «выгоднее всего».
 export async function monthlyOffers(userId: string) {
   const catalog = await buildPlanCatalog({ userId })
   const offers = catalog.plans
-    .filter((plan) => !plan.isPromo && !plan.unlimitedDuration && plan.priceKopecks > 0 && plan.durationDays > 0)
+    .filter((plan) => showsMonthlyPrice(plan))
     .map((plan) => ({
       id: plan.id,
       name: plan.name,

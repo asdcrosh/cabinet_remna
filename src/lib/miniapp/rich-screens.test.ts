@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildDeviceAddonScreen, buildRichScreen } from './rich-screens'
 import { miniAppDemo } from './model'
+import { formatPrice } from '@/lib/format'
 
 const appUrl = 'https://cabinet.example.test/miniapp'
 const deviceAddon = {
@@ -54,5 +55,31 @@ describe('device add-on screen', () => {
       expect(html).not.toContain('web_app')
       expect(html).not.toContain('grant-1')
     }
+  })
+})
+
+describe('plans screen showcase', () => {
+  const base = miniAppDemo.plans[0]!
+  const plan30 = { ...base, id: 'p30', name: 'Доступ 30 дн.', days: 30, priceKopecks: 40000, current: false, popular: false, monthlyHint: '400 ₽/мес', savingsPercent: 0 }
+  const plan90 = { ...base, id: 'p90', name: 'Доступ 90 дн.', days: 90, priceKopecks: 100000, current: false, popular: true, monthlyHint: '333 ₽/мес · −17%', savingsPercent: 17 }
+  const plansScreen = (plans: typeof miniAppDemo.plans, activePromo?: { code: string; discountPercent: number }) =>
+    buildRichScreen({ screen: 'plans', overview: { ...miniAppDemo, plans }, appUrl, activePromo })
+
+  it('shows the label and the monthly hint', () => {
+    const html = plansScreen([plan90, plan30])
+    expect(html).toContain('<h4>💎 Доступ 90 дн. · 🔥 Выгодно</h4>')
+    expect(html).toContain(`💰 ${formatPrice(100000)} · 333 ₽/мес · −17%`)
+    expect(html).toContain('<h4>💎 Доступ 30 дн.</h4>')
+    expect(html).toContain(`💰 ${formatPrice(40000)} · 400 ₽/мес`)
+  })
+
+  it('computes the hint from the discounted price with a promo code', () => {
+    const html = plansScreen([plan90], { code: 'SALE', discountPercent: 20 })
+    expect(html).toContain(`💰 <s>${formatPrice(100000)}</s> <b>${formatPrice(80000)}</b> · 267 ₽/мес · −17%`)
+  })
+
+  it('puts the label after the current-plan mark', () => {
+    const html = plansScreen([{ ...plan90, current: true }])
+    expect(html).toContain('<h4>✅ Ваш тариф · Доступ 90 дн. · 🔥 Выгодно</h4>')
   })
 })

@@ -120,7 +120,7 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
     return jsonResponse({ plan })
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      return jsonResponse({ error: 'Популярный тариф уже изменён другим администратором' }, { status: 409 })
+      return jsonResponse({ error: 'Выгодный тариф уже изменён другим администратором' }, { status: 409 })
     }
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
       return jsonResponse({ error: 'Тариф не найден' }, { status: 404 })

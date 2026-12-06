@@ -43,6 +43,8 @@ export interface PlanCardProps {
   price: string;
   priceKopecks: number;
   monthlyPrice: string;
+  monthlyPriceKopecks?: number | null;
+  monthlyHint?: string | null;
   savingsPercent: number;
   durationDays: number;
   unlimitedDuration: boolean;
@@ -614,24 +616,27 @@ export function PlanCard({
                 )}
               </div>
             </div>
-            {current ? (
-              <span className="badge-active shrink-0 gap-1.5 ring-1 ring-inset ring-emerald-200/70 dark:ring-emerald-500/20">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                Ваш тариф
-              </span>
-            ) : isPromo ? (
-              <span className="badge shrink-0 bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/70 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20">
-                <Sparkles className="mr-1 h-3 w-3" />
-                Пробный
-              </span>
-            ) : (
-              popular && (
-                <span className="badge shrink-0 bg-slate-950 text-white dark:bg-white dark:text-slate-950">
-                  <Sparkles className="mr-1 h-3 w-3" />
-                  Популярный
-                </span>
-              )
-            )}
+            {current || isPromo || popular ? (
+              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                {current ? (
+                  <span className="badge-active shrink-0 gap-1.5 ring-1 ring-inset ring-emerald-200/70 dark:ring-emerald-500/20">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Ваш тариф
+                  </span>
+                ) : isPromo ? (
+                  <span className="badge shrink-0 bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/70 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20">
+                    <Sparkles className="mr-1 h-3 w-3" />
+                    Пробный
+                  </span>
+                ) : null}
+                {popular && !isPromo ? (
+                  <span className="badge shrink-0 bg-slate-950 text-white dark:bg-white dark:text-slate-950">
+                    <Sparkles className="mr-1 h-3 w-3" />
+                    Выгодно
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="plan-price-panel mt-5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
@@ -645,7 +650,7 @@ export function PlanCard({
               {savingsPercent > 0 && !isPromoPlan ? (
                 <span className="inline-flex items-center gap-1 rounded-sm bg-emerald-100/80 px-2 py-1 font-mono text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-200">
                   <BadgePercent className="h-3.5 w-3.5" />
-                  -{savingsPercent}%
+                  −{savingsPercent}%
                 </span>
               ) : null}
             </div>

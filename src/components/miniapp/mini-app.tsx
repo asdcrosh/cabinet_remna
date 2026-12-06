@@ -431,8 +431,9 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const addonMethods = addon ? methodsForPlan(addon.planId) : []
   const date = sub?.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : 'Без ограничения срока'
   const currentPlan = data?.plans.find(plan => plan.current && !plan.isPromo) ?? null
-  const featuredPlan = data?.plans.find(plan => plan.id === requestedPlanId) ?? currentPlan
-  const plans = featuredPlan && data ? [featuredPlan, ...data.plans.filter(plan => plan.id !== featuredPlan.id)] : data?.plans ?? []
+  // Порядок задаёт сервер (текущий, выделенный, остальные); вперёд выходит только тариф из ссылки.
+  const requestedPlan = data?.plans.find(plan => plan.id === requestedPlanId) ?? null
+  const plans = requestedPlan && data ? [requestedPlan, ...data.plans.filter(plan => plan.id !== requestedPlan.id)] : data?.plans ?? []
   const unreadCount = inbox?.filter(item => !item.readAt).length ?? 0
   const renewalOn = Boolean(autoRenewal && autoRenewal.status !== 'DISABLED')
   const menuItems: Array<{ id: Tab; icon: typeof Wallet; title: string; hint: string; badge?: number }> = [
@@ -492,8 +493,11 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           {plans.length === 0 && <div className={styles.empty}>Для вашего аккаунта сейчас нет доступных тарифов.</div>}
           {plans.map(plan => <article className={styles.plan} key={plan.id}><div>
               <div className={styles.planHead}>
-                <div>{plan.current && <span className={styles.currentPlan}>Ваш тариф</span>}<h2>{plan.name}</h2></div>
-                <strong>{plan.isPromo ? '0 ₽' : rub.format(plan.priceKopecks / 100)}</strong>
+                <div>{plan.current && <span className={styles.currentPlan}>Ваш тариф</span>}{plan.popular && <span className={styles.popularPlan}>Выгодно</span>}<h2>{plan.name}</h2></div>
+                <div className={styles.planPriceBox}>
+                  <strong>{plan.isPromo ? '0 ₽' : rub.format(plan.priceKopecks / 100)}</strong>
+                  {plan.monthlyHint && <small>{plan.monthlyHint}</small>}
+                </div>
               </div>
               <p className={styles.planMeta}>
                 <span>{plan.unlimited ? 'Бессрочно' : duration.format(plan.days)}</span>

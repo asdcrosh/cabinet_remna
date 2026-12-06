@@ -231,6 +231,7 @@ describe('onboarding trial end', () => {
         catalogPlan({ id: 'trial', name: 'Пробный', isPromo: true, priceKopecks: 0, durationDays: 3 }),
         catalogPlan({ id: 'month', name: 'Месяц', priceKopecks: 29900, durationDays: 30 }),
         catalogPlan({ id: 'year', name: 'Год <VIP>', priceKopecks: 299000, durationDays: 365 }),
+        catalogPlan({ id: 'day', name: 'Сутки', priceKopecks: 1000, durationDays: 1 }),
         catalogPlan({ id: 'forever', name: 'Навсегда', unlimitedDuration: true, priceKopecks: 999000, durationDays: 36500 }),
       ],
     })
@@ -252,7 +253,7 @@ describe('onboarding trial end', () => {
       userId: 'user-1',
       dedupeKey: 'onboarding:trial-ending:red-1',
       title: 'Пробный период заканчивается завтра',
-      body: 'Месяц — 299 ₽/мес\nГод <VIP> — 246 ₽/мес — выгоднее всего',
+      body: 'Месяц — 299 ₽/мес\nГод <VIP> — 249 ₽/мес — выгоднее всего',
       actionHref: '/dashboard/plans',
       telegramBotButtons: [
         { label: '💳 Оплатить «Год <VIP>»', data: 'avp:pay:year' },
@@ -260,7 +261,7 @@ describe('onboarding trial end', () => {
       ],
     })
     expect(input?.telegramText).toBe(
-      '<b>Пробный период заканчивается завтра</b>\n\nМесяц — 299 ₽/мес\nГод &lt;VIP&gt; — 246 ₽/мес — выгоднее всего'
+      '<b>Пробный период заканчивается завтра</b>\n\nМесяц — 299 ₽/мес\nГод &lt;VIP&gt; — 249 ₽/мес — выгоднее всего'
     )
     expect(input?.emailHtml).toContain('https://app.test/dashboard/plans')
     // «Закончится в течение суток» — один раз, в блоке срока, а не ещё и во вводной.
