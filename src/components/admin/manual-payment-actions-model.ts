@@ -1,3 +1,5 @@
+const CLOCK_SKEW_MARGIN_MS = 60_000
+
 export function formatRubles(kopecks: number) {
   const rubles = kopecks / 100
   return Number.isInteger(rubles) ? String(rubles) : rubles.toFixed(2)
@@ -24,5 +26,7 @@ export function resolvePaidAtIso(dateInput: string, originalPaidAtIso: string, n
   if (dateInput === toDateInput(originalPaidAtIso)) return originalPaidAtIso
   const noon = new Date(`${dateInput}T12:00:00`)
   if (Number.isNaN(noon.getTime())) return null
-  return (noon.getTime() > now.getTime() ? now : noon).toISOString()
+  // Запас в минуту: часы браузера могут уйти вперёд относительно сервера.
+  const limit = new Date(now.getTime() - CLOCK_SKEW_MARGIN_MS)
+  return (noon.getTime() > limit.getTime() ? limit : noon).toISOString()
 }

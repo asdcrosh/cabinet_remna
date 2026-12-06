@@ -162,6 +162,12 @@ describe('admin plan assignment', () => {
     expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
   })
 
+  it('rejects an amount above the 32-bit limit', async () => {
+    const response = await assign({ payment: { ...payment, amountKopecks: 2_147_483_648 } })
+    expect(response.status).toBe(400)
+    expect(mocks.createManualPaymentRecord).not.toHaveBeenCalled()
+  })
+
   it('marks a grant without payment as free', async () => {
     const response = await assign({ accessType: 'FREE', accessReason: 'Свои' })
     expect(response.status).toBe(200)

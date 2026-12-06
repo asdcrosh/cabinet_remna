@@ -9,6 +9,7 @@ import {
   cancelRecordedManualPayment,
   correctManualPayment,
   isEditableManualPayment,
+  MAX_MANUAL_PAYMENT_KOPECKS,
   manualPaymentMethodFromStatus,
   validateManualPayment,
 } from '@/lib/manual-payment'
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic'
 const schema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('correct'),
-    amountKopecks: z.number().int(),
+    amountKopecks: z.number().int().max(MAX_MANUAL_PAYMENT_KOPECKS),
     method: z.enum(['TRANSFER', 'CASH', 'OTHER']),
     paidAt: z.string().min(1),
   }),
@@ -56,9 +57,15 @@ export const PATCH = withAuth(async (req: Request, { params }: { params: Promise
       providerStatus: true,
       amountKopecks: true,
       paidAt: true,
+      user: { select: { role: true } },
     },
   })
   if (!payment) return jsonResponse({ error: 'Платёж не найден' }, { status: 404 })
+  const actor = await prisma.user.findUnique({ where: { id: session.uid }, select: { role: true } })
+  if (!actor) return jsonResponse({ error: 'Пользователь не найден' }, { status: 404 })
+  if (payment.user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+    return jsonResponse({ error: 'Изменять главного администратора нельзя' }, { status: 403 })
+  }
   if (!isEditableManualPayment(payment)) return jsonResponse({ error: NOT_MANUAL }, { status: 409 })
 
   const previous = {

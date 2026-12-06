@@ -11,6 +11,9 @@ import {
 export type { ManualPaymentMethod }
 export { isEditableManualPayment, manualPaymentMethodFromStatus } from '@/lib/manual-payment-status'
 
+// Payment.amountKopecks — 32-битный Int в Postgres.
+export const MAX_MANUAL_PAYMENT_KOPECKS = 2_147_483_647
+
 export function validateManualPayment(
   input: { amountKopecks: number; paidAt: Date },
   now: Date = new Date()

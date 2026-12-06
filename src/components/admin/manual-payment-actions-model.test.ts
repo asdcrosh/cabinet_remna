@@ -15,11 +15,18 @@ describe('manual payment actions model', () => {
     expect(resolvePaidAtIso(toDateInput(original), original, new Date('2026-12-06T04:00:00Z'))).toBe(original)
   })
 
-  it('never returns a moment later than now for today', () => {
+  it('sends now minus 60 seconds for today before noon', () => {
     const now = new Date(2026, 11, 6, 9, 0, 0)
     const original = new Date(2026, 11, 1, 15, 0, 0).toISOString()
+    expect(resolvePaidAtIso('2026-12-06', original, now)).toBe(new Date(2026, 11, 6, 8, 59, 0).toISOString())
+  })
+
+  it('keeps local noon for today after noon', () => {
+    const now = new Date(2026, 11, 6, 15, 0, 0)
+    const original = new Date(2026, 11, 1, 15, 0, 0).toISOString()
     const result = resolvePaidAtIso('2026-12-06', original, now)!
-    expect(new Date(result).getTime()).toBeLessThanOrEqual(now.getTime())
+    expect(result).toBe(new Date(2026, 11, 6, 12, 0, 0).toISOString())
+    expect(new Date(result).getTime()).toBeLessThanOrEqual(now.getTime() - 60_000)
   })
 
   it('uses local noon for a past day', () => {

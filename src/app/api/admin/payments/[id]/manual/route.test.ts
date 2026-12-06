@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   paymentFindUnique: vi.fn(),
   paymentUpdateMany: vi.fn(),
+  userFindUnique: vi.fn(),
   subscriptionUpdate: vi.fn(),
   writeAuditLog: vi.fn(),
   recordPaymentEvent: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/auth/guard', () => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     payment: { findUnique: mocks.paymentFindUnique, updateMany: mocks.paymentUpdateMany },
+    user: { findUnique: mocks.userFindUnique },
     subscription: { update: mocks.subscriptionUpdate },
   },
 }))
@@ -35,6 +37,7 @@ const manual = {
   providerStatus: 'manual_cash',
   amountKopecks: 40000,
   paidAt: new Date('2026-11-20T00:00:00Z'),
+  user: { role: 'USER' },
 }
 
 function patch(body: unknown) {
@@ -50,6 +53,7 @@ describe('admin manual payment correction', () => {
     mocks.requireAdmin.mockResolvedValue({ uid: 'admin-1', role: 'ADMIN' })
     mocks.paymentFindUnique.mockResolvedValue(manual)
     mocks.paymentUpdateMany.mockResolvedValue({ count: 1 })
+    mocks.userFindUnique.mockResolvedValue({ role: 'ADMIN' })
     mocks.recordPaymentEvent.mockResolvedValue(undefined)
     mocks.syncRemnashop.mockResolvedValue(undefined)
   })
@@ -89,6 +93,30 @@ describe('admin manual payment correction', () => {
 
     expect(response.status).toBe(400)
     expect((await response.json()).error).toBe('Дата оплаты не может быть в будущем')
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('rejects an amount below 1 ruble', async () => {
+    const response = await patch({ action: 'correct', amountKopecks: 50, method: 'CASH', paidAt: '2026-11-21T00:00:00.000Z' })
+
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toBe('Сумма должна быть не меньше 1 ₽')
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('rejects an amount above the 32-bit limit', async () => {
+    const response = await patch({ action: 'correct', amountKopecks: 2_147_483_648, method: 'CASH', paidAt: '2026-11-21T00:00:00.000Z' })
+
+    expect(response.status).toBe(400)
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('forbids an admin from changing a super admin payment', async () => {
+    mocks.paymentFindUnique.mockResolvedValue({ ...manual, user: { role: 'SUPER_ADMIN' } })
+    const response = await patch({ action: 'cancel' })
+
+    expect(response.status).toBe(403)
+    expect((await response.json()).error).toBe('Изменять главного администратора нельзя')
     expect(mocks.paymentUpdateMany).not.toHaveBeenCalled()
   })
 
