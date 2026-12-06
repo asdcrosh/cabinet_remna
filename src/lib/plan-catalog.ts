@@ -4,6 +4,13 @@
 
 import { prisma } from '@/lib/prisma'
 import { formatPrice } from '@/lib/format'
+import {
+  formatMonthlyHint,
+  orderShowcasePlans,
+  planMonthlyPriceKopecks,
+  planSavingsPercents,
+  showsMonthlyPrice,
+} from '@/lib/plan-showcase'
 import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { getPlanAudienceContext, isPlanAvailableForUser } from '@/lib/plan-access'
 import { getAvailableUserPromoCodesByPlan } from '@/lib/user-promo-codes'
@@ -148,12 +155,7 @@ export async function buildPlanCatalog(options: PlanCatalogOptions) {
     hasPromoPlan &&
     isOtherwiseEligibleForPromo &&
     (!user?.telegramId || !user?.remnashopSyncedAt)
-  const referencePlan = visiblePlans
-    .filter((plan) => !plan.isPromo && !plan.unlimitedDuration && plan.priceKopecks > 0)
-    .sort((a, b) => a.durationDays - b.durationDays)[0]
-  const referenceDailyPrice = referencePlan
-    ? referencePlan.priceKopecks / Math.max(1, referencePlan.durationDays)
-    : 0
+  const savingsPercents = planSavingsPercents(visiblePlans)
   const autoRenewalAvailable = paymentProviders.some((provider) => provider.id === 'YOOKASSA')
   const autoRenewalCurrentPrice = autoRenewal
     ? currentAutoRenewalPrice(
@@ -188,59 +190,66 @@ export async function buildPlanCatalog(options: PlanCatalogOptions) {
     whitelistAddonEntitlement
     && isWhitelistAddonCurrentlyActive(whitelistAddonEntitlement)
   )
-  const planViews = visiblePlans.map((plan) => ({
-    id: plan.id,
-    name: plan.name,
-    description: plan.description,
-    price: formatPrice(plan.priceKopecks),
-    priceKopecks: plan.priceKopecks,
-    monthlyPrice: formatPrice(Math.round((plan.priceKopecks / Math.max(1, plan.durationDays)) * 30)),
-    savingsPercent: !plan.isPromo && !plan.unlimitedDuration && referenceDailyPrice > 0
-      ? Math.max(0, Math.round((1 - (plan.priceKopecks / Math.max(1, plan.durationDays)) / referenceDailyPrice) * 100))
-      : 0,
-    durationDays: plan.durationDays,
-    unlimitedDuration: plan.unlimitedDuration,
-    trafficLimitGb: plan.trafficLimitGb,
-    deviceLimit: plan.deviceLimit,
-    unlimitedDevices: plan.unlimitedDevices,
-    maxDeviceLimit: plan.maxDeviceLimit,
-    deviceAddonEnabled: plan.deviceAddonEnabled,
-    extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
-    initialDeviceLimit: plan.isPromo || plan.unlimitedDevices
-      ? plan.deviceLimit
-      : plan.deviceAddonEnabled
-        ? clampDeviceLimit(currentDeviceLimit ?? plan.deviceLimit, plan.deviceLimit, plan.maxDeviceLimit)
-        : currentSubscription?.planId === plan.id
+  const planViews = orderShowcasePlans(visiblePlans.map((plan) => {
+    const monthlyShown = showsMonthlyPrice(plan)
+    const monthlyPriceKopecks = monthlyShown
+      ? planMonthlyPriceKopecks(plan.priceKopecks, plan.durationDays)
+      : null
+    const savingsPercent = savingsPercents.get(plan.id) ?? 0
+    return {
+      id: plan.id,
+      name: plan.name,
+      description: plan.description,
+      price: formatPrice(plan.priceKopecks),
+      priceKopecks: plan.priceKopecks,
+      monthlyPrice: formatPrice(planMonthlyPriceKopecks(plan.priceKopecks, plan.durationDays)),
+      monthlyPriceKopecks,
+      monthlyHint: monthlyPriceKopecks != null ? formatMonthlyHint(monthlyPriceKopecks, savingsPercent) : null,
+      savingsPercent,
+      durationDays: plan.durationDays,
+      unlimitedDuration: plan.unlimitedDuration,
+      trafficLimitGb: plan.trafficLimitGb,
+      deviceLimit: plan.deviceLimit,
+      unlimitedDevices: plan.unlimitedDevices,
+      maxDeviceLimit: plan.maxDeviceLimit,
+      deviceAddonEnabled: plan.deviceAddonEnabled,
+      extraDevicePriceKopecks: plan.extraDevicePriceKopecks,
+      initialDeviceLimit: plan.isPromo || plan.unlimitedDevices
+        ? plan.deviceLimit
+        : plan.deviceAddonEnabled
           ? clampDeviceLimit(currentDeviceLimit ?? plan.deviceLimit, plan.deviceLimit, plan.maxDeviceLimit)
-          : plan.deviceLimit,
-    currentDeviceLimit,
-    isPromo: plan.isPromo,
-    promoCodesEnabled: plan.promoCodesEnabled,
-    popular: plan.isFeatured,
-    current: currentSubscription?.planId === plan.id,
-    isPlanSwitch: Boolean(currentSubscription && currentSubscription.planId !== plan.id),
-    currentPlanName,
-    currentWhitelistAddonActive,
-    currentWhitelistAddonExpireAt: currentWhitelistAddonActive
-      ? currentWhitelistAddonRunning
-        ? whitelistAddonEntitlement?.whitelistAddonExpireAt?.toISOString() ?? null
-        : null
-      : null,
-    autoRenewalEnabled: autoRenewalConsentCurrent && autoRenewal?.plan.id === plan.id,
-    autoRenewalWhitelistAddonEnabled: autoRenewal?.plan.id === plan.id
-      && autoRenewal.whitelistAddonEnabled,
-    whitelistAddonEnabled: plan.whitelistAddonEnabled,
-    whitelistAddonPriceKopecks: plan.whitelistAddonPriceKopecks,
-    initialWhitelistAddonRequested: Boolean(options.whitelistAddonRequested)
-      && plan.whitelistAddonEnabled
-      && plan.whitelistAddonPriceKopecks > 0
-      && plan.whitelistAddonInternalSquads.length > 0,
-    initialPromoCode: options.initialPromoPlanIds && !options.initialPromoPlanIds.includes(plan.id)
-      ? undefined : initialPromoCode,
-    availablePromoCodes: availablePromoCodesByPlan.get(plan.id) ?? [],
-    personalDiscountPercent: user?.personalDiscountPercent ?? 0,
-    nextPurchaseDiscountPercent: user ? effectiveNextPurchaseDiscountPercent(user) : 0,
-    paymentProviders,
+          : currentSubscription?.planId === plan.id
+            ? clampDeviceLimit(currentDeviceLimit ?? plan.deviceLimit, plan.deviceLimit, plan.maxDeviceLimit)
+            : plan.deviceLimit,
+      currentDeviceLimit,
+      isPromo: plan.isPromo,
+      promoCodesEnabled: plan.promoCodesEnabled,
+      popular: plan.isFeatured,
+      current: currentSubscription?.planId === plan.id,
+      isPlanSwitch: Boolean(currentSubscription && currentSubscription.planId !== plan.id),
+      currentPlanName,
+      currentWhitelistAddonActive,
+      currentWhitelistAddonExpireAt: currentWhitelistAddonActive
+        ? currentWhitelistAddonRunning
+          ? whitelistAddonEntitlement?.whitelistAddonExpireAt?.toISOString() ?? null
+          : null
+        : null,
+      autoRenewalEnabled: autoRenewalConsentCurrent && autoRenewal?.plan.id === plan.id,
+      autoRenewalWhitelistAddonEnabled: autoRenewal?.plan.id === plan.id
+        && autoRenewal.whitelistAddonEnabled,
+      whitelistAddonEnabled: plan.whitelistAddonEnabled,
+      whitelistAddonPriceKopecks: plan.whitelistAddonPriceKopecks,
+      initialWhitelistAddonRequested: Boolean(options.whitelistAddonRequested)
+        && plan.whitelistAddonEnabled
+        && plan.whitelistAddonPriceKopecks > 0
+        && plan.whitelistAddonInternalSquads.length > 0,
+      initialPromoCode: options.initialPromoPlanIds && !options.initialPromoPlanIds.includes(plan.id)
+        ? undefined : initialPromoCode,
+      availablePromoCodes: availablePromoCodesByPlan.get(plan.id) ?? [],
+      personalDiscountPercent: user?.personalDiscountPercent ?? 0,
+      nextPurchaseDiscountPercent: user ? effectiveNextPurchaseDiscountPercent(user) : 0,
+      paymentProviders,
+    }
   }))
 
   return {
