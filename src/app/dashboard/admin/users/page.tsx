@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, Download, Search, Send, XCircle } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { isAccessOverdue, pickSubscriptionForAccess } from '@/lib/free-access-overview'
+import { isAccessOverdue, loadThirtyDayTraffic, pickSubscriptionForAccess } from '@/lib/free-access-overview'
 import { prisma } from '@/lib/prisma'
 import { effectiveNextPurchaseDiscountPercent } from '@/lib/user-discounts'
 import { requireAdminPage } from '@/lib/auth/admin-page'
@@ -16,7 +16,7 @@ import { ADMIN_LIST_PAGE_SIZE, parseAdminListLimit } from '@/lib/admin-list'
 import { UserPlanButton, type UserPlanOption } from '@/components/admin/user-plan-button'
 import { UserDetailsButton, type AdminUserDetails } from '@/components/admin/user-details-button'
 import { UserSyncButton } from '@/components/admin/user-sync-button'
-import { formatPrice } from '@/lib/format'
+import { formatBytes as formatTrafficBytes, formatPrice } from '@/lib/format'
 import { AdminFilterBar, AdminFilterField } from '@/components/admin/admin-filter-bar'
 import { AdminEmptyState } from '@/components/admin/admin-empty-state'
 import { AdminActionsMenu } from '@/components/admin/admin-actions-menu'
@@ -143,6 +143,9 @@ export default async function AdminUsersPage({
     : []
   const attemptsByUser = new Map(attemptsRows.map((row) => [row.userId, row._count._all]))
   const features = await getFeatureFlags()
+  const trafficByUser = showAccessColumns
+    ? await loadThirtyDayTraffic(users, now)
+    : new Map<string, bigint | null>()
 
   return (
     <AdminPageShell
@@ -330,7 +333,7 @@ export default async function AdminUsersPage({
               </div>
 
               {showAccessColumns && accessSubscription ? (
-                <div className="grid gap-2 border-t border-slate-100 px-4 py-3 text-xs sm:grid-cols-3 dark:border-white/10">
+                <div className="grid gap-2 border-t border-slate-100 px-4 py-3 text-xs sm:grid-cols-4 dark:border-white/10">
                   <div>
                     <span className="text-slate-400">Причина: </span>
                     <span className="font-medium text-slate-700 dark:text-slate-200">{accessSubscription.accessReason || '—'}</span>
@@ -349,6 +352,12 @@ export default async function AdminUsersPage({
                   <div>
                     <span className="text-slate-400">Устройств: </span>
                     <span className="font-medium text-slate-700 dark:text-slate-200">{user._count.devices}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Трафик за 30 дн.: </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">
+                      {trafficByUser.get(user.id) != null ? formatTrafficBytes(trafficByUser.get(user.id)!) : '—'}
+                    </span>
                   </div>
                 </div>
               ) : null}
