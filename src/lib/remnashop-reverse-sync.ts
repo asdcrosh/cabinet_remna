@@ -148,11 +148,18 @@ async function markPaymentRemnashopSyncSucceeded(paymentId: string) {
 }
 
 async function markPaymentRemnashopSyncFailed(paymentId: string, message: string) {
-  await prisma.payment.update({
-    where: { id: paymentId },
-    data: {
-      remnashopSyncError: message.slice(0, 1000),
+  const remnashopSyncError = message.slice(0, 1000)
+  // Rewriting the same error would bump updatedAt and keep the payment in the
+  // worker's lookback window forever.
+  await prisma.payment.updateMany({
+    where: {
+      id: paymentId,
+      OR: [
+        { remnashopSyncError: null },
+        { remnashopSyncError: { not: remnashopSyncError } },
+      ],
     },
+    data: { remnashopSyncError },
   }).catch(() => null)
 }
 

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
   paymentFindFirst: vi.fn(),
   paymentUpdate: vi.fn(),
+  paymentUpdateMany: vi.fn(),
   userUpdate: vi.fn(),
   remnashopQuery: vi.fn(),
   getSubscriptionByUsername: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('./prisma', () => ({
       findUnique: mocks.paymentFindUnique,
       findFirst: mocks.paymentFindFirst,
       update: mocks.paymentUpdate,
+      updateMany: mocks.paymentUpdateMany,
     },
     user: {
       update: mocks.userUpdate,
@@ -106,6 +108,7 @@ describe('remnashop reverse sync', () => {
     mocks.paymentFindUnique.mockResolvedValue(payment)
     mocks.paymentFindFirst.mockResolvedValue({ id: payment.id })
     mocks.paymentUpdate.mockResolvedValue({})
+    mocks.paymentUpdateMany.mockResolvedValue({ count: 1 })
     mocks.userUpdate.mockResolvedValue({})
     mocks.getSubscriptionByUsername.mockResolvedValue({
       response: { subscriptionUrl: 'https://subscription.example/remna-short' },
@@ -416,6 +419,27 @@ describe('remnashop reverse sync', () => {
     )
     expect(subscriptionUpdate?.[1]).toContain('legacy-remnashop-uuid')
     expect(subscriptionUpdate?.[0]).not.toContain('"external_squad"')
+  })
+
+  it('writes a sync error only when it differs, so a stuck payment ages out of the retry window', async () => {
+    mocks.paymentFindUnique.mockResolvedValue({ ...payment, subscription: null })
+
+    await expect(syncCabinetPaymentToRemnashop('pay-1')).resolves.toEqual({
+      ok: false,
+      skipped: 'subscription is missing',
+    })
+
+    expect(mocks.paymentUpdate).not.toHaveBeenCalled()
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'pay-1',
+        OR: [
+          { remnashopSyncError: null },
+          { remnashopSyncError: { not: 'subscription is missing' } },
+        ],
+      },
+      data: { remnashopSyncError: 'subscription is missing' },
+    })
   })
 
   it('keeps an older payment in history without replacing the current subscription', async () => {

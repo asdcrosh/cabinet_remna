@@ -5,6 +5,18 @@ import { logError } from './logger'
 export const SUBSCRIPTION_GRACE_HOURS = 24
 const GRACE_MS = SUBSCRIPTION_GRACE_HOURS * 60 * 60 * 1000
 
+// The remote sync runs every worker pass; a subscription that keeps failing
+// (for example, its Remnawave user was deleted) is logged a few times a day.
+const REMOTE_SYNC_FAILURE_LOG_INTERVAL_MS = 6 * 60 * 60 * 1000
+const remoteSyncFailureLoggedAt = new Map<string, number>()
+
+function shouldLogRemoteSyncFailure(subscriptionId: string, now: Date) {
+  const loggedAt = remoteSyncFailureLoggedAt.get(subscriptionId)
+  if (loggedAt !== undefined && now.getTime() - loggedAt < REMOTE_SYNC_FAILURE_LOG_INTERVAL_MS) return false
+  remoteSyncFailureLoggedAt.set(subscriptionId, now.getTime())
+  return true
+}
+
 export async function reconcileSubscriptionGracePeriods(options?: { now?: Date; limit?: number }) {
   const now = options?.now ?? new Date()
   const limit = options?.limit ?? 100
@@ -44,12 +56,15 @@ export async function reconcileSubscriptionGracePeriods(options?: { now?: Date; 
         where: { id: subscription.id },
         data: { expireAt: remoteExpireAt, lastSyncedAt: now },
       })
+      remoteSyncFailureLoggedAt.delete(subscription.id)
       if (remoteExpireAt <= now && remoteExpireAt > new Date(now.getTime() - GRACE_MS)) {
         candidateById.set(subscription.id, { ...subscription, expireAt: remoteExpireAt })
       }
     } catch (error) {
       failed += 1
-      logError('subscription_grace.remote_expiry_sync_failed', error, { subscriptionId: subscription.id })
+      if (shouldLogRemoteSyncFailure(subscription.id, now)) {
+        logError('subscription_grace.remote_expiry_sync_failed', error, { subscriptionId: subscription.id })
+      }
     }
   }
 

@@ -10,6 +10,7 @@ import { reconcilePromoExpiryReminders } from '../src/lib/promo-expiry-reminders
 import { syncPaymentProvisioning } from '../src/lib/payment-sync'
 import { provisionPaymentSubscription } from '../src/lib/provisioning'
 import { syncCabinetPaymentToRemnashopBestEffort } from '../src/lib/remnashop-reverse-sync'
+import { findRemnashopReverseSyncPaymentIds } from '../src/lib/remnashop-reverse-sync-queue'
 import { retryDueRemnashopSyncEvents } from '../src/lib/remnashop-retry'
 import { maybeSyncRemnashopCatalog } from '../src/lib/remnashop-sync'
 import { syncRemnashopUsersToCabinet } from '../src/lib/remnashop-users'
@@ -446,51 +447,19 @@ async function syncRemnashopUsersIfDue() {
 async function retryRemnashopReverseSync() {
   if (!process.env.REMNASHOP_DATABASE_URL) return
 
-  const payments = await prisma.payment.findMany({
-    where: {
-      status: 'SUCCEEDED',
-      purchaseType: 'SUBSCRIPTION',
-      subscriptionProvisionedAt: { not: null },
-      OR: [
-        { remnashopSyncedAt: null },
-        { remnashopSyncError: { not: null } },
-      ],
-      updatedAt: {
-        gte: new Date(Date.now() - remnashopReverseSyncLookbackDays * 24 * 60 * 60 * 1000),
-      },
-    },
-    orderBy: { updatedAt: 'desc' },
-    take: remnashopReverseSyncBatchSize,
-    select: { id: true },
+  const retryablePaymentIds = await findRemnashopReverseSyncPaymentIds({
+    lookbackDays: remnashopReverseSyncLookbackDays,
+    batchSize: remnashopReverseSyncBatchSize,
   })
-  const retryablePaymentIds = await filterRetryableRemnashopPaymentIds(payments.map((payment) => payment.id))
 
   for (const paymentId of retryablePaymentIds) {
     if (stopped) break
     const result = await syncCabinetPaymentToRemnashopBestEffort(paymentId)
-    if (!result.ok) {
-      const reason = 'error' in result ? result.error : result.skipped
-      logError('remnashop_reverse_sync.payment_failed', reason, { paymentId })
+    // Skips are already logged as warnings by the sync itself.
+    if (!result.ok && 'error' in result) {
+      logError('remnashop_reverse_sync.payment_failed', result.error, { paymentId })
     }
   }
-}
-
-async function filterRetryableRemnashopPaymentIds(paymentIds: string[]) {
-  if (paymentIds.length === 0) return []
-  const now = new Date()
-  const delayed = await prisma.syncEvent.findMany({
-    where: {
-      direction: 'CABINET_TO_REMNASHOP',
-      entityType: 'payment',
-      entityId: { in: paymentIds },
-      operation: 'upsert',
-      status: 'FAILED',
-      nextRetryAt: { gt: now },
-    },
-    select: { entityId: true },
-  })
-  const delayedIds = new Set(delayed.map((event) => event.entityId))
-  return paymentIds.filter((paymentId) => !delayedIds.has(paymentId))
 }
 
 async function notifyTrafficThresholds() {
