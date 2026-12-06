@@ -79,3 +79,32 @@ describe('витрина тарифов: пробный период', () => {
     expect(catalog.needsTelegramCheckForPromo).toBe(false)
   })
 })
+
+describe('витрина тарифов: порядок и цена за месяц', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.prisma.user.findUnique.mockResolvedValue(user)
+    mocks.prisma.trialPlanRedemption.findMany.mockResolvedValue([])
+    mocks.prisma.trialPlanRedemption.findUnique.mockResolvedValue(null)
+    mocks.prisma.subscription.count.mockResolvedValue(0)
+  })
+
+  it('ставит текущий, затем выделенный, затем остальные и считает цену за месяц по линейке', async () => {
+    const line = { remnashopPlanId: 7, isPromo: false, isFeatured: false }
+    mocks.prisma.plan.findMany.mockResolvedValue([
+      { ...basePlan, ...line, id: 'm1', name: 'Месяц', priceKopecks: 40_000 },
+      { ...basePlan, ...line, id: 'm3', name: '3 месяца', priceKopecks: 100_000, durationDays: 90, isFeatured: true },
+      { ...basePlan, ...line, id: 'm6', name: '6 месяцев', priceKopecks: 180_000, durationDays: 180 },
+    ])
+    mocks.prisma.subscription.findFirst.mockResolvedValue({ planId: 'm6', plan: { name: '6 месяцев' }, status: 'ACTIVE' })
+
+    const { plans: result } = await buildPlanCatalog({ userId: 'u1' })
+
+    expect(result.map((p) => p.id)).toEqual(['m6', 'm3', 'm1'])
+    const featured = result.find((p) => p.id === 'm3')!
+    expect(featured.popular).toBe(true)
+    expect(featured.monthlyHint).toBe('333 ₽/мес · −17%')
+    expect(featured.savingsPercent).toBe(17)
+    expect(result.find((p) => p.id === 'm1')).toMatchObject({ popular: false, monthlyHint: '400 ₽/мес', savingsPercent: 0 })
+  })
+})

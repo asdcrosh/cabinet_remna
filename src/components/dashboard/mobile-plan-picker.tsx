@@ -183,7 +183,8 @@ function PlanOptionDetails({ plan }: { plan: CatalogPlan }) {
   return (
     <span className={styles.details}>
       <span className={styles.badges}>
-        {plan.current ? <PlanPickerBadge>Текущий тариф</PlanPickerBadge> : plan.popular ? <PlanPickerBadge>Выгодно</PlanPickerBadge> : null}
+        {plan.current ? <PlanPickerBadge>Текущий тариф</PlanPickerBadge> : null}
+        {plan.popular ? <PlanPickerBadge>Выгодно</PlanPickerBadge> : null}
         {plan.isPromo ? <PlanPickerBadge>Пробный</PlanPickerBadge> : discountPercent > 0 ? <PlanPickerBadge>Ваша скидка −{discountPercent}%</PlanPickerBadge> : null}
       </span>
       <span className={styles.duration}>{plan.unlimitedDuration ? 'Бессрочно' : `${plan.durationDays} ${dayLabel(plan.durationDays)}`}</span>
@@ -212,11 +213,15 @@ function dailyRateLabel(plan: CatalogPlan) {
 }
 
 function priceCaption(plan: CatalogPlan, discountedKopecks: number) {
-  if (showsMonthlyPrice({ ...plan, isPromo: Boolean(plan.isPromo) })) {
-    if (discountedKopecks < plan.priceKopecks) {
-      return formatMonthlyHint(planMonthlyPriceKopecks(discountedKopecks, plan.durationDays), plan.savingsPercent)
+  const discounted = discountedKopecks < plan.priceKopecks
+  const shown = discounted ? { ...plan, priceKopecks: discountedKopecks } : plan
+  if (showsMonthlyPrice({ ...shown, isPromo: Boolean(shown.isPromo) })) {
+    if (discounted) {
+      const monthlyKopecks = planMonthlyPriceKopecks(discountedKopecks, plan.durationDays)
+      if (monthlyKopecks > 0) return formatMonthlyHint(monthlyKopecks, plan.savingsPercent)
+    } else if (plan.monthlyHint) {
+      return plan.monthlyHint
     }
-    if (plan.monthlyHint) return plan.monthlyHint
   }
   return dailyRateLabel(plan)
 }

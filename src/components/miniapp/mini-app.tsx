@@ -494,7 +494,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           {plans.map(plan => <article className={styles.plan} key={plan.id}><div>
               <div className={styles.planHead}>
                 <div>{plan.current && <span className={styles.currentPlan}>Ваш тариф</span>}{plan.popular && <span className={styles.popularPlan}>Выгодно</span>}<h2>{plan.name}</h2></div>
-                <div className={styles.planPrice}>
+                <div className={styles.planPriceBox}>
                   <strong>{plan.isPromo ? '0 ₽' : rub.format(plan.priceKopecks / 100)}</strong>
                   {plan.monthlyHint && <small>{plan.monthlyHint}</small>}
                 </div>

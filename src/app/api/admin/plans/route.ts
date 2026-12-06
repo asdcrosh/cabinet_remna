@@ -60,7 +60,7 @@ export const POST = withAuth(async (req: Request) => {
     })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return jsonResponse({ error: 'Популярный тариф уже изменён другим администратором' }, { status: 409 })
+      return jsonResponse({ error: 'Выгодный тариф уже изменён другим администратором' }, { status: 409 })
     }
     throw error
   }
