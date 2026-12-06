@@ -15,6 +15,8 @@ import { paymentProviderLabel } from '@/lib/payment-provider-label'
 import type { PaymentProvider, PaymentStatus } from '@prisma/client'
 import { PaymentLiveSync } from '@/components/admin/payment-live-sync'
 import { PaymentTimelineButton } from '@/components/admin/payment-timeline-button'
+import { ManualPaymentActions } from '@/components/admin/manual-payment-actions'
+import { isEditableManualPayment, manualPaymentMethodFromStatus } from '@/lib/manual-payment-status'
 import { appendReturnTo, sanitizeAdminSupportReturnPath } from '@/components/support/support-panel-model'
 import { buildAdminPaymentSearchFilters } from '@/lib/admin-search'
 
@@ -194,6 +196,7 @@ export default async function AdminPaymentsPage({
               Пользователь
             </Link>
           )
+          const manualMethod = isEditableManualPayment(payment) ? manualPaymentMethodFromStatus(payment.providerStatus) : null
           return (
             <article key={payment.id} className={`admin-list-row overflow-hidden ${paymentAttentionClass(needsRetry || needsRemnashopRetry)}`}>
               <div className="grid gap-3 px-4 py-4 lg:grid-cols-[minmax(16rem,1.25fr)_minmax(10rem,.7fr)_minmax(17rem,1fr)_auto] lg:items-center lg:gap-5">
@@ -255,6 +258,14 @@ export default async function AdminPaymentsPage({
                       lastError: payment.provisioningJob.lastError,
                     } : null}
                   />
+                  {manualMethod ? (
+                    <ManualPaymentActions
+                      paymentId={payment.id}
+                      amountKopecks={payment.amountKopecks}
+                      method={manualMethod}
+                      paidAt={(payment.paidAt ?? payment.createdAt).toISOString()}
+                    />
+                  ) : null}
                   {action}
                 </div>
               </div>
