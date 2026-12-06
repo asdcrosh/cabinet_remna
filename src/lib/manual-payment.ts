@@ -2,13 +2,17 @@ import type { Plan, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { buildPlanPurchaseSnapshot } from '@/lib/plan-purchase'
 
-export type ManualPaymentMethod = 'TRANSFER' | 'CASH' | 'OTHER'
+import {
+  MANUAL_CANCELED_STATUS,
+  MANUAL_PROVIDER_STATUS as PROVIDER_STATUS,
+  type ManualPaymentMethod,
+} from '@/lib/manual-payment-status'
 
-const PROVIDER_STATUS: Record<ManualPaymentMethod, string> = {
-  TRANSFER: 'manual_transfer',
-  CASH: 'manual_cash',
-  OTHER: 'manual_other',
-}
+export type { ManualPaymentMethod }
+export { isEditableManualPayment, manualPaymentMethodFromStatus } from '@/lib/manual-payment-status'
+
+// Payment.amountKopecks — 32-битный Int в Postgres.
+export const MAX_MANUAL_PAYMENT_KOPECKS = 2_147_483_647
 
 export function validateManualPayment(
   input: { amountKopecks: number; paidAt: Date },
@@ -83,4 +87,36 @@ export async function cancelManualPayment(paymentId: string, error: unknown) {
       provisioningError: (error instanceof Error ? error.message : String(error)).slice(0, 500),
     },
   })
+}
+
+// Условное обновление: параллельные правки не пройдут дважды. false — платёж уже не ручной или не SUCCEEDED.
+const EDITABLE_MANUAL_WHERE = {
+  status: 'SUCCEEDED',
+  provider: 'LOCAL',
+  providerStatus: { startsWith: 'manual_' },
+} as const
+
+export async function correctManualPayment(
+  paymentId: string,
+  input: { amountKopecks: number; method: ManualPaymentMethod; paidAt: Date }
+): Promise<boolean> {
+  const result = await prisma.payment.updateMany({
+    where: { id: paymentId, ...EDITABLE_MANUAL_WHERE },
+    data: {
+      amountKopecks: input.amountKopecks,
+      originalAmountKopecks: input.amountKopecks,
+      providerStatus: PROVIDER_STATUS[input.method],
+      paidAt: input.paidAt,
+    },
+  })
+  return result.count > 0
+}
+
+// Подписку, Remnawave и уже выданные бонусы не трогаем: это только отметка в учёте.
+export async function cancelRecordedManualPayment(paymentId: string): Promise<boolean> {
+  const result = await prisma.payment.updateMany({
+    where: { id: paymentId, ...EDITABLE_MANUAL_WHERE },
+    data: { status: 'CANCELED', providerStatus: MANUAL_CANCELED_STATUS },
+  })
+  return result.count > 0
 }

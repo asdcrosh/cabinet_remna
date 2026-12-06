@@ -14,6 +14,7 @@ import {
   alignManualPaymentDeviceLimit,
   cancelManualPayment,
   createManualPaymentRecord,
+  MAX_MANUAL_PAYMENT_KOPECKS,
   validateManualPayment,
 } from '@/lib/manual-payment'
 import { notifyPaymentSucceeded } from '@/lib/notifications'
@@ -30,7 +31,7 @@ const schema = z.object({
   accessReason: z.string().trim().max(200).optional(),
   accessUntil: z.string().min(1).optional(),
   payment: z.object({
-    amountKopecks: z.number().int(),
+    amountKopecks: z.number().int().max(MAX_MANUAL_PAYMENT_KOPECKS),
     method: z.enum(['TRANSFER', 'CASH', 'OTHER']),
     paidAt: z.string().min(1),
     notifyUser: z.boolean().optional(),

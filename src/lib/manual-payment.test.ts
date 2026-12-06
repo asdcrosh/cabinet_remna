@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ paymentCreate: vi.fn() }))
+const mocks = vi.hoisted(() => ({ paymentCreate: vi.fn(), paymentUpdateMany: vi.fn() }))
 
-vi.mock('@/lib/prisma', () => ({ prisma: { payment: { create: mocks.paymentCreate } } }))
+vi.mock('@/lib/prisma', () => ({ prisma: { payment: { create: mocks.paymentCreate, updateMany: mocks.paymentUpdateMany } } }))
 
-import { createManualPaymentRecord, validateManualPayment } from './manual-payment'
+import {
+  cancelRecordedManualPayment,
+  correctManualPayment,
+  createManualPaymentRecord,
+  isEditableManualPayment,
+  manualPaymentMethodFromStatus,
+  validateManualPayment,
+} from './manual-payment'
 
 const now = new Date('2026-12-01T12:00:00Z')
 
@@ -67,5 +74,48 @@ describe('createManualPaymentRecord', () => {
       userId: 'user-1', plan: plan as never, deviceLimit: 5, amountKopecks: 100, method, paidAt: now,
     })
     expect(mocks.paymentCreate.mock.calls[0]![0].data.providerStatus).toBe(providerStatus)
+  })
+})
+
+describe('isEditableManualPayment', () => {
+  it('accepts only succeeded manual local payments', () => {
+    expect(isEditableManualPayment({ provider: 'LOCAL', providerStatus: 'manual_cash', status: 'SUCCEEDED' })).toBe(true)
+    expect(isEditableManualPayment({ provider: 'LOCAL', providerStatus: 'succeeded', status: 'SUCCEEDED' })).toBe(false)
+    expect(isEditableManualPayment({ provider: 'YOOKASSA', providerStatus: 'manual_cash', status: 'SUCCEEDED' })).toBe(false)
+    expect(isEditableManualPayment({ provider: 'LOCAL', providerStatus: 'manual_cash', status: 'CANCELED' })).toBe(false)
+    expect(isEditableManualPayment({ provider: 'LOCAL', providerStatus: null, status: 'SUCCEEDED' })).toBe(false)
+  })
+})
+
+describe('manualPaymentMethodFromStatus', () => {
+  it('maps provider status back to a method', () => {
+    expect(manualPaymentMethodFromStatus('manual_transfer')).toBe('TRANSFER')
+    expect(manualPaymentMethodFromStatus('manual_cash')).toBe('CASH')
+    expect(manualPaymentMethodFromStatus('succeeded')).toBeNull()
+    expect(manualPaymentMethodFromStatus(null)).toBeNull()
+  })
+})
+
+describe('correctManualPayment / cancelRecordedManualPayment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.paymentUpdateMany.mockResolvedValue({ count: 1 })
+  })
+
+  it('conditionally updates amount, method and date', async () => {
+    const paidAt = new Date('2026-11-20T00:00:00Z')
+    await expect(correctManualPayment('pay-1', { amountKopecks: 50000, method: 'TRANSFER', paidAt })).resolves.toBe(true)
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'pay-1', status: 'SUCCEEDED', provider: 'LOCAL', providerStatus: { startsWith: 'manual_' } },
+      data: { amountKopecks: 50000, originalAmountKopecks: 50000, providerStatus: 'manual_transfer', paidAt },
+    })
+  })
+
+  it('conditionally cancels and reports a lost race', async () => {
+    mocks.paymentUpdateMany.mockResolvedValue({ count: 0 })
+    await expect(cancelRecordedManualPayment('pay-1')).resolves.toBe(false)
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { status: 'CANCELED', providerStatus: 'manual_canceled' },
+    }))
   })
 })

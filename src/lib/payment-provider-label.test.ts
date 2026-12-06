@@ -8,6 +8,10 @@ describe('paymentProviderLabel', () => {
     expect(paymentProviderLabel('LOCAL', 'manual_provisioning_failed')).toBe('Вручную')
   })
 
+  it('labels a canceled manual payment', () => {
+    expect(paymentProviderLabel('LOCAL', 'manual_canceled')).toBe('Вручную · отменено')
+  })
+
   it('keeps other local payments as free', () => {
     expect(paymentProviderLabel('LOCAL')).toBe('Без оплаты')
     expect(paymentProviderLabel('LOCAL', null)).toBe('Без оплаты')
