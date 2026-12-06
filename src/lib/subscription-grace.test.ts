@@ -74,6 +74,61 @@ describe('subscription grace reconciliation', () => {
     })
   })
 
+  it('logs a repeating Remnawave failure for the same subscription at most every six hours', async () => {
+    const remoteSubscription = {
+      id: 'subscription-missing',
+      userId: 'user-1',
+      expireAt: new Date('2099-11-10T00:00:00.000Z'),
+      user: { remnawaveUuid: 'remna-missing' },
+    }
+    const pass = (now: Date) => {
+      mocks.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([remoteSubscription])
+        .mockResolvedValueOnce([])
+      return reconcileSubscriptionGracePeriods({ now })
+    }
+    mocks.getUser.mockRejectedValue(new Error('Remnawave GET /api/users → 404'))
+
+    await expect(pass(new Date('2026-12-06T12:00:00.000Z'))).resolves.toMatchObject({ failed: 1 })
+    await expect(pass(new Date('2026-12-06T12:01:00.000Z'))).resolves.toMatchObject({ failed: 1 })
+    await expect(pass(new Date('2026-12-06T17:59:00.000Z'))).resolves.toMatchObject({ failed: 1 })
+    expect(mocks.logError).toHaveBeenCalledTimes(1)
+
+    await pass(new Date('2026-12-06T18:00:00.000Z'))
+    expect(mocks.logError).toHaveBeenCalledTimes(2)
+    expect(mocks.logError).toHaveBeenLastCalledWith(
+      'subscription_grace.remote_expiry_sync_failed',
+      expect.any(Error),
+      { subscriptionId: 'subscription-missing' }
+    )
+  })
+
+  it('logs a new failure right away after the subscription synced successfully', async () => {
+    const remoteSubscription = {
+      id: 'subscription-flaky',
+      userId: 'user-1',
+      expireAt: new Date('2099-11-10T00:00:00.000Z'),
+      user: { remnawaveUuid: 'remna-flaky' },
+    }
+    const pass = (now: Date) => {
+      mocks.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([remoteSubscription])
+        .mockResolvedValueOnce([])
+      return reconcileSubscriptionGracePeriods({ now })
+    }
+    mocks.getUser
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ response: { expireAt: '2099-11-10T00:00:00.000Z' } })
+      .mockRejectedValueOnce(new Error('timeout'))
+
+    await pass(new Date('2026-12-07T12:00:00.000Z'))
+    await pass(new Date('2026-12-07T12:01:00.000Z'))
+    await pass(new Date('2026-12-07T12:02:00.000Z'))
+    expect(mocks.logError).toHaveBeenCalledTimes(2)
+  })
+
   it('expires an ended grace period only once', async () => {
     const now = new Date('2026-08-24T12:00:00.000Z')
     mocks.findMany
