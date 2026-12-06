@@ -26,7 +26,9 @@ export type MiniAppOverview = {
     priceKopecks: number; isPromo: boolean; current: boolean;
     isPlanSwitch: boolean; currentPlanName: string | null;
     // Автопродление уже включено для этого тарифа на актуальных условиях (как autoRenewalEnabled на сайте).
-    autoRenewalOn: boolean }>
+    autoRenewalOn: boolean
+    // Витрина: метка «Выгодно», цена за месяц и экономия по линейке (как на сайте).
+    popular: boolean; monthlyHint: string | null; savingsPercent: number }>
 }
 
 export const miniAppDemo: MiniAppOverview = {
@@ -37,5 +39,6 @@ export const miniAppDemo: MiniAppOverview = {
     unlimited: false, trafficLimitGb: null, devices: 5, unlimitedDevices: false, maxDevices: 5,
     initialDevices: 5, deviceAddonEnabled: false, extraDevicePriceKopecks: 0, priceKopecks: 29900,
     isPromo: false, current: true, isPlanSwitch: false,
-    currentPlanName: 'VPN Cabinet', autoRenewalOn: false }],
+    currentPlanName: 'VPN Cabinet', autoRenewalOn: false,
+    popular: false, monthlyHint: null, savingsPercent: 0 }],
 }

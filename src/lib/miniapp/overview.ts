@@ -56,6 +56,7 @@ export async function getMiniAppOverview(userId: string): Promise<MiniAppOvervie
         initialDevices: plan.initialDeviceLimit, deviceAddonEnabled: plan.deviceAddonEnabled,
         extraDevicePriceKopecks: plan.extraDevicePriceKopecks, priceKopecks: plan.priceKopecks,
         isPromo: plan.isPromo, current: plan.current, isPlanSwitch: plan.isPlanSwitch,
-        currentPlanName: plan.currentPlanName, autoRenewalOn: plan.autoRenewalEnabled })),
+        currentPlanName: plan.currentPlanName, autoRenewalOn: plan.autoRenewalEnabled,
+        popular: plan.popular, monthlyHint: plan.monthlyHint, savingsPercent: plan.savingsPercent })),
   }
 }

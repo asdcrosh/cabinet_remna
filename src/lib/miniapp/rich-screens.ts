@@ -4,6 +4,7 @@ import type { ReferralInvite } from '@/lib/referral-invite'
 import { formatPrice } from '@/lib/format'
 import type { ActiveDiscountView } from '@/lib/bonus-box-overview'
 import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions'
+import { formatMonthlyHint, planMonthlyPriceKopecks, showsMonthlyPrice } from '@/lib/plan-showcase'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 
 export type BotScreen = 'home' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
@@ -117,13 +118,16 @@ export function buildRichScreen(input: RichScreenInput) {
       if (!data.plans.length) parts.push('<p>Для вашего аккаунта сейчас нет доступных тарифов.</p>')
       for (const plan of data.plans) {
         const discounted = promo && !plan.isPromo ? Math.round(plan.priceKopecks * (100 - promo.discountPercent) / 100) : null
+        const monthlyHint = discounted != null
+          ? showsMonthlyPrice({ priceKopecks: discounted, durationDays: plan.days, unlimitedDuration: plan.unlimited, isPromo: plan.isPromo })
+            ? formatMonthlyHint(planMonthlyPriceKopecks(discounted, plan.days), plan.savingsPercent) : null
+          : plan.monthlyHint
         const priceLine = plan.isPromo ? '🎁 Бесплатно'
-          : discounted != null ? `💰 <s>${escape(formatPrice(plan.priceKopecks))}</s> <b>${escape(formatPrice(discounted))}</b>`
-          : `💰 ${escape(formatPrice(plan.priceKopecks))}`
+          : `${discounted != null ? `💰 <s>${escape(formatPrice(plan.priceKopecks))}</s> <b>${escape(formatPrice(discounted))}</b>` : `💰 ${escape(formatPrice(plan.priceKopecks))}`}${monthlyHint ? ` · ${escape(monthlyHint)}` : ''}`
         const action = plan.isPromo ? cb('🎁 Получить доступ', `buy:${plan.id}`, 'success')
           : promo ? cb(plan.current ? `🔄 Продлить −${promo.discountPercent}%` : `💳 Оформить −${promo.discountPercent}%`, `payp:${plan.id}:${promo.code}`, 'success')
           : cb(plan.current ? '🔄 Продлить тариф' : '💳 Оформить тариф', `pay:${plan.id}`, 'success')
-        parts.push('<hr>', `<h4>${plan.current ? '✅ Ваш тариф · ' : '💎 '}${escape(plan.name)}</h4>`, table([
+        parts.push('<hr>', `<h4>${plan.current ? '✅ Ваш тариф · ' : '💎 '}${escape(plan.name)}${plan.popular ? ' · 🔥 Выгодно' : ''}</h4>`, table([
           ['⏳ Срок', plan.unlimited ? 'Без ограничения' : `${plan.days} дней`],
           ['📱 Устройства', plan.unlimitedDevices ? 'Без ограничения' : plan.deviceAddonEnabled ? `${plan.devices}–${plan.maxDevices}` : String(plan.initialDevices)],
           ['🌐 Трафик', plan.trafficLimitGb == null ? 'Без ограничения' : `${plan.trafficLimitGb} ГБ`],

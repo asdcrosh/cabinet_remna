@@ -50,6 +50,17 @@ describe('Mini App overview admin flag', () => {
     expect(overview.plans.map(plan => [plan.id, plan.autoRenewalOn])).toEqual([['plan-on', true], ['plan-off', false]])
   })
 
+  it('passes the featured flag and the monthly hint through in the catalog order', async () => {
+    mocks.findUnique.mockResolvedValue(account('USER'))
+    mocks.buildPlanCatalog.mockResolvedValue({ plans: [
+      { id: 'p90', popular: true, monthlyHint: '333 ₽/мес · −17%', savingsPercent: 17 },
+      { id: 'p30', popular: false, monthlyHint: '400 ₽/мес', savingsPercent: 0 },
+    ] })
+    const overview = await getMiniAppOverview('user-1')
+    expect(overview.plans.map(plan => [plan.id, plan.popular, plan.monthlyHint, plan.savingsPercent]))
+      .toEqual([['p90', true, '333 ₽/мес · −17%', 17], ['p30', false, '400 ₽/мес', 0]])
+  })
+
   it('returns the personal discount, defaulting to 0', async () => {
     mocks.findUnique.mockResolvedValue({ ...account('USER'), personalDiscountPercent: 15 })
     expect((await getMiniAppOverview('user-1')).personalDiscountPercent).toBe(15)
