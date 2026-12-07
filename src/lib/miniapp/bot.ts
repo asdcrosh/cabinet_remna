@@ -1103,6 +1103,10 @@ async function sendStarsInvoiceFromBot(telegramId: number, callbackId: string, p
     description: plan.unlimitedDuration ? `Бессрочная подписка ${getBrandName()}` : `Подписка ${getBrandName()} на ${plan.durationDays} дней`,
     payload: `avp:${result.localPaymentId}`, provider_token: '', currency: 'XTR',
     prices: [{ label: plan.name.slice(0, 32), amount: result.starsAmount }], protect_content: true })
+    .catch(async () => miniAppBotCall<{ message_id?: number }>('sendMessage', { chat_id: telegramId,
+      text: `Счёт Stars для тарифа «${plan.name}» готов. Откройте его для оплаты.`,
+      reply_markup: { inline_keyboard: [[{ text: `Оплатить ${result.starsAmount} Stars`, url: result.confirmationUrl }]] },
+    }))
   // Запоминаем сообщение-счёт: после оплаты удалим его, чат останется чистым.
   await prisma.payment.update({ where: { id: result.localPaymentId },
     data: { botInvoiceMessageId: typeof invoice?.message_id === 'number' ? invoice.message_id : null } }).catch(() => {})

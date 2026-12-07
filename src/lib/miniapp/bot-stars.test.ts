@@ -65,6 +65,22 @@ describe('Telegram bot Stars checkout', () => {
     }))
   })
 
+  it('sends the existing invoice link if Telegram cannot deliver an invoice message', async () => {
+    mocks.botCall.mockImplementation(async (method: string) => {
+      if (method === 'sendInvoice') throw new Error('Telegram sendInvoice failed')
+      if (method === 'sendMessage') return { message_id: 555 }
+      return true
+    })
+    await handleMiniAppUpdate({ update_id: 2, callback_query: { id: 'callback-2', from: { id: 123 },
+      data: 'avp:buy:plan-1', message: { message_id: 2, chat: { id: 123, type: 'private' } } } })
+
+    expect(mocks.botCall).toHaveBeenCalledWith('sendMessage', expect.objectContaining({
+      chat_id: 123, reply_markup: { inline_keyboard: [[{ text: 'Оплатить 44 Stars', url: 'https://t.me/$invoice' }]] },
+    }))
+    expect(mocks.updatePayment).toHaveBeenCalledWith({ where: { id: 'ck12345678901234567890' },
+      data: { botInvoiceMessageId: 555 } })
+  })
+
   it('routes avp:retry:<id> to the retry screen', async () => {
     mocks.retryScreen.mockResolvedValue('<h3>Повтор</h3>')
     await handleMiniAppUpdate({ update_id: 3, callback_query: { id: 'callback-3', from: { id: 123 },

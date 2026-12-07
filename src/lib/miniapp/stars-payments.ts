@@ -19,13 +19,23 @@ export function starsPaymentMatches(payment: { provider: string; status: string;
 }
 
 export async function answerStarsPreCheckout(query: Checkout) {
-  const payment = isOurStarsPayload(query.invoice_payload) && starsEnabled()
+  const enabled = starsEnabled()
+  const payment = isOurStarsPayload(query.invoice_payload) && enabled
     ? await prisma.payment.findUnique({ where: { id: query.invoice_payload.slice(4) },
         include: { user: { select: { telegramId: true } } } })
     : null
   const ok = Boolean(payment && starsPaymentMatches(payment, query.from.id, query.currency, query.total_amount))
   await miniAppBotCall('answerPreCheckoutQuery', { pre_checkout_query_id: query.id, ok,
     ...(!ok ? { error_message: 'Счёт недействителен. Откройте тариф заново.' } : {}) })
+  if (payment) {
+    const reason = payment.provider !== 'TELEGRAM_STARS' ? 'provider'
+      : payment.status !== 'PENDING' ? 'status' : !payment.confirmationUrl ? 'invoice'
+        : payment.user.telegramId !== BigInt(query.from.id) ? 'payer'
+          : query.currency !== 'XTR' ? 'currency' : payment.starsAmount !== query.total_amount ? 'amount' : null
+    await recordPaymentEvent({ paymentId: payment.id, stage: 'WEBHOOK', status: ok ? 'SUCCESS' : 'WARNING',
+      source: 'telegram-stars-precheckout', message: ok ? 'Telegram принял счёт к оплате' : 'Telegram отклонил счёт',
+      details: reason ? { reason } : undefined, dedupeKey: 'stars-precheckout' })
+  }
 }
 
 export async function settleStarsPayment(telegramId: number, charge: StarPayment) {

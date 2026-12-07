@@ -293,7 +293,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     if (!verifiedTelegramLaunch && !window.Telegram?.WebApp?.initData) { setError('Откройте приложение внутри Telegram для оплаты Stars.'); return }
     setBusy(true); setError(''); setNotice(''); setStarsInvoice(null)
     try {
-      const result = await request<{ confirmationUrl?: string; starsAmount?: number; redirectUrl?: string }>('/api/miniapp/checkout', {
+      const result = await request<{ confirmationUrl?: string; localPaymentId?: string; starsAmount?: number; redirectUrl?: string }>('/api/miniapp/checkout', {
         planId: plan.id, purchaseType: 'SUBSCRIPTION', provider: 'TELEGRAM_STARS',
         deviceLimit: selectedLimits[plan.id] ?? plan.initialDevices, idempotencyKey: crypto.randomUUID(),
         ...(promoCodes[plan.id]?.trim() ? { promoCode: promoCodes[plan.id]!.trim() } : {}),
@@ -306,7 +306,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         try {
           webApp.openInvoice(invoiceUrl, status => {
             if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); setPaidNotice(true); void refresh() }
-            else if (status === 'failed') setError('Оплата не завершилась. Попробуйте ещё раз.')
+            else if (status === 'failed') setError(`Telegram отклонил оплату. Повторите попытку${result.localPaymentId ? ` или сообщите поддержке номер заказа ${result.localPaymentId}` : ''}.`)
           })
           return
         } catch {

@@ -45,6 +45,15 @@ describe('Telegram Stars settlement', () => {
     await answerStarsPreCheckout({ id: 'query', from: { id: 123 }, currency: 'XTR', total_amount: 99,
       invoice_payload: receipt.invoice_payload })
     expect(mocks.botCall).toHaveBeenCalledWith('answerPreCheckoutQuery', expect.objectContaining({ ok: false }))
+    expect(mocks.paymentEvent).toHaveBeenCalledWith(expect.objectContaining({ stage: 'WEBHOOK', status: 'WARNING',
+      details: { reason: 'amount' } }))
+  })
+
+  it('records Telegram acceptance after answering a valid pre-checkout query', async () => {
+    await answerStarsPreCheckout({ id: 'query', from: { id: 123 }, currency: 'XTR', total_amount: 100,
+      invoice_payload: receipt.invoice_payload })
+    expect(mocks.botCall).toHaveBeenCalledWith('answerPreCheckoutQuery', expect.objectContaining({ ok: true }))
+    expect(mocks.paymentEvent).toHaveBeenCalledWith(expect.objectContaining({ stage: 'WEBHOOK', status: 'SUCCESS' }))
   })
 
   it('settles a verified charge once and queues the shared Cabinet provisioning worker', async () => {
