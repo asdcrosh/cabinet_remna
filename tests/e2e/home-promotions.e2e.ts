@@ -132,9 +132,9 @@ test('переход к тарифу с главной заранее включ
   } else {
     await page.getByRole('button', { name: /Перейти к оплате/ }).click()
   }
-  const addon = page.getByRole('checkbox', { name: 'Добавить за 99 ₽' })
+  const addon = page.getByRole('checkbox', { name: 'Добавить защиту мобильного интернета за 99 ₽' })
   await expect(addon).toBeChecked()
-  await page.getByText('Добавить за 99 ₽', { exact: true }).click()
+  await page.getByText('Добавить защиту мобильного интернета за 99 ₽', { exact: true }).click()
   await expect(addon).not.toBeChecked()
   await expectNoHorizontalOverflow(page)
 })

@@ -2,7 +2,7 @@ import { Activity, CreditCard, RefreshCw, Repeat2, Timer, UsersRound, Wallet } f
 import { AdminPageShell } from '@/components/admin/admin-page-shell'
 import { requireAdminPage } from '@/lib/auth/admin-page'
 import { formatPrice } from '@/lib/format'
-import { conversionPercent, getAbandonedCheckoutSummary, getAutoRenewalCheckoutShare, getDeviceUpsellFunnel, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
+import { conversionPercent, getAbandonedCheckoutSummary, getAcquisitionSourceReport, getAutoRenewalCheckoutShare, getDeviceUpsellFunnel, getOnboardingFunnel, getProductAnalytics } from '@/lib/product-analytics'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Аналитика' }
@@ -67,6 +67,8 @@ export default async function AdminAnalyticsPage({
   const abandonedCheckouts = await getAbandonedCheckoutSummary(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
   const checkoutShare = await getAutoRenewalCheckoutShare(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
   const deviceUpsell = await getDeviceUpsellFunnel(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
+  const acquisitionSources = await getAcquisitionSourceReport(new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000))
+  const botUsername = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '') || 'your_bot'
   const registered = analytics.funnel[0]?.value ?? 0
   const paid = analytics.funnel.find((item) => item.key === 'paid')?.value ?? 0
 
@@ -250,6 +252,51 @@ export default async function AdminAnalyticsPage({
         <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">
           {`Допы устройств: предложений ${deviceUpsell.offersSent} · куплено после предложения ${deviceUpsell.purchasesAfterOffer} (${formatPrice(deviceUpsell.revenueKopecks)}) · всего докупок ${deviceUpsell.purchasesTotal}`}
         </p>
+      </section>
+
+      <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025] sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white">Источники трафика и партнёры (src_)</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Ссылка для посевов и партнёров: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] dark:bg-white/[0.07]">{`https://t.me/${botUsername}?start=src_канал`}</code> · партнёрская доля: 30% с первой оплаты
+            </p>
+          </div>
+        </div>
+        {acquisitionSources.length > 0 ? (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-400 dark:border-white/[0.08]">
+                  <th className="py-2 pr-3 font-medium">Источник</th>
+                  <th className="py-2 pr-3 font-medium">Рег.</th>
+                  <th className="py-2 pr-3 font-medium">Пробный</th>
+                  <th className="py-2 pr-3 font-medium">Подкл.</th>
+                  <th className="py-2 pr-3 font-medium">Оплатили</th>
+                  <th className="py-2 pr-3 font-medium">Конверсия</th>
+                  <th className="py-2 pr-3 font-medium">Выручка</th>
+                  <th className="py-2 font-medium">Партнёру (30%)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                {acquisitionSources.map((row) => (
+                  <tr key={row.source}>
+                    <td className="py-2 pr-3 font-mono text-slate-900 dark:text-white">{row.source}</td>
+                    <td className="py-2 pr-3 tabular-nums text-slate-700 dark:text-slate-200">{row.registered}</td>
+                    <td className="py-2 pr-3 tabular-nums text-slate-700 dark:text-slate-200">{row.trial}</td>
+                    <td className="py-2 pr-3 tabular-nums text-slate-700 dark:text-slate-200">{row.connected}</td>
+                    <td className="py-2 pr-3 tabular-nums font-medium text-slate-900 dark:text-white">{row.paidUsers}</td>
+                    <td className="py-2 pr-3 tabular-nums text-slate-500 dark:text-slate-400">{conversionPercent(row.paidUsers, row.registered)}%</td>
+                    <td className="py-2 pr-3 tabular-nums font-medium text-slate-900 dark:text-white">{formatPrice(row.revenueKopecks)}</td>
+                    <td className="py-2 tabular-nums text-emerald-700 dark:text-emerald-300">{formatPrice(row.partnerPayoutKopecks)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-slate-400">Переходов по ссылкам с меткой src_ за выбранный период пока нет</p>
+        )}
       </section>
 
       <section className="rounded-[1.4rem] border border-slate-200 bg-white p-5 dark:border-white/[0.09] dark:bg-white/[0.025] sm:p-6">
