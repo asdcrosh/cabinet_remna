@@ -404,7 +404,7 @@ describe('grantWelcomeTrial for an invited user', () => {
 
   it('falls back to the Telegram username, then to «друг»', async () => {
     mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
-    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, referredBy: { name: null, telegramUsername: 'ivan_tg' } })
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, createdAt: new Date(), referredBy: { name: null, telegramUsername: 'ivan_tg' } })
     expect(await grantWelcomeTrialOnLogin('user-1', 'BOT', 'ev')).toEqual({
       notice: 'Вас пригласил ivan_tg: 7 дней бесплатно и −20% на первую покупку',
     })
@@ -416,7 +416,7 @@ describe('grantWelcomeTrial for an invited user', () => {
     mocks.prisma.$transaction.mockImplementation(async (callback: (tx: typeof mocks.tx) => unknown) => callback(mocks.tx))
     mocks.tx.payment.create.mockResolvedValue({ id: 'payment-1' })
     mocks.notifyUser.mockResolvedValue({ telegram: 'skipped', email: 'sent' })
-    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, referredBy: { name: ' ', telegramUsername: null } })
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...invited, createdAt: new Date(), referredBy: { name: ' ', telegramUsername: null } })
     expect((await grantWelcomeTrialOnLogin('user-1', 'BOT', 'ev'))?.notice).toContain('Вас пригласил друг:')
   })
 })
