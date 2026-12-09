@@ -28,6 +28,7 @@ import { logWarn } from '@/lib/logger'
 import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
 import { recordReferralVisit } from '@/lib/referral-attribution'
 import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
+import { parseAcquisitionSource, recordAcquisitionSource } from '@/lib/acquisition-source'
 
 const user = z.object({ id: z.number().int().positive().safe(), username: z.string().max(64).optional(),
   first_name: z.string().max(256).optional(), last_name: z.string().max(256).optional() })
@@ -95,7 +96,7 @@ export function isMiniAppOwnedUpdate(value: unknown) {
   if (typeof content !== 'string') return false
   if (['Моя подписка', 'Мои устройства', 'Пригласить друга', 'Поддержка'].includes(content)) return true
   return /^\/(?:app|menu|subscription|connect|plans|billing|devices|bonus|notifications|referrals|settings|admin|support|paysupport|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(content)
-    || /^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(?:ref_[A-Z0-9]{6,8}|update|admt_[A-Za-z0-9]{1,40}|home|subscription|plans|billing|devices|bonus|promos|notifications|referrals|support|connect|settings|admin))?$/.test(content)
+    || /^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(?:ref_[A-Z0-9]{6,8}|src_[A-Za-z0-9_-]{1,60}|update|admt_[A-Za-z0-9]{1,40}|home|subscription|plans|billing|devices|bonus|promos|notifications|referrals|support|connect|settings|admin))?$/.test(content)
 }
 
 // Произвольный текст принадлежит новому боту, если пользователя ждёт ввод
@@ -778,6 +779,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
   const section = menuScreen || startScreen || commands[command || '']
   if (!section) return
   const referral = startPayload?.match(/^ref_([A-Z0-9]{6,8})$/)?.[1]
+  const acquisitionSource = command === '/start' ? parseAcquisitionSource(startPayload) : null
   // Deep link из уведомления админу: сразу открываем тред обращения в боте.
   const adminThreadTicketId = command === '/start' ? startPayload?.match(/^admt_([A-Za-z0-9]{1,40})$/)?.[1] : undefined
   if (adminThreadTicketId && process.env.TELEGRAM_RICH_MESSAGES_ENABLED === 'true') {
@@ -810,7 +812,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
   }
   // Первый /start создаёт аккаунт и выдаёт пробный — вместо запрошенного экрана открывается «Подключение».
   const trial = command === '/start' && startPayload !== 'update' && !startPayload?.startsWith('admt_')
-    ? await grantTrialOnBotStart(message.from, referral)
+    ? await grantTrialOnBotStart(message.from, referral, acquisitionSource)
     : null
   const screen = trial ? 'connect' : section
   const content = welcomeMessage(screen, referral)
@@ -835,7 +837,7 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
 
 // Аккаунт ищем по Telegram, новому создаём как при входе в мини-приложение.
 // Сбой не мешает боту ответить обычным экраном.
-async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: string) {
+async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: string, acquisitionSource?: string | null) {
   try {
     const existing = await prisma.user.findUnique({ where: { telegramId: BigInt(from.id) }, select: { id: true } })
     const account = existing
@@ -844,6 +846,9 @@ async function grantTrialOnBotStart(from: z.infer<typeof user>, referralCode?: s
         username: from.username?.trim() || null,
         name: [from.first_name, from.last_name].filter(Boolean).join(' ').trim() || from.username || null,
       }, { isolatedBot: true, referralCode })
+    if (acquisitionSource) {
+      await recordAcquisitionSource(account.id, acquisitionSource)
+    }
     // Переход по ссылке считаем для любого пользователя; к созданному сейчас аккаунту привязываем.
     if (referralCode) {
       await recordReferralVisit({ code: referralCode, channel: 'bot', referredUserId: existing ? null : account.id })

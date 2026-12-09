@@ -90,6 +90,9 @@ model User {
   nextPurchaseDiscountExpiresAt DateTime?
   // Telegram ответил, что бот заблокирован или чат недоступен; снимается при любом сообщении от пользователя.
   telegramBlockedAt DateTime?
+  // Источник привлечения из ссылки ?start=src_<код> (посевы, партнёры). Фиксируется один раз.
+  acquisitionSource   String?
+  acquisitionSourceAt DateTime?
 
   // Реферальная система: код пользователя и кто его пригласил.
   referralCode             String?          @unique
@@ -181,6 +184,7 @@ model User {
   @@index([remnawaveUuid])
   @@index([createdAt, id])
   @@index([referredById])
+  @@index([acquisitionSource])
 }
 
 enum UserRole {

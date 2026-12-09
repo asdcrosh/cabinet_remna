@@ -5,9 +5,11 @@ import {
   ArrowRight,
   BadgeCheck,
   CreditCard,
-  Headphones,
+  Globe2,
   KeyRound,
   QrCode,
+  Send,
+  ShieldCheck,
   Smartphone,
   Wifi,
 } from 'lucide-react'
@@ -19,28 +21,36 @@ import { logWarn } from '@/lib/logger'
 import { prisma } from '@/lib/prisma'
 import { formatPrice } from '@/lib/format'
 
-const serviceFacts = [
-  {
-    icon: Smartphone,
-    title: 'Все основные устройства',
-    description: 'iPhone, iPad, Android, macOS и Windows. Кабинет сам предложит подходящее приложение.',
-  },
-  {
-    icon: CreditCard,
-    title: 'Цена известна заранее',
-    description: 'Период, стоимость и ограничения тарифа видны до регистрации и оплаты.',
-  },
-  {
-    icon: Headphones,
-    title: 'Помощь внутри кабинета',
-    description: 'Поддержка видит тему обращения и отвечает в том же чате, без перехода в другие сервисы.',
-  },
-] as const
+function buildServiceFacts(whitelistAvailable: boolean) {
+  return [
+    whitelistAvailable
+      ? {
+          icon: ShieldCheck,
+          title: 'Обход белых списков',
+          description: 'Отдельный режим для мобильного интернета МТС, Мегафон, Билайн и Т2 — доступ сохраняется даже при жёстких ограничениях сети.',
+        }
+      : {
+          icon: ShieldCheck,
+          title: 'Стабильный доступ каждый день',
+          description: 'Быстрое подключение без лишних настроек. Продление не требует повторной настройки устройств.',
+        },
+    {
+      icon: Smartphone,
+      title: 'Своё приложение на Android и 1 клик на iPhone',
+      description: 'Не нужно вручную копировать ключи. Кабинет и бот сразу выдают готовое приложение для Android, iPhone, macOS и Windows.',
+    },
+    {
+      icon: CreditCard,
+      title: 'Прозрачные цены и −50% на первую оплату',
+      description: 'Сначала 3 дня бесплатно без привязки карты. После пробного — скидка 50% на первую покупку, до 10 устройств на аккаунте.',
+    },
+  ] as const
+}
 
 const steps = [
-  ['01', 'Создайте аккаунт', 'Понадобится только email и пароль.'],
-  ['02', 'Выберите подписку', 'Оплатите подходящий период в личном кабинете.'],
-  ['03', 'Подключите устройство', 'Откройте приложение по ссылке или отсканируйте QR-код.'],
+  ['01', 'Запустите бота или кабинет', '3 дня бесплатного доступа выдаются автоматически, карта не нужна.'],
+  ['02', 'Подключите за минуту', 'Установите наше Android-приложение или добавьте профиль в 1 клик на iPhone.'],
+  ['03', 'Продлите, если понравится', 'Выберите срок от 200 ₽/мес на 1–2 устройства. Перенастраивать ничего не придётся.'],
 ] as const
 
 export default async function HomePage() {
@@ -55,14 +65,18 @@ export default async function HomePage() {
   }
 
   const brandName = getBrandName()
+  const botUsername = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '').trim() || null
+  const telegramStartUrl = botUsername ? `https://t.me/${botUsername}` : null
   const publicPlans = await prisma.plan.findMany({
     where: {
       isActive: true,
       availability: 'ALL',
       isPromo: false,
+      unlimitedDuration: false,
+      priceKopecks: { gt: 100 },
     },
-    orderBy: { sortOrder: 'asc' },
-    take: 3,
+    orderBy: [{ isFeatured: 'desc' }, { durationDays: 'asc' }],
+    take: 4,
     select: {
       id: true,
       name: true,
@@ -70,6 +84,11 @@ export default async function HomePage() {
       priceKopecks: true,
       durationDays: true,
       deviceLimit: true,
+      maxDeviceLimit: true,
+      extraDevicePriceKopecks: true,
+      whitelistAddonEnabled: true,
+      whitelistAddonPriceKopecks: true,
+      whitelistAddonInternalSquads: true,
       unlimitedDevices: true,
       unlimitedDuration: true,
       isFeatured: true,
@@ -78,6 +97,13 @@ export default async function HomePage() {
     logWarn('home.public_plans_unavailable', { error })
     return []
   })
+  const minMonthlyPriceKopecks = publicPlans.length > 0
+    ? Math.min(...publicPlans.map((p) => Math.round((p.priceKopecks / Math.max(1, p.durationDays)) * 30)))
+    : 20000
+  const whitelistAvailable = publicPlans.some(
+    (p) => p.whitelistAddonEnabled && p.whitelistAddonPriceKopecks > 0 && p.whitelistAddonInternalSquads.length > 0,
+  )
+  const serviceFacts = buildServiceFacts(whitelistAvailable)
 
   return (
     <main className="site-shell min-h-dvh overflow-hidden pt-[var(--app-safe-top)] text-slate-950 dark:text-white xl:pt-0">
@@ -107,25 +133,56 @@ export default async function HomePage() {
 
         <div className="mx-auto grid max-w-[88rem] items-center gap-10 px-4 pb-12 pt-9 sm:px-6 sm:pb-16 sm:pt-12 lg:px-8 lg:py-16 min-[1180px]:min-h-[42rem] min-[1180px]:grid-cols-[minmax(0,1.05fr)_minmax(25rem,0.8fr)] min-[1180px]:gap-16">
           <div className="max-w-3xl">
-            <div className="mb-5 font-mono text-xs font-semibold uppercase tracking-[0.16em] text-brand-700 dark:text-brand-300">Простой VPN для ваших устройств</div>
+            <div className="mb-5 inline-flex flex-wrap items-center gap-2 rounded-full border border-brand-200 bg-brand-50/70 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-700 dark:border-brand-400/25 dark:bg-brand-400/10 dark:text-brand-200">
+              <span>3 дня бесплатно</span>
+              {whitelistAvailable ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Белые списки</span>
+                </>
+              ) : null}
+              <span aria-hidden="true">·</span>
+              <span>от {formatPrice(minMonthlyPriceKopecks)}/мес</span>
+            </div>
             <h1 className="text-balance text-4xl font-semibold leading-[0.98] tracking-[-0.055em] text-slate-950 sm:text-6xl dark:text-white">
-              VPN, который не требует разбираться в VPN
+              {whitelistAvailable
+                ? 'VPN, который работает даже при белых списках'
+                : 'VPN, который не требует разбираться в VPN'}
             </h1>
             <p className="mt-5 max-w-xl text-base leading-7 text-slate-600 sm:text-lg dark:text-slate-300">
-              Подключение, срок и оплата собраны в одном спокойном кабинете. Технические детали показываем только когда они нужны.
+              Стабильный доступ на мобильной связи и Wi-Fi. Первые 3 дня бесплатно без привязки карты — своё приложение для Android и подключение за минуту на iPhone.
             </p>
 
             <div className="mt-8 flex flex-col gap-2.5 sm:flex-row">
-              <Link href="/register" className="btn-primary w-full px-5 sm:w-auto">
-                Начать пользоваться
-                <ArrowRight className="h-4 w-4" />
+              {telegramStartUrl ? (
+                <a href={telegramStartUrl} target="_blank" rel="noopener noreferrer" className="btn-primary w-full px-5 sm:w-auto">
+                  <Send className="h-4 w-4" />
+                  Попробовать 3 дня в Telegram
+                  <ArrowRight className="h-4 w-4" />
+                </a>
+              ) : (
+                <Link href="/register" className="btn-primary w-full px-5 sm:w-auto">
+                  Попробовать 3 дня бесплатно
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              )}
+              <Link href="/register" className="btn-secondary w-full px-5 sm:w-auto">
+                {telegramStartUrl ? 'Создать аккаунт на сайте' : 'У меня уже есть аккаунт'}
               </Link>
-              <Link href="/login" className="btn-secondary w-full px-5 sm:w-auto">У меня уже есть аккаунт</Link>
             </div>
 
+            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5"><BadgeCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />Без привязки карты на пробный</span>
+              {whitelistAvailable ? (
+                <span className="inline-flex items-center gap-1.5"><Globe2 className="h-4 w-4 text-brand-600 dark:text-brand-300" />Обход мобильных ограничений</span>
+              ) : null}
+              <Link href="/app/android" className="inline-flex items-center gap-1.5 font-medium text-brand-700 hover:underline dark:text-brand-300">
+                <Smartphone className="h-4 w-4" />Android-приложение
+              </Link>
+            </div>
           </div>
 
-          <CabinetPreview brandName={brandName} />
+          <CabinetPreview brandName={brandName} whitelistAvailable={whitelistAvailable} />
         </div>
       </section>
 
@@ -162,29 +219,41 @@ export default async function HomePage() {
           </div>
 
           {publicPlans.length > 0 ? (
-            <div className="mt-7 grid gap-3 lg:grid-cols-3">
-              {publicPlans.map((plan) => (
-                <article
-                  key={plan.id}
-                  className={`relative flex min-h-64 flex-col rounded-2xl border bg-white p-5 dark:bg-white/[0.035] sm:p-6 ${plan.isFeatured ? 'border-brand-300 ring-1 ring-brand-200/70 dark:border-brand-300/30 dark:ring-brand-300/10' : 'border-slate-200 dark:border-white/[0.09]'}`}
-                >
-                  {plan.isFeatured ? <span className="mb-4 w-fit rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 dark:bg-brand-400/10 dark:text-brand-200">Выгодно</span> : null}
-                  <h3 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">{plan.name}</h3>
-                  <p className="mt-2 min-h-12 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                    {plan.description || `${formatPlanPeriod(plan.durationDays, plan.unlimitedDuration)} доступа к VPN.`}
-                  </p>
-                  <div className="mt-5 text-3xl font-semibold tracking-tight text-slate-950 dark:text-white">{formatPrice(plan.priceKopecks)}</div>
-                  <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">{formatPlanPeriod(plan.durationDays, plan.unlimitedDuration)}</div>
-                  <div className="mt-4 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                    <BadgeCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />
-                    {plan.unlimitedDevices ? 'Без ограничения устройств' : `До ${plan.deviceLimit} устройств`}
-                  </div>
-                  <Link href={`/register?plan=${encodeURIComponent(plan.id)}`} className="btn-primary mt-6 w-full justify-between">
-                    Выбрать тариф
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                </article>
-              ))}
+            <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {publicPlans.map((plan) => {
+                const monthlyKopecks = Math.round((plan.priceKopecks / Math.max(1, plan.durationDays)) * 30)
+                return (
+                  <article
+                    key={plan.id}
+                    className={`relative flex min-h-64 flex-col rounded-2xl border bg-white p-5 dark:bg-white/[0.035] sm:p-6 ${plan.isFeatured ? 'border-brand-300 ring-1 ring-brand-200/70 dark:border-brand-300/30 dark:ring-brand-300/10' : 'border-slate-200 dark:border-white/[0.09]'}`}
+                  >
+                    {plan.isFeatured ? <span className="mb-3 w-fit rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 dark:bg-brand-400/10 dark:text-brand-200">Выгодно</span> : null}
+                    <h3 className="text-lg font-semibold tracking-tight text-slate-950 dark:text-white">{plan.name}</h3>
+                    <div className="mt-4 text-3xl font-semibold tracking-tight text-slate-950 dark:text-white">{formatPrice(plan.priceKopecks)}</div>
+                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {formatPlanPeriod(plan.durationDays, plan.unlimitedDuration)} · {formatPrice(monthlyKopecks)}/мес
+                    </div>
+                    <div className="mt-4 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                      <div className="flex items-center gap-2">
+                        <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                        {plan.unlimitedDevices
+                          ? 'Без ограничения устройств'
+                          : `До ${plan.deviceLimit} устройств${plan.maxDeviceLimit > plan.deviceLimit ? ` (до ${plan.maxDeviceLimit})` : ''}`}
+                      </div>
+                      {plan.whitelistAddonEnabled && plan.whitelistAddonPriceKopecks > 0 && plan.whitelistAddonInternalSquads.length > 0 ? (
+                        <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+                          <ShieldCheck className="h-4 w-4 shrink-0" />
+                          Белые списки (+{formatPrice(plan.whitelistAddonPriceKopecks)})
+                        </div>
+                      ) : null}
+                    </div>
+                    <Link href={`/register?plan=${encodeURIComponent(plan.id)}`} className="btn-primary mt-auto pt-0 w-full justify-between" style={{ marginTop: '1.5rem' }}>
+                      Выбрать
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </article>
+                )
+              })}
             </div>
           ) : (
             <div className="mt-7 rounded-2xl border border-dashed border-slate-300 px-5 py-8 text-center text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">
@@ -276,7 +345,7 @@ function FaqItem({ question, children }: { question: string; children: ReactNode
   )
 }
 
-function CabinetPreview({ brandName }: { brandName: string }) {
+function CabinetPreview({ brandName, whitelistAvailable }: { brandName: string; whitelistAvailable: boolean }) {
   return (
     <div
       role="img"
@@ -309,8 +378,12 @@ function CabinetPreview({ brandName }: { brandName: string }) {
               <p className="mt-1 text-sm font-semibold">12,8 ГБ</p>
             </div>
             <div className="pl-4">
-              <p className="font-mono text-[9px] uppercase tracking-wide text-white/40">Устройства</p>
-              <p className="mt-1 text-sm font-semibold">2 подключено</p>
+              <p className="font-mono text-[9px] uppercase tracking-wide text-white/40">
+                {whitelistAvailable ? 'Белые списки' : 'Устройства'}
+              </p>
+              <p className={`mt-1 text-sm font-semibold ${whitelistAvailable ? 'text-emerald-300' : ''}`}>
+                {whitelistAvailable ? 'Включены · 2 устр.' : '2 подключено'}
+              </p>
             </div>
           </div>
         </div>

@@ -424,3 +424,65 @@ export async function getDeviceUpsellFunnel(since: Date, now = new Date()): Prom
 
   return { offersSent: offers.size, purchasesAfterOffer, revenueKopecks, purchasesTotal: purchases.length }
 }
+
+export type AcquisitionSourceRow = {
+  source: string
+  registered: number
+  trial: number
+  connected: number
+  paidUsers: number
+  revenueKopecks: number
+  partnerPayoutKopecks: number
+}
+
+const PARTNER_FIRST_PAYMENT_SHARE = 0.3
+
+/** Отчёт по меткам привлечения `?start=src_<код>`: воронка, выручка и расчёт 30% партнёру с первой оплаты. */
+export async function getAcquisitionSourceReport(since: Date, now = new Date()): Promise<AcquisitionSourceRow[]> {
+  const users = await prisma.user.findMany({
+    where: {
+      role: 'USER',
+      acquisitionSource: { not: null },
+      createdAt: { gte: since, lte: now },
+    },
+    select: {
+      acquisitionSource: true,
+      vpnFirstConnectedAt: true,
+      trialPlanRedemptions: { take: 1, select: { id: true } },
+      payments: {
+        where: { status: 'SUCCEEDED', amountKopecks: { gt: 0 } },
+        orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+        select: { amountKopecks: true },
+      },
+    },
+  })
+
+  const bySource = new Map<string, AcquisitionSourceRow>()
+  for (const user of users) {
+    const source = user.acquisitionSource
+    if (!source) continue
+    const row = bySource.get(source) ?? {
+      source,
+      registered: 0,
+      trial: 0,
+      connected: 0,
+      paidUsers: 0,
+      revenueKopecks: 0,
+      partnerPayoutKopecks: 0,
+    }
+    row.registered += 1
+    if (user.trialPlanRedemptions.length > 0) row.trial += 1
+    if (user.vpnFirstConnectedAt) row.connected += 1
+    if (user.payments.length > 0) {
+      row.paidUsers += 1
+      for (const payment of user.payments) row.revenueKopecks += payment.amountKopecks
+      const firstPayment = user.payments[0]
+      if (firstPayment) row.partnerPayoutKopecks += Math.round(firstPayment.amountKopecks * PARTNER_FIRST_PAYMENT_SHARE)
+    }
+    bySource.set(source, row)
+  }
+
+  return [...bySource.values()].sort(
+    (a, b) => b.revenueKopecks - a.revenueKopecks || b.paidUsers - a.paidUsers || b.registered - a.registered,
+  )
+}

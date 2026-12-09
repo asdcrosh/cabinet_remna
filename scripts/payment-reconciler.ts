@@ -4,6 +4,7 @@ import { prisma } from '../src/lib/prisma'
 import { notifyTrafficLimit } from '../src/lib/notifications'
 import { reconcileSubscriptionExpiryNotifications } from '../src/lib/subscription-expiry-notifications'
 import { reconcileAbandonedCheckoutReminders } from '../src/lib/abandoned-checkout'
+import { reconcileWinbackNotifications } from '../src/lib/winback'
 import { reconcileOnboardingNotifications } from '../src/lib/onboarding-notifications'
 import { sendWeeklyBonusBoxReminders } from '../src/lib/bonus-box-reminders'
 import { reconcilePromoExpiryReminders } from '../src/lib/promo-expiry-reminders'
@@ -189,6 +190,10 @@ async function runOnce() {
   await runTask('abandoned_checkout.batch_failed', async () => {
     const result = await reconcileAbandonedCheckoutReminders({ batchSize: notificationBatchSize, shouldStop: () => stopped })
     if (result.sent > 0) logInfo('abandoned_checkout.batch_finished', result)
+  })
+  await runTask('winback.batch_failed', async () => {
+    const result = await reconcileWinbackNotifications({ batchSize: notificationBatchSize, shouldStop: () => stopped })
+    if (result.day7Sent + result.day25Sent > 0) logInfo('winback.batch_finished', result)
   })
   if (!stopped && !promoReminderRun && promoExpiryRemindersEnabled) {
     promoReminderRun = runTask('promo_expiry.batch_failed', async () => {

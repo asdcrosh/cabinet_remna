@@ -1207,13 +1207,18 @@ function WhitelistAddonChoice({
           <Globe2 className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="font-semibold text-slate-950 dark:text-white">Белые списки</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-950 dark:text-white">Белые списки — обход мобильной связи</span>
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+              МТС · Мегафон · Билайн · Т2
+            </span>
+          </div>
           <Checkbox
             className="mt-2"
             checked={requested}
             onChange={(event) => onChange(event.target.checked)}
-            label={`Добавить за ${formatPrice(priceKopecks)}`}
-            description="Только для приложения INCY. 30 оплаченных дней расходуются только при активном тарифе."
+            label={`Добавить защиту мобильного интернета за ${formatPrice(priceKopecks)}`}
+            description="VPN продолжает работать при блокировках по белым спискам операторов. 30 оплаченных дней для приложения INCY, расходуются только при активном тарифе."
           />
         </div>
       </div>
