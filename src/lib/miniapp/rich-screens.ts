@@ -612,7 +612,11 @@ export function buildDeviceAddonScreen(input: RichScreenInput, botCheckoutGrant:
     checkoutUrl.searchParams.set('devices', String(option.targetLimit))
     parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">💳 Выбрать способ оплаты</tg-button>`))
   } else {
-    parts.push(row(urlBtn('🌐 Оплата на сайте', new URL('/dashboard#device-addon', input.appUrl).toString())))
+    const siteUrl = new URL('/dashboard', input.appUrl)
+    siteUrl.searchParams.set('deviceAddon', '1')
+    siteUrl.searchParams.set('devices', String(option.targetLimit))
+    siteUrl.hash = 'device-addon'
+    parts.push(row(urlBtn('🌐 Оплата на сайте', siteUrl.toString())))
   }
   parts.push(back)
   return parts.join('')

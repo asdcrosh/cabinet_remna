@@ -42,7 +42,7 @@ describe('device add-on screen', () => {
   it('falls back to the site payment without a grant', () => {
     const html = buildDeviceAddonScreen({ screen: 'devices', overview, appUrl }, null)
     expect(html).toContain('🌐 Оплата на сайте')
-    expect(html).toContain('url="https://cabinet.example.test/dashboard#device-addon"')
+    expect(html).toContain('url="https://cabinet.example.test/dashboard?deviceAddon=1&amp;devices=3#device-addon"')
     expect(html).not.toContain('botCheckout')
     expect(html).not.toContain('Выбрать способ оплаты')
   })

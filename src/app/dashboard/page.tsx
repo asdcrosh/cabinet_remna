@@ -43,9 +43,24 @@ import { buildDeviceAddonOffer, buildWhitelistAddonOffer } from '@/lib/subscript
 
 export const dynamic = 'force-dynamic'
 
-export default async function DashboardHome() {
+export default async function DashboardHome({
+  searchParams,
+}: {
+  searchParams?: Promise<{ deviceAddon?: string | string[]; devices?: string | string[] }>
+}) {
+  const params = searchParams ? await searchParams : undefined
+  const openDeviceAddon = firstParam(params?.deviceAddon) === '1'
+  const requestedAddonDevices = parsePositiveIntParam(firstParam(params?.devices))
   const session = await getCurrentUser()
-  if (!session) redirect('/login?next=/dashboard')
+  if (!session) {
+    const nextPath = openDeviceAddon
+      ? `/dashboard?${new URLSearchParams({
+          deviceAddon: '1',
+          ...(requestedAddonDevices != null ? { devices: String(requestedAddonDevices) } : {}),
+        }).toString()}#device-addon`
+      : '/dashboard'
+    redirect(`/login?next=${encodeURIComponent(nextPath)}`)
+  }
 
   const freshPendingCutoff = getFreshPendingPaymentCutoff()
   const [features, user, paymentProviders, whitelistPlan] = await Promise.all([
@@ -342,7 +357,14 @@ export default async function DashboardHome() {
         {pendingPayment}
         {remnawaveNotice}
         {overview}
-        {deviceAddonOffer ? <HomeDeviceAddon {...deviceAddonOffer} paymentProviders={paymentProviders} /> : null}
+        {deviceAddonOffer ? (
+          <HomeDeviceAddon
+            {...deviceAddonOffer}
+            paymentProviders={paymentProviders}
+            initialOpen={openDeviceAddon}
+            initialTargetLimit={requestedAddonDevices}
+          />
+        ) : null}
         {whitelistAddonOffer ? (
           <HomeWhitelistAddon {...whitelistAddonOffer} paymentProviders={paymentProviders} />
         ) : whitelistPlan ? <HomeWhitelistPlans planId={whitelistPlan.id} /> : null}
@@ -375,7 +397,12 @@ export default async function DashboardHome() {
             <h2>Больше возможностей</h2>
             <p>Дополнения и бонусы к вашей подписке</p>
           </div>
-          <HomeDeviceAddon {...deviceAddonOffer} paymentProviders={paymentProviders} />
+          <HomeDeviceAddon
+            {...deviceAddonOffer}
+            paymentProviders={paymentProviders}
+            initialOpen={openDeviceAddon}
+            initialTargetLimit={requestedAddonDevices}
+          />
         </section>
       ) : null}
     </div>
@@ -532,4 +559,14 @@ function PendingPaymentCard({
 function dashboardDisplayName(name: string | null, email: string) {
   const value = name?.trim() || email.split('@')[0] || 'друг'
   return value.split(/\s+/)[0] ?? 'друг'
+}
+
+function firstParam(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function parsePositiveIntParam(value: string | undefined): number | undefined {
+  if (!value) return undefined
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
 }

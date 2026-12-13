@@ -3,6 +3,7 @@ import type { DeviceAddonQuote } from '@/lib/device-addon-quote'
 export type TelegramRubleMethod = 'bank_card' | 'sbp'
 
 export type MiniAppOverview = {
+  sitePaymentAvailable?: boolean
   rublePaymentMethods?: TelegramRubleMethod[]
   botCheckout?: { planId: string; methods: TelegramRubleMethod[] }
   // Докупка устройства до конца оплаченного периода; null, если недоступна.

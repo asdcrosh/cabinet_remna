@@ -244,7 +244,12 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     if (demo) { setNotice('Это демонстрация. Данные вымышлены.'); return }
     if (tab === 'bonus') { setBonusData(null); setBonusReload(value => value + 1) }
     setBusy(true); setError('')
-    try { setData(await request<MiniAppOverview>('/api/miniapp/overview')) }
+    try {
+      const overviewQuery = botCheckoutGrant && data?.botCheckout?.planId
+        ? `?${new URLSearchParams({ plan: data.botCheckout.planId, botCheckout: botCheckoutGrant })}`
+        : ''
+      setData(await request<MiniAppOverview>(`/api/miniapp/overview${overviewQuery}`))
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Не удалось обновить') }
     finally { setBusy(false) }
   }
@@ -312,16 +317,27 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
     finally { setBusy(false) }
   }
+  function openExternalUrl(url: string) {
+    const webApp = window.Telegram?.WebApp
+    if (webApp?.openLink) webApp.openLink(url)
+    else if (!webApp?.initData) window.open(url, '_blank', 'noopener,noreferrer')
+    else setError('Откройте сайт кабинета в обычном браузере.')
+  }
   function openBrowserCheckout(plan: MiniAppOverview['plans'][number]) {
     const url = new URL('/dashboard/plans', window.location.origin)
     url.searchParams.set('plan', plan.id)
     if (plan.current) url.searchParams.set('intent', 'renew')
     const promo = promoCodes[plan.id]?.trim()
     if (promo) url.searchParams.set('promo', promo)
-    const webApp = window.Telegram?.WebApp
-    if (webApp?.openLink) webApp.openLink(url.toString())
-    else if (!webApp?.initData) window.open(url.toString(), '_blank', 'noopener,noreferrer')
-    else setError('Откройте сайт кабинета в обычном браузере.')
+    openExternalUrl(url.toString())
+  }
+  function openBrowserDeviceAddonCheckout(targetLimit: number) {
+    if (demo) { setNotice('Это демонстрация. Переход на оплату не выполняется.'); return }
+    const url = new URL('/dashboard', window.location.origin)
+    url.searchParams.set('deviceAddon', '1')
+    url.searchParams.set('devices', String(targetLimit))
+    url.hash = 'device-addon'
+    openExternalUrl(url.toString())
   }
   async function payInTelegram(plan: MiniAppOverview['plans'][number], method: TelegramRubleMethod, kind: CheckoutActionKind,
     oneTimeChoice: boolean) {
@@ -429,6 +445,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
   const addonLimit = addon ? (addon.options.some(option => option.targetLimit === addonTarget) ? addonTarget! : addon.options[0]!.targetLimit) : 0
   const addonOption = addon?.options.find(option => option.targetLimit === addonLimit) ?? null
   const addonMethods = addon ? methodsForPlan(addon.planId) : []
+  const canPayAddonInBrowser = data?.sitePaymentAvailable !== false
   const date = sub?.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : 'Без ограничения срока'
   const currentPlan = data?.plans.find(plan => plan.current && !plan.isPromo) ?? null
   // Порядок задаёт сервер (текущий, выделенный, остальные); вперёд выходит только тариф из ссылки.
@@ -609,8 +626,11 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
                 onClick={() => setAddonTarget(option.targetLimit)}>
                 <b>+{option.targetLimit - addon.currentLimit}</b><span>{formatDeviceCount(option.targetLimit)}</span></button>)}</div>
             <p>Новый лимит: {addonLimit} · {rub.format(addonOption.priceKopecks / 100)} до конца подписки</p>
-            {addonMethods.length > 0
-              ? <button className={styles.primary} disabled={busy} onClick={() => setAddonSheetOpen(true)}>Добавить устройство</button>
+            {addonMethods.length > 0 ? <>
+              <button className={styles.primary} disabled={busy} onClick={() => setAddonSheetOpen(true)}>Добавить устройство</button>
+              {canPayAddonInBrowser && <button className={styles.sitePay} disabled={busy} onClick={() => openBrowserDeviceAddonCheckout(addonLimit)}>Оплатить в браузере<ArrowUpRight size={18} /></button>}
+            </> : canPayAddonInBrowser
+              ? <button className={styles.primary} disabled={busy} onClick={() => openBrowserDeviceAddonCheckout(addonLimit)}>Оплатить в браузере<ArrowUpRight size={18} /></button>
               : <small>Оплата временно недоступна</small>}
           </div>}
           <button id="add-device-guide" className={styles.primary} onClick={() => navigate('connect')}>Подключить устройство<ArrowUpRight size={20} /></button></section>}

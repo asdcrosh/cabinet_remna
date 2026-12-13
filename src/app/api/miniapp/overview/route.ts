@@ -3,7 +3,7 @@ import { jsonResponse } from '@/lib/json-response'
 import { requireMiniApp } from '@/lib/miniapp/config'
 import { getMiniAppOverview } from '@/lib/miniapp/overview'
 import { telegramRubleMethods, verifyBotCheckoutGrant } from '@/lib/miniapp/ruble-payments'
-import { isYookassaConfigured } from '@/lib/yookassa'
+import { getAvailablePaymentProviders } from '@/lib/payment-providers'
 import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 import { rateLimit } from '@/lib/rate-limit'
 
@@ -21,13 +21,17 @@ export const GET = withAuth(async (req: Request) => {
   const botMethods = session.telegramMiniApp && grant && planId && verifyBotCheckoutGrant(grant, session.uid, planId)
     ? telegramRubleMethods('bot') : []
   const miniAppMethods = session.telegramMiniApp ? telegramRubleMethods('miniapp') : []
-  const [overview, providerAvailable] = await Promise.all([
+  const [overview, availableProviders] = await Promise.all([
     getMiniAppOverview(session.uid),
-    (miniAppMethods.length || botMethods.length) ? isYookassaConfigured() : false,
+    getAvailablePaymentProviders(),
   ])
+  const yookassaAvailable = (miniAppMethods.length || botMethods.length)
+    ? availableProviders.some((provider) => provider.id === 'YOOKASSA')
+    : false
   return jsonResponse({
     ...overview,
-    rublePaymentMethods: providerAvailable ? miniAppMethods : [],
-    ...(providerAvailable && botMethods.length && planId ? { botCheckout: { planId, methods: botMethods } } : {}),
+    sitePaymentAvailable: availableProviders.length > 0,
+    rublePaymentMethods: yookassaAvailable ? miniAppMethods : [],
+    ...(yookassaAvailable && botMethods.length && planId ? { botCheckout: { planId, methods: botMethods } } : {}),
   }, { headers: { 'Cache-Control': 'private, no-store' } })
 })

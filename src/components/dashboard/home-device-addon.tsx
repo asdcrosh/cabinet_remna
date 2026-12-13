@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CreditCard, Minus, MonitorSmartphone, Plus } from 'lucide-react'
 import { apiFetch } from '@/lib/api-client'
 import { formatPrice } from '@/lib/format'
@@ -18,6 +18,8 @@ export function HomeDeviceAddon({
   extraDevicePriceKopecks,
   expireAt,
   paymentProviders,
+  initialOpen = false,
+  initialTargetLimit,
 }: {
   planId: string
   currentLimit: number
@@ -26,12 +28,27 @@ export function HomeDeviceAddon({
   extraDevicePriceKopecks: number
   expireAt: string
   paymentProviders: Provider[]
+  initialOpen?: boolean
+  initialTargetLimit?: number
 }) {
-  const [open, setOpen] = useState(false)
-  const [targetLimit, setTargetLimit] = useState(currentLimit + 1)
+  const minTarget = currentLimit + 1
+  const clampedInitialTarget = initialTargetLimit != null && Number.isInteger(initialTargetLimit)
+    ? Math.min(maxLimit, Math.max(minTarget, initialTargetLimit))
+    : minTarget
+  const [open, setOpen] = useState(Boolean(initialOpen && paymentProviders.length > 0))
+  const [targetLimit, setTargetLimit] = useState(clampedInitialTarget)
   const [loading, setLoading] = useState(false)
   const [provider, setProvider] = useState<CheckoutPaymentProvider>(paymentProviders[0]?.id ?? 'YOOKASSA')
   const checkoutKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!initialOpen || typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has('deviceAddon') && !url.searchParams.has('devices')) return
+    url.searchParams.delete('deviceAddon')
+    url.searchParams.delete('devices')
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+  }, [initialOpen])
   const remainingDays = Math.max(1, Math.ceil((new Date(expireAt).getTime() - Date.now()) / 86_400_000))
   const additionalDevices = targetLimit - currentLimit
   const amountKopecks = Math.max(100, Math.ceil(
