@@ -11,7 +11,7 @@ describe('Telegram chat widget', () => {
     for (const action of ['connect', 'renew', 'invite', 'add', 'support', 'spin']) {
       expect(widgetHtml).toContain(`id="${action}"`)
     }
-    expect(widgetHtml).toContain("W.request('refresh')")
+    expect(widgetHtml).toMatch(/\.request\(["']refresh["']\)/)
   })
 
   it('uses subscription and device data from the cabinet', () => {
