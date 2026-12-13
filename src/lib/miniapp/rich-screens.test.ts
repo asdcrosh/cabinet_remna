@@ -9,6 +9,23 @@ const deviceAddon = {
   options: [{ targetLimit: 3, priceKopecks: 5000 }, { targetLimit: 4, priceKopecks: 10000 }],
 }
 
+describe('chat home', () => {
+  it('shows a compact status and keeps secondary actions reachable', () => {
+    const home = buildRichScreen({ screen: 'home', overview: miniAppDemo, appUrl })
+    expect(home).toContain('Доступ активен')
+    expect(home).toContain('avp:connect')
+    expect(home).toContain('avp:more')
+    expect(home).not.toContain('<table')
+    expect(home).not.toContain('avp:admin')
+    const more = buildRichScreen({ screen: 'more', overview: miniAppDemo, appUrl })
+    expect(more).toContain('avp:notifications')
+    expect(more).toContain('avp:settings')
+    expect(more).toContain('avp:referrals')
+    const noSubscription = buildRichScreen({ screen: 'home', overview: { ...miniAppDemo, subscription: null }, appUrl })
+    expect(noSubscription).toContain('data="avp:plans">Выбрать тариф</tg-button>')
+  })
+})
+
 describe('devices screen', () => {
   it('offers the add-on purchase with the +1 device price and renames the connect button', () => {
     const html = buildRichScreen({ screen: 'devices', overview: { ...miniAppDemo, deviceAddon }, appUrl })
@@ -67,19 +84,19 @@ describe('plans screen showcase', () => {
 
   it('shows the label and the monthly hint', () => {
     const html = plansScreen([plan90, plan30])
-    expect(html).toContain('<h4>💎 Доступ 90 дн. · 🔥 Выгодно</h4>')
-    expect(html).toContain(`💰 ${formatPrice(100000)} · 333 ₽/мес · −17%`)
-    expect(html).toContain('<h4>💎 Доступ 30 дн.</h4>')
-    expect(html).toContain(`💰 ${formatPrice(40000)} · 400 ₽/мес`)
+    expect(html).toContain('<h4>Доступ 90 дн. · Выгодно</h4>')
+    expect(html).toContain(`<b>${formatPrice(100000)}</b> · 333 ₽/мес · −17%`)
+    expect(html).toContain('<h4>Доступ 30 дн.</h4>')
+    expect(html).toContain(`<b>${formatPrice(40000)}</b> · 400 ₽/мес`)
   })
 
   it('computes the hint from the discounted price with a promo code', () => {
     const html = plansScreen([plan90], { code: 'SALE', discountPercent: 20 })
-    expect(html).toContain(`💰 <s>${formatPrice(100000)}</s> <b>${formatPrice(80000)}</b> · 267 ₽/мес · −17%`)
+    expect(html).toContain(`<s>${formatPrice(100000)}</s> <b>${formatPrice(80000)}</b> · 267 ₽/мес · −17%`)
   })
 
   it('puts the label after the current-plan mark', () => {
     const html = plansScreen([{ ...plan90, current: true }])
-    expect(html).toContain('<h4>✅ Ваш тариф · Доступ 90 дн. · 🔥 Выгодно</h4>')
+    expect(html).toContain('<h4>Ваш тариф · Доступ 90 дн. · Выгодно</h4>')
   })
 })

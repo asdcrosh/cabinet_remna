@@ -103,7 +103,7 @@ export function isMiniAppOwnedUpdate(value: unknown) {
   if (typeof content !== 'string') return false
   if (['Моя подписка', 'Мои устройства', 'Пригласить друга', 'Поддержка'].includes(content)) return true
   return /^\/(?:app|menu|subscription|connect|plans|billing|devices|bonus|notifications|referrals|settings|admin|support|paysupport|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(content)
-    || /^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(?:ref_[A-Z0-9]{6,8}|src_[A-Za-z0-9_-]{1,60}|update|admt_[A-Za-z0-9]{1,40}|home|subscription|plans|billing|devices|bonus|promos|notifications|referrals|support|connect|settings|admin))?$/.test(content)
+    || /^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(?:ref_[A-Z0-9]{6,8}|src_[A-Za-z0-9_-]{1,60}|update|admt_[A-Za-z0-9]{1,40}|home|more|subscription|plans|billing|devices|bonus|promos|notifications|referrals|support|connect|settings|admin))?$/.test(content)
 }
 
 // Произвольный текст принадлежит новому боту, если пользователя ждёт ввод

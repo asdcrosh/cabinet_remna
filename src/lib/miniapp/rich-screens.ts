@@ -7,8 +7,8 @@ import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions
 import { formatMonthlyHint, planMonthlyPriceKopecks, showsMonthlyPrice } from '@/lib/plan-showcase'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 
-export type BotScreen = 'home' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
-export const botScreens: BotScreen[] = ['home', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
+export type BotScreen = 'home' | 'more' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
+export const botScreens: BotScreen[] = ['home', 'more', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
 export type BotDevice = { id: string; title: string; platform: string }
 export type BotSpinResult = { prizeTitle: string; prizeDescription: string | null; promoCode: string | null; promoCodeExpiresAt: string | null; remainingAttempts: number; discountText?: string | null }
 
@@ -60,7 +60,7 @@ export type RichScreenInput = {
   notice?: string
 }
 const titles: Record<BotScreen, string> = {
-  home: '🏠 Главная', subscription: '📡 Моя подписка', plans: '💎 Тарифы', billing: '💳 Платежи', devices: '📱 Устройства',
+  home: 'Главная', more: 'Ещё', subscription: 'Моя подписка', plans: 'Тарифы', billing: 'Платежи', devices: 'Устройства',
   bonus: '🎁 Бонусы', promos: '🏷 Промокоды', notifications: '🔔 Уведомления', referrals: '🤝 Пригласить друга', support: '🛟 Поддержка',
   connect: '🔌 Подключение', settings: '⚙️ Настройки', admin: '🛠 Управление сервисом',
 }
@@ -69,7 +69,10 @@ const row = (...buttons: string[]) => `<tg-button-row>${buttons.join('')}</tg-bu
 const copyBtn = (label: string, text: string) => `<tg-button type="copy_text" text="${escape(text)}">${escape(label)}</tg-button>`
 const urlBtn = (label: string, url: string) => `<tg-button type="url" style="primary" url="${escape(url)}">${escape(label)}</tg-button>`
 const table = (rows: string[][]) => `<table bordered compact>${rows.map(cells => `<tr>${cells.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('')}</table>`
-const brandHeader = (bannerUrl?: string, brandName = 'Личный кабинет') => bannerUrl && /^https:\/\//.test(bannerUrl) ? `<img src="${escape(bannerUrl)}">` : `<h2>${escape(brandName)}</h2>`
+const brandHeader = (bannerUrl?: string, brandName = 'Личный кабинет', hero = false) =>
+  hero && bannerUrl && /^https:\/\//.test(bannerUrl)
+    ? `<img src="${escape(bannerUrl)}">`
+    : hero ? `<h2>${escape(brandName)}</h2>` : `<p><b>${escape(brandName)}</b> / личный кабинет</p>`
 const deviceEmoji = (platform: string) => {
   const value = platform.toLowerCase()
   if (value.includes('tv')) return '📺'
@@ -78,7 +81,8 @@ const deviceEmoji = (platform: string) => {
   return '📟'
 }
 const statusDot = (sub: MiniAppOverview['subscription'] | null | undefined) => !sub ? '⚪' : sub.usable ? '🟢' : '🔴'
-const footer = (screen: string) => `<hr>${row(cb('🏠 На главную', 'home'), cb('🔄 Обновить', screen))}`
+const footer = (screen: BotScreen) => screen === 'home' ? '' : `<hr>${row(cb('← Главная', 'home'),
+  ...(['subscription', 'billing', 'devices', 'notifications', 'support'].includes(screen) ? [cb('Обновить', screen)] : []))}`
 
 // Pure renderer: no personal key, password, initData or panel token can enter its DTO.
 export function buildRichScreen(input: RichScreenInput) {
@@ -86,7 +90,8 @@ export function buildRichScreen(input: RichScreenInput) {
     const url = new URL(input.appUrl); url.searchParams.set('tab', tab)
     return `<tg-button type="web_app" style="success" url="${escape(url.toString())}">${escape(label)}</tg-button>`
   }
-  const parts = [brandHeader(input.bannerUrl, input.brandName), `<h3>${titles[input.screen]}</h3>`]
+  const parts = [brandHeader(input.bannerUrl, input.brandName, input.screen === 'home')]
+  if (input.screen !== 'home') parts.push(`<h3>${titles[input.screen]}</h3>`)
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   const data = input.overview
   if (!data) {
@@ -99,18 +104,22 @@ export function buildRichScreen(input: RichScreenInput) {
   switch (input.screen) {
     case 'home':
     case 'subscription':
-      parts.push(`<h4>${statusDot(sub)} ${escape(sub?.title || 'Подписка пока не оформлена')}</h4>`)
-      if (sub) parts.push(table([
-        ['💎 Тариф', sub.planName],
-        ['📅 Действует до', sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }) : 'Без ограничения'],
-        ['⏳ Осталось', sub.daysLeft == null ? 'Без ограничения' : `${Math.max(0, sub.daysLeft)} дней`],
-        ['📱 Устройства', `${data.deviceCount} из ${sub.deviceLimit ?? 'без лимита'}`],
-      ]))
+      parts.push(`<h3>${statusDot(sub)} ${escape(sub?.usable ? 'Доступ активен' : sub?.title || 'Выберите тариф')}</h3>`)
+      if (sub) parts.push(`<p><b>${escape(sub.planName)}</b> · ${sub.daysLeft == null ? 'без ограничения срока' : `ещё ${Math.max(0, sub.daysLeft)} дн.`}</p>`,
+        `<p>Устройства: <b>${data.deviceCount}${sub.deviceLimit ? ` / ${sub.deviceLimit}` : ''}</b>${sub.expiresAt ? ` · до ${new Date(sub.expiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}` : ''}</p>`)
       if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
-      if (!sub) parts.push('<p>Выберите тариф — и весь сервис заработает: VPN, устройства, бонусы и поддержка.</p>')
-      parts.push(row(cb('🔌 Подключить VPN', 'connect', 'success'), cb('💎 Тарифы', 'plans')),
-        row(cb('📱 Устройства', 'devices'), cb('💳 Платежи', 'billing')),
-        row(cb('🎁 Бонусы', 'bonus'), cb('🔔 Уведомления', 'notifications')))
+      if (!sub) parts.push('<p>Оформите подписку, чтобы получить персональную ссылку для подключения.</p>')
+      parts.push(row(cb(sub?.usable ? 'Подключить VPN' : 'Выбрать тариф', sub?.usable ? 'connect' : 'plans')))
+      if (input.screen === 'home') parts.push('<h4>Управление</h4>',
+        row(cb('Тарифы', 'plans'), cb('Устройства', 'devices')),
+        row(cb('Платежи', 'billing'), cb('Бонусы', 'bonus')),
+        row(...(data.support ? [cb('Поддержка', 'support')] : []), cb('Ещё', 'more')))
+      break
+    case 'more':
+      parts.push('<p>Другие возможности вашего аккаунта.</p>',
+        row(cb('Подписка', 'subscription'), cb('Уведомления', 'notifications')),
+        row(cb('Промокоды', 'promos'), ...(data.referrals ? [cb('Пригласить друга', 'referrals')] : [])),
+        row(cb('Настройки', 'settings'), ...(input.admin ? [cb('Управление', 'admin')] : [])))
       break
     case 'plans': {
       const promo = input.activePromo ?? null
@@ -122,16 +131,14 @@ export function buildRichScreen(input: RichScreenInput) {
           ? showsMonthlyPrice({ priceKopecks: discounted, durationDays: plan.days, unlimitedDuration: plan.unlimited, isPromo: plan.isPromo })
             ? formatMonthlyHint(planMonthlyPriceKopecks(discounted, plan.days), plan.savingsPercent) : null
           : plan.monthlyHint
-        const priceLine = plan.isPromo ? '🎁 Бесплатно'
-          : `${discounted != null ? `💰 <s>${escape(formatPrice(plan.priceKopecks))}</s> <b>${escape(formatPrice(discounted))}</b>` : `💰 ${escape(formatPrice(plan.priceKopecks))}`}${monthlyHint ? ` · ${escape(monthlyHint)}` : ''}`
-        const action = plan.isPromo ? cb('🎁 Получить доступ', `buy:${plan.id}`, 'success')
-          : promo ? cb(plan.current ? `🔄 Продлить −${promo.discountPercent}%` : `💳 Оформить −${promo.discountPercent}%`, `payp:${plan.id}:${promo.code}`, 'success')
-          : cb(plan.current ? '🔄 Продлить тариф' : '💳 Оформить тариф', `pay:${plan.id}`, 'success')
-        parts.push('<hr>', `<h4>${plan.current ? '✅ Ваш тариф · ' : '💎 '}${escape(plan.name)}${plan.popular ? ' · 🔥 Выгодно' : ''}</h4>`, table([
-          ['⏳ Срок', plan.unlimited ? 'Без ограничения' : `${plan.days} дней`],
-          ['📱 Устройства', plan.unlimitedDevices ? 'Без ограничения' : plan.deviceAddonEnabled ? `${plan.devices}–${plan.maxDevices}` : String(plan.initialDevices)],
-          ['🌐 Трафик', plan.trafficLimitGb == null ? 'Без ограничения' : `${plan.trafficLimitGb} ГБ`],
-        ]), `<p>${priceLine}</p>`, row(action))
+        const priceLine = plan.isPromo ? '<b>Бесплатно</b>'
+          : `${discounted != null ? `<s>${escape(formatPrice(plan.priceKopecks))}</s> <b>${escape(formatPrice(discounted))}</b>` : `<b>${escape(formatPrice(plan.priceKopecks))}</b>`}${monthlyHint ? ` · ${escape(monthlyHint)}` : ''}`
+        const action = plan.isPromo ? cb('Получить доступ', `buy:${plan.id}`)
+          : promo ? cb(plan.current ? `Продлить · −${promo.discountPercent}%` : `Выбрать · −${promo.discountPercent}%`, `payp:${plan.id}:${promo.code}`)
+          : cb(plan.current ? 'Продлить тариф' : 'Выбрать тариф', `pay:${plan.id}`)
+        parts.push('<hr>', `<h4>${plan.current ? 'Ваш тариф · ' : ''}${escape(plan.name)}${plan.popular ? ' · Выгодно' : ''}</h4>`,
+          `<p>${plan.unlimited ? 'Без срока' : `${plan.days} дней`} · ${plan.unlimitedDevices ? 'безлимит устройств' : plan.deviceAddonEnabled ? `${plan.devices}–${plan.maxDevices} устройств` : `${plan.initialDevices} устройств`}${plan.trafficLimitGb == null ? ' · безлимит трафика' : ` · ${plan.trafficLimitGb} ГБ`}</p>`,
+          `<p>${priceLine}</p>`, row(action))
       }
       if (promo) parts.push(row(cb('✖️ Убрать промокод', 'plans')))
       parts.push('<hr><p>Продление того же тарифа добавляет дни. При смене тарифа начинается новый срок: остаток прежнего не переносится.</p>')
@@ -140,11 +147,13 @@ export function buildRichScreen(input: RichScreenInput) {
     case 'billing': {
       parts.push(`<h4>${statusDot(sub)} ${escape(sub?.title || 'Подписка пока не оформлена')}</h4>`)
       if (input.autoRenewal) parts.push(`<p>🔁 Автопродление: ${escape(input.autoRenewal)}</p>`)
-      if (currentPlan) parts.push(row(cb(`🔄 Продлить · ${formatPrice(currentPlan.priceKopecks)}`, `pay:${currentPlan.id}`, 'success')))
+      if (currentPlan) parts.push(row(cb(`Продлить · ${formatPrice(currentPlan.priceKopecks)}`, `pay:${currentPlan.id}`)))
       if (input.autoRenewalActive) parts.push(row(cb('⏸ Отключить автопродление', 'renew:off')))
       if (!input.payments?.length) parts.push('<p>Оплат пока не было. История появится после первой покупки.</p>')
-      if (input.payments?.length) parts.push('<h4>🧾 Последние операции</h4>',
-        table(input.payments.map(payment => [`${payment.date} · ${payment.title}`, `${payment.amount} · ${payment.status}`])))
+      if (input.payments?.length) {
+        parts.push('<h4>Последние операции</h4>')
+        for (const payment of input.payments.slice(0, 5)) parts.push(`<p>${escape(payment.date)} · ${escape(payment.title)}<br><b>${escape(payment.amount)} · ${escape(payment.status)}</b></p>`)
+      }
       break
     }
     case 'devices': {
@@ -152,19 +161,18 @@ export function buildRichScreen(input: RichScreenInput) {
       if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
       if (!input.devices?.length) parts.push('<p>Подключённых устройств пока нет. Откройте инструкцию и добавьте первое.</p>')
       if (input.devices?.length) {
-        parts.push(table(input.devices.map(device => [device.title, device.platform])),
-          '<p>Нажмите на устройство, чтобы открыть его карточку и управление.</p>')
+        parts.push('<p>Выберите устройство, чтобы открыть управление.</p>')
         for (const device of input.devices.slice(0, 8)) {
           parts.push(row(cb(`${deviceEmoji(device.platform)} ${device.title.slice(0, 20)}`, `dev:${device.id}`)))
         }
       }
       const addonOption = data.deviceAddon?.options[0]
-      if (addonOption) parts.push(row(cb(`➕ Добавить устройство — ${formatPrice(addonOption.priceKopecks)}`, 'addev', 'success')))
-      parts.push(row(cb('📲 Подключить устройство', 'connect', addonOption ? 'primary' : 'success')))
+      if (addonOption) parts.push(row(cb(`➕ Добавить устройство — ${formatPrice(addonOption.priceKopecks)}`, 'addev')))
+      parts.push(row(cb('📲 Подключить устройство', 'connect')))
       break
     }
     case 'connect': {
-      parts.push('<h4>1️⃣ Скопируйте ссылку подписки</h4>')
+      parts.push('<h4>1. Скопируйте ссылку подписки</h4>')
       if (input.connectUrl) {
         parts.push(row(copyBtn('📋 Скопировать ссылку подписки', input.connectUrl)),
           '<p>Ссылка персональная — не пересылайте её и не публикуйте: по ней любой получит ваш доступ.</p>')
@@ -173,9 +181,10 @@ export function buildRichScreen(input: RichScreenInput) {
       } else {
         parts.push('<p>Ссылка появится после оформления подписки.</p>', row(cb('💎 Выбрать тариф', 'plans', 'success')))
       }
-      parts.push('<h4>2️⃣ Добавьте её в приложение</h4>', table([['iPhone / Mac', 'Rabbit Hole'], ['Android', 'INCY'], ['Windows', 'HAPP']]),
-        '<p>В приложении выберите «Добавить подписку» и вставьте ссылку из буфера обмена.</p>',
-        '<h4>3️⃣ Включите VPN</h4><p>После импорта нажмите «Подключить» в VPN-клиенте.</p>')
+      parts.push('<h4>2. Добавьте её в приложение</h4>',
+        '<p>iPhone / Mac — <b>Rabbit Hole</b><br>Android — <b>INCY</b><br>Windows — <b>HAPP</b></p>',
+        '<p>Выберите «Добавить подписку» и вставьте ссылку из буфера обмена.</p>',
+        '<h4>3. Включите VPN</h4><p>После импорта нажмите «Подключить» в VPN-клиенте.</p>')
       break
     }
     case 'bonus': {
@@ -293,11 +302,6 @@ export function buildRichScreen(input: RichScreenInput) {
         }
       }
       break
-  }
-  if (input.screen === 'home') {
-    const extraButtons = [...(data.referrals ? [cb('🤝 Пригласить друга', 'referrals')] : []), ...(data.support ? [cb('🛟 Поддержка', 'support')] : []), cb('⚙️ Настройки', 'settings'), ...(input.admin ? [cb('🛠 Админка', 'admin')] : [])]
-    // Больше двух кнопок в ряд не ставим: Telegram обрезает подписи многоточием.
-    for (let i = 0; i < extraButtons.length; i += 2) parts.push(row(...extraButtons.slice(i, i + 2)))
   }
   parts.push(footer(input.screen))
   return parts.join('')

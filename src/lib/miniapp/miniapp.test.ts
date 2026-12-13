@@ -77,7 +77,7 @@ describe('Telegram Mini App boundaries', () => {
       current: false, trafficLimitGb: 100 }] }
     const html = buildRichScreen({ screen: 'plans', overview, appUrl: 'https://cabinet.example.test/miniapp' })
     expect(html).toContain('100 ГБ')
-    expect(html).toContain('💰 299 ₽')
+    expect(html).toContain('<b>299 ₽</b>')
     expect(html).toContain('avp:pay:demo')
     expect(html).toContain('остаток прежнего не переносится')
   })
@@ -141,11 +141,12 @@ describe('Telegram Mini App boundaries', () => {
     expect(html).toContain('490 ₽')
     expect(html).toContain('⭐ Оплатить 164 Stars')
   })
-  it('uses one safe brand banner on bot and payment screens', () => {
+  it('uses a safe brand banner only on the bot home screen', () => {
     const input = { screen: 'home' as const, overview: miniAppDemo,
       appUrl: 'https://cabinet.example.test/miniapp', bannerUrl: 'https://cabinet.example.test/miniapp/banner.png' }
     expect(buildRichScreen(input)).toContain('<img src="https://cabinet.example.test/miniapp/banner.png">')
-    expect(buildRichPaymentScreen(input, 'demo', 'signed-grant')).toContain('<img src="https://cabinet.example.test/miniapp/banner.png">')
+    expect(buildRichPaymentScreen(input, 'demo', 'signed-grant')).not.toContain('<img')
+    expect(buildRichScreen({ ...input, screen: 'plans' })).not.toContain('<img')
     expect(buildRichScreen({ ...input, bannerUrl: 'http://insecure.example/banner.png' })).not.toContain('<img')
   })
   it('rounds the configured ruble price up to whole Stars', () => {
@@ -326,7 +327,7 @@ describe('Telegram Mini App boundaries', () => {
     const rewardOverview = { ...miniAppDemo, deviceCount: 4, subscription: { ...miniAppDemo.subscription!, deviceLimit: 4, rewardDeviceLine: '+1 устройство из рулетки до 08.12.2026' } }
     for (const screen of ['home', 'devices'] as const) {
       const html = buildRichScreen({ ...input, screen, overview: rewardOverview })
-      expect(html).toMatch(/4(<\/b>)? из 4/)
+      expect(html).toMatch(/4\s*(<\/b>)?\s*(из|\/)\s*4/)
       expect(html).toContain('+1 устройство из рулетки до 08.12.2026')
     }
     expect(buildRichScreen({ ...input, screen: 'home' })).not.toContain('из рулетки')
