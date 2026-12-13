@@ -21,8 +21,24 @@ describe('chat home', () => {
     expect(more).toContain('avp:notifications')
     expect(more).toContain('avp:settings')
     expect(more).toContain('avp:referrals')
+    expect(more).toContain('avp:bonus')
+    expect(more).toContain('avp:support')
     const noSubscription = buildRichScreen({ screen: 'home', overview: { ...miniAppDemo, subscription: null }, appUrl })
-    expect(noSubscription).toContain('data="avp:plans">Выбрать тариф</tg-button>')
+    expect(noSubscription).toContain('data="avp:plans">Выбрать тариф  →</tg-button>')
+  })
+
+  it('uses the AlekseevVP header and a single filled action', () => {
+    const home = buildRichScreen({ screen: 'home', overview: miniAppDemo, appUrl, brandName: 'AlekseevVP' })
+    expect(home).toContain('<img src="https://cabinet.example.test/miniapp/avp-bot-header.png">')
+    expect(home).not.toContain('<h2>')
+    expect(home).not.toContain('<h3>')
+    expect((home.match(/style="primary"/g) ?? [])).toHaveLength(1)
+    expect(home).toContain('style="link" data="avp:plans"')
+    expect(home).not.toContain('avp:bonus')
+    const unlimited = buildRichScreen({ screen: 'home', overview: {
+      ...miniAppDemo, subscription: { ...miniAppDemo.subscription!, daysLeft: null, expiresAt: '2100-03-21T00:00:00Z' },
+    }, appUrl, brandName: 'AlekseevVP' })
+    expect(unlimited).not.toContain('21.03.2100')
   })
 })
 
@@ -84,9 +100,9 @@ describe('plans screen showcase', () => {
 
   it('shows the label and the monthly hint', () => {
     const html = plansScreen([plan90, plan30])
-    expect(html).toContain('<h4>Доступ 90 дн. · Выгодно</h4>')
+    expect(html).toContain('<p><b>Доступ 90 дн. · Выгодно</b></p>')
     expect(html).toContain(`<b>${formatPrice(100000)}</b> · 333 ₽/мес · −17%`)
-    expect(html).toContain('<h4>Доступ 30 дн.</h4>')
+    expect(html).toContain('<p><b>Доступ 30 дн.</b></p>')
     expect(html).toContain(`<b>${formatPrice(40000)}</b> · 400 ₽/мес`)
   })
 
@@ -97,6 +113,6 @@ describe('plans screen showcase', () => {
 
   it('puts the label after the current-plan mark', () => {
     const html = plansScreen([{ ...plan90, current: true }])
-    expect(html).toContain('<h4>Ваш тариф · Доступ 90 дн. · Выгодно</h4>')
+    expect(html).toContain('<p><b>Ваш тариф · Доступ 90 дн. · Выгодно</b></p>')
   })
 })

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0c1425"/><stop offset="1" stop-color="#152c4b"/></linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8ce8ec"/><stop offset="1" stop-color="#5e9dff"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#60bde9" stop-opacity=".32"/><stop offset="1" stop-color="#60bde9" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#9bd5f7" stroke-opacity=".055"/></pattern>
+    <clipPath id="frame"><rect width="1200" height="320" rx="34"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="320" fill="url(#base)"/>
+    <rect width="1200" height="320" fill="url(#grid)"/>
+    <circle cx="1010" cy="142" r="295" fill="url(#glow)"/>
+    <path d="M0 278C330 218 430 316 706 263S1003 226 1200 268" fill="none" stroke="#71c9ef" stroke-opacity=".13" stroke-width="2"/>
+    <path d="M0 301C297 244 457 344 690 289S996 260 1200 301" fill="none" stroke="#71c9ef" stroke-opacity=".08" stroke-width="2"/>
+    <rect x="58" y="60" width="112" height="112" rx="27" fill="url(#mark)"/>
+    <path d="M89 139L114 91H132L157 139H139L134 128H112L107 139ZM118 115H128L123 103Z" fill="#0c2340"/>
+    <text x="198" y="115" fill="#f5f8ff" font-family="Arial, Helvetica, sans-serif" font-size="55" font-weight="700" letter-spacing="-2">AlekseevVP</text>
+    <text x="201" y="152" fill="#a9bfdb" font-family="Arial, Helvetica, sans-serif" font-size="20" letter-spacing="4">PRIVATE NETWORK</text>
+    <path d="M59 218H593" stroke="#7aa9cd" stroke-opacity=".38"/>
+    <text x="59" y="258" fill="#d6e8f9" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="500">Подписка и управление в одном месте</text>
+    <circle cx="1000" cy="155" r="116" fill="none" stroke="#7cbcff" stroke-opacity=".45" stroke-width="2"/>
+    <circle cx="1000" cy="155" r="87" fill="none" stroke="#93cefa" stroke-opacity=".35" stroke-width="2" stroke-dasharray="6 7"/>
+    <circle cx="1081" cy="72" r="8" fill="#9cf4ee"/>
+    <path d="M1000 93L1045 111V151C1045 184 1026 206 1000 222C974 206 955 184 955 151V111Z" fill="#77bffa" fill-opacity=".08" stroke="#c6efff" stroke-width="4"/>
+    <path d="M979 155L993 168L1023 136" fill="none" stroke="#8ef2dd" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -72,7 +72,7 @@ const table = (rows: string[][]) => `<table bordered compact>${rows.map(cells =>
 const brandHeader = (bannerUrl?: string, brandName = 'Личный кабинет', hero = false) =>
   hero && bannerUrl && /^https:\/\//.test(bannerUrl)
     ? `<img src="${escape(bannerUrl)}">`
-    : hero ? `<h2>${escape(brandName)}</h2>` : `<p><b>${escape(brandName)}</b> / личный кабинет</p>`
+    : `<p><b>${escape(brandName)}</b></p>`
 const deviceEmoji = (platform: string) => {
   const value = platform.toLowerCase()
   if (value.includes('tv')) return '📺'
@@ -90,8 +90,10 @@ export function buildRichScreen(input: RichScreenInput) {
     const url = new URL(input.appUrl); url.searchParams.set('tab', tab)
     return `<tg-button type="web_app" style="success" url="${escape(url.toString())}">${escape(label)}</tg-button>`
   }
-  const parts = [brandHeader(input.bannerUrl, input.brandName, input.screen === 'home')]
-  if (input.screen !== 'home') parts.push(`<h3>${titles[input.screen]}</h3>`)
+  const homeBanner = input.bannerUrl ?? (input.brandName?.toLowerCase() === 'alekseevvp'
+    ? new URL('/miniapp/avp-bot-header.png', input.appUrl).toString() : undefined)
+  const parts = [brandHeader(input.screen === 'home' ? homeBanner : undefined, input.brandName, input.screen === 'home')]
+  if (input.screen !== 'home') parts.push(`<p><b>${titles[input.screen]}</b></p>`)
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   const data = input.overview
   if (!data) {
@@ -104,22 +106,20 @@ export function buildRichScreen(input: RichScreenInput) {
   switch (input.screen) {
     case 'home':
     case 'subscription':
-      parts.push(`<h3>${statusDot(sub)} ${escape(sub?.usable ? 'Доступ активен' : sub?.title || 'Выберите тариф')}</h3>`)
-      if (sub) parts.push(`<p><b>${escape(sub.planName)}</b> · ${sub.daysLeft == null ? 'без ограничения срока' : `ещё ${Math.max(0, sub.daysLeft)} дн.`}</p>`,
-        `<p>Устройства: <b>${data.deviceCount}${sub.deviceLimit ? ` / ${sub.deviceLimit}` : ''}</b>${sub.expiresAt ? ` · до ${new Date(sub.expiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}` : ''}</p>`)
+      parts.push(`<p><b>${escape(sub?.usable ? 'Доступ активен' : sub?.title || 'Выберите тариф')}</b></p>`)
+      if (sub) parts.push(`<p>${escape(sub.planName)} · ${sub.daysLeft == null ? 'без ограничения срока' : `ещё ${Math.max(0, sub.daysLeft)} дн.`}<br>${data.deviceCount}${sub.deviceLimit ? ` из ${sub.deviceLimit}` : ''} устройств${sub.expiresAt && sub.daysLeft != null ? ` · до ${new Date(sub.expiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}` : ''}</p>`)
       if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
       if (!sub) parts.push('<p>Оформите подписку, чтобы получить персональную ссылку для подключения.</p>')
-      parts.push(row(cb(sub?.usable ? 'Подключить VPN' : 'Выбрать тариф', sub?.usable ? 'connect' : 'plans')))
-      if (input.screen === 'home') parts.push('<h4>Управление</h4>',
-        row(cb('Тарифы', 'plans'), cb('Устройства', 'devices')),
-        row(cb('Платежи', 'billing'), cb('Бонусы', 'bonus')),
-        row(...(data.support ? [cb('Поддержка', 'support')] : []), cb('Ещё', 'more')))
+      parts.push(row(cb(sub?.usable ? 'Подключить VPN  →' : 'Выбрать тариф  →', sub?.usable ? 'connect' : 'plans')))
+      if (input.screen === 'home') parts.push('<p><b>Разделы</b></p>',
+        row(cb('Тарифы', 'plans', 'link'), cb('Устройства', 'devices', 'link')),
+        row(cb('Платежи', 'billing', 'link'), cb('Ещё', 'more', 'link')))
       break
     case 'more':
-      parts.push('<p>Другие возможности вашего аккаунта.</p>',
-        row(cb('Подписка', 'subscription'), cb('Уведомления', 'notifications')),
-        row(cb('Промокоды', 'promos'), ...(data.referrals ? [cb('Пригласить друга', 'referrals')] : [])),
-        row(cb('Настройки', 'settings'), ...(input.admin ? [cb('Управление', 'admin')] : [])))
+      parts.push(row(cb('Бонусы', 'bonus', 'link'), ...(data.support ? [cb('Поддержка', 'support', 'link')] : [])),
+        row(cb('Подписка', 'subscription', 'link'), cb('Уведомления', 'notifications', 'link')),
+        row(cb('Промокоды', 'promos', 'link'), ...(data.referrals ? [cb('Пригласить друга', 'referrals', 'link')] : [])),
+        row(cb('Настройки', 'settings', 'link'), ...(input.admin ? [cb('Управление', 'admin', 'link')] : [])))
       break
     case 'plans': {
       const promo = input.activePromo ?? null
@@ -136,7 +136,7 @@ export function buildRichScreen(input: RichScreenInput) {
         const action = plan.isPromo ? cb('Получить доступ', `buy:${plan.id}`)
           : promo ? cb(plan.current ? `Продлить · −${promo.discountPercent}%` : `Выбрать · −${promo.discountPercent}%`, `payp:${plan.id}:${promo.code}`)
           : cb(plan.current ? 'Продлить тариф' : 'Выбрать тариф', `pay:${plan.id}`)
-        parts.push('<hr>', `<h4>${plan.current ? 'Ваш тариф · ' : ''}${escape(plan.name)}${plan.popular ? ' · Выгодно' : ''}</h4>`,
+        parts.push('<hr>', `<p><b>${plan.current ? 'Ваш тариф · ' : ''}${escape(plan.name)}${plan.popular ? ' · Выгодно' : ''}</b></p>`,
           `<p>${plan.unlimited ? 'Без срока' : `${plan.days} дней`} · ${plan.unlimitedDevices ? 'безлимит устройств' : plan.deviceAddonEnabled ? `${plan.devices}–${plan.maxDevices} устройств` : `${plan.initialDevices} устройств`}${plan.trafficLimitGb == null ? ' · безлимит трафика' : ` · ${plan.trafficLimitGb} ГБ`}</p>`,
           `<p>${priceLine}</p>`, row(action))
       }
@@ -145,13 +145,13 @@ export function buildRichScreen(input: RichScreenInput) {
       break
     }
     case 'billing': {
-      parts.push(`<h4>${statusDot(sub)} ${escape(sub?.title || 'Подписка пока не оформлена')}</h4>`)
+      parts.push(`<p><b>${statusDot(sub)} ${escape(sub?.title || 'Подписка пока не оформлена')}</b></p>`)
       if (input.autoRenewal) parts.push(`<p>🔁 Автопродление: ${escape(input.autoRenewal)}</p>`)
       if (currentPlan) parts.push(row(cb(`Продлить · ${formatPrice(currentPlan.priceKopecks)}`, `pay:${currentPlan.id}`)))
       if (input.autoRenewalActive) parts.push(row(cb('⏸ Отключить автопродление', 'renew:off')))
       if (!input.payments?.length) parts.push('<p>Оплат пока не было. История появится после первой покупки.</p>')
       if (input.payments?.length) {
-        parts.push('<h4>Последние операции</h4>')
+        parts.push('<p><b>Последние операции</b></p>')
         for (const payment of input.payments.slice(0, 5)) parts.push(`<p>${escape(payment.date)} · ${escape(payment.title)}<br><b>${escape(payment.amount)} · ${escape(payment.status)}</b></p>`)
       }
       break
@@ -172,7 +172,7 @@ export function buildRichScreen(input: RichScreenInput) {
       break
     }
     case 'connect': {
-      parts.push('<h4>1. Скопируйте ссылку подписки</h4>')
+      parts.push('<p><b>1. Скопируйте ссылку подписки</b></p>')
       if (input.connectUrl) {
         parts.push(row(copyBtn('📋 Скопировать ссылку подписки', input.connectUrl)),
           '<p>Ссылка персональная — не пересылайте её и не публикуйте: по ней любой получит ваш доступ.</p>')
@@ -181,10 +181,10 @@ export function buildRichScreen(input: RichScreenInput) {
       } else {
         parts.push('<p>Ссылка появится после оформления подписки.</p>', row(cb('💎 Выбрать тариф', 'plans', 'success')))
       }
-      parts.push('<h4>2. Добавьте её в приложение</h4>',
+      parts.push('<p><b>2. Добавьте её в приложение</b></p>',
         '<p>iPhone / Mac — <b>Rabbit Hole</b><br>Android — <b>INCY</b><br>Windows — <b>HAPP</b></p>',
         '<p>Выберите «Добавить подписку» и вставьте ссылку из буфера обмена.</p>',
-        '<h4>3. Включите VPN</h4><p>После импорта нажмите «Подключить» в VPN-клиенте.</p>')
+        '<p><b>3. Включите VPN</b></p><p>После импорта нажмите «Подключить» в VPN-клиенте.</p>')
       break
     }
     case 'bonus': {
@@ -193,13 +193,13 @@ export function buildRichScreen(input: RichScreenInput) {
         break
       }
       const attempts = input.bonus?.attempts ?? 0
-      parts.push('<h4>🎡 Колесо подарков</h4>', attempts > 0
+      parts.push('<p><b>🎡 Колесо подарков</b></p>', attempts > 0
         ? `<p>Доступно попыток: <b>${attempts}</b></p><blockquote>Приз начисляется сразу, не закрывая чат.</blockquote>`
         : '<blockquote>Новые попытки появляются за задания, покупки и приглашения друзей.</blockquote>')
       if (attempts > 0) parts.push(row(cb(`🎡 Крутить колесо · ${attempts}`, 'spin', 'success')))
       if (input.promoCodes?.length) {
         const top = input.promoCodes.slice(0, 3)
-        parts.push('<hr><h4>🏷 Ваши промокоды</h4>',
+        parts.push('<hr><p><b>🏷 Ваши промокоды</b></p>',
           table(top.map(promo => [`${promo.code} · −${promo.discountPercent}%`,
             promo.expiresAt ? `до ${new Date(promo.expiresAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}` : 'без срока'])),
           '<blockquote>Нажмите на промокод — тарифы откроются уже со скидкой.</blockquote>')
@@ -233,7 +233,7 @@ export function buildRichScreen(input: RichScreenInput) {
     }
     case 'notifications': {
       const unread = input.inbox?.unread ?? 0
-      parts.push(unread > 0 ? `<h4>📬 Непрочитанных: ${unread}</h4>` : '<p>✅ Все уведомления прочитаны.</p>')
+      parts.push(unread > 0 ? `<p><b>📬 Непрочитанных: ${unread}</b></p>` : '<p>✅ Все уведомления прочитаны.</p>')
       if (input.inbox?.items.length) parts.push(table(input.inbox.items.map(item => [item.date, item.fresh ? `${item.title} · новое` : item.title])))
       if (input.inbox && !input.inbox.items.length) parts.push('<p>Здесь появятся важные события подписки и сообщения сервиса.</p>')
       if (unread > 0) parts.push(row(cb('✅ Прочитать все', 'readall', 'success')))
@@ -243,13 +243,13 @@ export function buildRichScreen(input: RichScreenInput) {
       const r = input.referral
       const inv = input.invite
       if (inv) {
-        parts.push(`<h4>🤝 ${escape(inv.headline)}</h4>`, `<p>${escape(inv.condition)}</p>`,
+        parts.push(`<p><b>🤝 ${escape(inv.headline)}</b></p>`, `<p>${escape(inv.condition)}</p>`,
           table([['👥 Приглашено', String(inv.invited)], ['💳 Оплатили', String(inv.paid)], ['🎁 Начислено дней', String(inv.bonusDays)]]),
           row(urlBtn('📤 Поделиться', inv.shareUrl), copyBtn('📋 Скопировать ссылку', inv.url)))
       }
-      if (!inv) parts.push('<h4>🤝 Бонус за друга</h4>', `<p>${escape(r?.condition || 'Программа бонусов за вступление в канал готовится.')}</p>`)
+      if (!inv) parts.push('<p><b>🤝 Бонус за друга</b></p>', `<p>${escape(r?.condition || 'Программа бонусов за вступление в канал готовится.')}</p>`)
       if (r) {
-        if (inv) parts.push('<h4>📢 Бонус за вступление в канал</h4>', `<p>${escape(r.condition)}</p>`)
+        if (inv) parts.push('<p><b>📢 Бонус за вступление в канал</b></p>', `<p>${escape(r.condition)}</p>`)
         parts.push(table(inv ? [['👥 Позвали в канал', String(r.invited)], ['✅ Вступили в канал', String(r.claimed)]]
           : [['👥 Приглашено', String(r.invited)], ['🎁 Бонусов подтверждено', String(r.claimed)]]))
         if (!inv) parts.push(row(copyBtn('📋 Скопировать ссылку', r.url)))
@@ -263,7 +263,7 @@ export function buildRichScreen(input: RichScreenInput) {
       parts.push('<p>Отвечаем прямо здесь, в чате. История обращений сохраняется и в кабинете.</p>')
       if (!input.tickets?.length) parts.push('<p>Открытых обращений нет.</p>')
       if (input.tickets?.length) {
-        parts.push('<h4>📨 Открытые обращения</h4>', table(input.tickets.map(ticket => [ticket.subject, ticket.status])))
+        parts.push('<p><b>📨 Открытые обращения</b></p>', table(input.tickets.map(ticket => [ticket.subject, ticket.status])))
         for (const ticket of input.tickets.slice(0, 5)) {
           parts.push(row(cb(`💬 ${ticket.subject.slice(0, 22)} · ${ticket.status}`, `supt:${ticket.id}`)))
         }
@@ -309,7 +309,7 @@ export function buildRichScreen(input: RichScreenInput) {
 
 // Экран «что нового» для переходов по ссылке /start update из анонса в канале.
 export function buildWhatsNewScreen(input: RichScreenInput) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>⚡️ Обновление: всё главное — прямо в боте</h3>',
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>⚡️ Обновление: всё главное — прямо в боте</b></p>',
     '<p>Больше не нужно заходить в кабинет за каждой мелочью. Самое нужное делается прямо в чате — быстро и в пару тапов:</p>',
     table([
       ['💳 Оплата', 'Stars в Telegram, карта и СБП в веб-кабинете'],
@@ -332,8 +332,8 @@ export function buildWhatsNewScreen(input: RichScreenInput) {
 
 // Карточка устройства: понятно, чем управляешь, прежде чем удалять.
 export function buildDeviceScreen(input: RichScreenInput, device: BotDevice) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>📱 Устройство</h3>',
-    `<h4>${deviceEmoji(device.platform)} ${escape(device.title)}</h4>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>📱 Устройство</b></p>',
+    `<p><b>${deviceEmoji(device.platform)} ${escape(device.title)}</b></p>`,
     table([['Платформа', device.platform]]),
     '<p>Удаление освобождает место в лимите: устройство сразу отключится от VPN, но сможет подключиться снова, пока есть свободные места.</p>',
     row(cb('🗑 Удалить устройство', `devdel:${device.id}`)),
@@ -343,8 +343,8 @@ export function buildDeviceScreen(input: RichScreenInput, device: BotDevice) {
 
 // Подтверждение отвязки устройства — до необратимого действия всегда один шаг.
 export function buildDeviceDeleteConfirm(input: RichScreenInput, device: BotDevice) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🗑 Удалить устройство?</h3>',
-    `<h4>${deviceEmoji(device.platform)} ${escape(device.title)}</h4>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🗑 Удалить устройство?</b></p>',
+    `<p><b>${deviceEmoji(device.platform)} ${escape(device.title)}</b></p>`,
     table([['Платформа', device.platform]]),
     '<p>Место в лимите освободится сразу. Вход в приложение на этом устройстве завершится. Устройство сможет подключиться снова, пока есть свободные места.</p>',
     row(cb('✅ Да, удалить', `devyes:${device.id}`, 'success')),
@@ -354,8 +354,8 @@ export function buildDeviceDeleteConfirm(input: RichScreenInput, device: BotDevi
 
 // Результат розыгрыша колеса подарков прямо в чате.
 export function buildSpinResultScreen(input: RichScreenInput, spin: BotSpinResult) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🎡 Колесо подарков</h3>',
-    `<h4>🎉 ${escape(spin.prizeTitle)}</h4>`]
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🎡 Колесо подарков</b></p>',
+    `<p><b>🎉 ${escape(spin.prizeTitle)}</b></p>`]
   if (spin.prizeDescription) parts.push(`<p>${escape(spin.prizeDescription)}</p>`)
   if (spin.discountText) parts.push(`<p>${escape(spin.discountText)}</p>`)
   if (spin.promoCode) {
@@ -370,7 +370,7 @@ export function buildSpinResultScreen(input: RichScreenInput, spin: BotSpinResul
 
 // Выбор темы обращения перед вводом текста.
 export function buildSupportCategoryScreen(input: RichScreenInput, categories: Array<{ value: string; label: string; description: string }>) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🛟 Новое обращение</h3>',
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🛟 Новое обращение</b></p>',
     '<p>Выберите тему — так обращение быстрее попадёт к нужному специалисту.</p>']
   for (const category of categories) {
     parts.push(row(cb(category.label, `supcat:${category.value}`)))
@@ -381,7 +381,7 @@ export function buildSupportCategoryScreen(input: RichScreenInput, categories: A
 
 // Ожидание текста обращения: следующее сообщение пользователя уйдёт в поддержку.
 export function buildSupportPromptScreen(input: RichScreenInput, prompt: { title: string; hint: string }) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), `<h3>✍️ ${escape(prompt.title)}</h3>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), `<p><b>✍️ ${escape(prompt.title)}</b></p>`,
     `<p>${escape(prompt.hint)}</p>`,
     '<p>Просто отправьте следующее сообщение в этот чат — оно попадёт в поддержку и в ваш кабинет. Можно приложить фото или файл (JPG, PNG, WEBP, PDF до 5 МБ).</p>',
     row(cb('◀️ Отмена', 'sup:cancel'))]
@@ -392,8 +392,8 @@ export function buildSupportPromptScreen(input: RichScreenInput, prompt: { title
 // viewer 'admin' меняет подписи сторон и набор кнопок на административные.
 export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: string; subject: string; status: string; userLabel?: string; assigneeLabel?: string | null; rating?: 'up' | 'down' | null; messages: BotThreadMessage[] }, opts?: { viewer?: 'user' | 'admin' }) {
   const viewer = opts?.viewer ?? 'user'
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🛟 Обращение</h3>',
-    `<h4>${escape(thread.subject)}</h4>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🛟 Обращение</b></p>',
+    `<p><b>${escape(thread.subject)}</b></p>`,
     table([
       ...(thread.userLabel ? [['👤 Пользователь', thread.userLabel]] : []),
       ...(viewer === 'admin' && thread.assigneeLabel ? [['🛠 Исполнитель', thread.assigneeLabel]] : []),
@@ -403,7 +403,7 @@ export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: s
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   if (!thread.messages.length) parts.push('<p>Сообщений пока нет.</p>')
   if (thread.messages.length) {
-    parts.push('<h4>💬 Переписка</h4>')
+    parts.push('<p><b>💬 Переписка</b></p>')
     for (const message of thread.messages) {
       const author = message.from === 'admin' ? (viewer === 'admin' ? 'Вы' : '🛟 Поддержка') : (viewer === 'admin' ? '👤 Пользователь' : 'Вы')
       const files = message.attachments && message.attachments.length > 0
@@ -437,8 +437,8 @@ export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: s
 export function buildAdminTemplatesScreen(input: RichScreenInput,
   thread: { id: string; subject: string },
   templates: Array<{ label: string; text: string }>) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>⚡ Быстрые ответы</h3>',
-    `<h4>${escape(thread.subject)}</h4>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>⚡ Быстрые ответы</b></p>',
+    `<p><b>${escape(thread.subject)}</b></p>`,
     '<p>Нажмите на шаблон — он сразу уйдёт пользователю в этот чат и в кабинет.</p>']
   templates.forEach((template, index) => {
     parts.push(row(cb(template.label, `admqs:${thread.id}:${index}`)),
@@ -452,8 +452,8 @@ export function buildAdminTemplatesScreen(input: RichScreenInput,
 export function buildAdminAssignScreen(input: RichScreenInput,
   thread: { id: string; subject: string },
   admins: Array<{ id: string; label: string; current: boolean }>) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>👤 Назначить исполнителя</h3>',
-    `<h4>${escape(thread.subject)}</h4>`,
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>👤 Назначить исполнителя</b></p>',
+    `<p><b>${escape(thread.subject)}</b></p>`,
     '<p>Исполнитель виден команде в кабинете и в этом окне.</p>']
   for (const admin of admins) {
     parts.push(row(cb(`${admin.current ? '✅ ' : ''}${admin.label}`, `admas:${thread.id}:${admin.id}`)))
@@ -466,7 +466,7 @@ export type BotAdminTicket = { id: string; subject: string; status: string; user
 
 // Очередь обращений для администратора — ответить можно прямо из бота.
 export function buildAdminTicketsScreen(input: RichScreenInput, tickets: BotAdminTicket[]) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🛟 Обращения пользователей</h3>']
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🛟 Обращения пользователей</b></p>']
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   if (!tickets.length) parts.push('<p>✅ Открытых обращений нет.</p>')
   if (tickets.length) {
@@ -484,7 +484,7 @@ export type BotBroadcastThemeView = { key: string; label: string; segmentLabel: 
 
 // Выбор темы рассылки: кнопка действия и аудитория подставятся автоматически.
 export function buildBroadcastThemesScreen(input: RichScreenInput, themes: BotBroadcastThemeView[]) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>📢 Новая рассылка</h3>']
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>📢 Новая рассылка</b></p>']
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   parts.push('<p>Выберите тему — к сообщению сама добавится кнопка, которая открывает нужный раздел бота.</p>',
     table(themes.map(theme => [theme.label, `${theme.segmentLabel}${theme.buttonLabel ? ` · кнопка «${theme.buttonLabel}»` : ''}`])))
@@ -497,7 +497,7 @@ export function buildBroadcastThemesScreen(input: RichScreenInput, themes: BotBr
 
 // Ожидание текста рассылки: следующее сообщение администратора — черновик.
 export function buildBroadcastPromptScreen(input: RichScreenInput, theme: BotBroadcastThemeView) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), `<h3>📢 ${escape(theme.label)}</h3>`]
+  const parts = [brandHeader(input.bannerUrl, input.brandName), `<p><b>📢 ${escape(theme.label)}</b></p>`]
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   parts.push(table([['👥 Аудитория', theme.segmentLabel], ['🔘 Кнопка в сообщении', theme.buttonLabel ?? 'Без кнопки']]),
     `<p>${escape(theme.hint)}</p>`,
@@ -512,12 +512,12 @@ export function buildBroadcastPromptScreen(input: RichScreenInput, theme: BotBro
 // Превью перед отправкой: администратор видит ровно то, что уйдёт пользователям.
 export function buildBroadcastPreviewScreen(input: RichScreenInput, draft: { themeLabel: string; segmentLabel: string;
   buttonLabel: string | null; buttonTarget?: string | null; text: string; withImage?: boolean }) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>📢 Проверьте рассылку</h3>']
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>📢 Проверьте рассылку</b></p>']
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   parts.push(table([['Тема', draft.themeLabel], ['👥 Аудитория', draft.segmentLabel], ['🔘 Кнопка', draft.buttonLabel ?? 'Без кнопки'],
     ...(draft.buttonTarget ? [['🔗 Куда ведёт', draft.buttonTarget]] : []),
     ['🖼 Картинка', draft.withImage ? 'Приложена' : 'Нет'], ['📣 Канал', 'Продублируется постом']]),
-    '<hr><h4>Текст сообщения</h4>',
+    '<hr><p><b>Текст сообщения</b></p>',
     `<p>${escape(draft.text).replace(/\n{2,}/g, '<br><br>').replace(/\n/g, '<br>')}</p>`)
   if (draft.buttonLabel) parts.push(`<p>Кнопка «${escape(draft.buttonLabel)}» появится под сообщением: в боте — как действие, в канале — как ссылка.</p>`)
   parts.push(row(cb('🚀 Отправить', 'bc:send', 'success')),
@@ -528,7 +528,7 @@ export function buildBroadcastPreviewScreen(input: RichScreenInput, draft: { the
 // Рассылка поставлена в очередь.
 export function buildBroadcastSentScreen(input: RichScreenInput, stats: { themeLabel: string; recipients: number;
   limited: boolean; channelPosted?: boolean; frequencySkipped?: number }) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>🚀 Рассылка в очереди</h3>',
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🚀 Рассылка в очереди</b></p>',
     table([['Тема', stats.themeLabel], ['👥 Получателей', String(stats.recipients)],
       ...(stats.frequencySkipped && stats.frequencySkipped > 0 ? [['⏸ Пропущено по лимиту', String(stats.frequencySkipped)]] : []),
       ['📣 Канал', stats.channelPosted ? 'Отправлено' : 'Не отправлено']])]
@@ -542,7 +542,7 @@ export function buildBroadcastSentScreen(input: RichScreenInput, stats: { themeL
 
 // Подтверждение отключения автопродления.
 export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>⏸ Отключить автопродление?</h3>',
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>⏸ Отключить автопродление?</b></p>',
     '<p>Автоматическое списание прекратится. Подписка будет действовать до конца оплаченного срока — продлить её можно в любой момент вручную.</p>',
     row(cb('✅ Да, отключить', 'renew:offyes', 'success')),
     row(cb('◀️ Отмена', 'billing'))]
@@ -553,15 +553,15 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
   renewal?: { cardAvailable: boolean; personalDiscountPercent: number }, devices?: number | null, retry = false) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
-  if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Тариф недоступен</h3><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
+  if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<p><b>💳 Тариф недоступен</b></p><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
   checkoutUrl.searchParams.set('tab', 'plans')
   checkoutUrl.searchParams.set('plan', plan.id)
   if (promo) checkoutUrl.searchParams.set('promo', promo.code)
   if (devices != null) checkoutUrl.searchParams.set('devices', String(devices))
   const parts = [
-    `${brandHeader(input.bannerUrl, input.brandName)}<h3>Оплата подписки</h3>`,
-    `<h4>💎 ${escape(plan.name)}</h4>`,
+    `${brandHeader(input.bannerUrl, input.brandName)}<p><b>Оплата подписки</b></p>`,
+    `<p><b>💎 ${escape(plan.name)}</b></p>`,
     table([
       ['⏳ Срок', plan.unlimited ? 'Бессрочно' : `${plan.days} дней`],
       ...(promo ? [['🏷 Промокод', `${promo.code} · −${promo.discountPercent}%`]] : []),
@@ -600,7 +600,7 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
 
 // Докупка устройства: оплата открывается в мини-приложении на вкладке устройств с выбранным лимитом.
 export function buildDeviceAddonScreen(input: RichScreenInput, botCheckoutGrant: string | null) {
-  const header = `${brandHeader(input.bannerUrl, input.brandName)}<h3>➕ Добавить устройство</h3>`
+  const header = `${brandHeader(input.bannerUrl, input.brandName)}<p><b>➕ Добавить устройство</b></p>`
   const back = row(cb('◀️ К устройствам', 'devices'))
   const addon = input.overview?.deviceAddon
   const option = addon?.options[0]
@@ -628,7 +628,7 @@ export function buildDeviceAddonScreen(input: RichScreenInput, botCheckoutGrant:
 
 // Ответ на «Что помешало?» и экран оплаты на сайте: короткий текст и кнопки (callback или ссылка).
 export function buildAbandonReplyScreen(input: RichScreenInput, reply: { text: string; buttons: Array<{ label: string; callback?: string; url?: string }> }) {
-  const parts = [brandHeader(input.bannerUrl, input.brandName), '<h3>💳 Оплата</h3>', `<p>${escape(reply.text)}</p>`]
+  const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>💳 Оплата</b></p>', `<p>${escape(reply.text)}</p>`]
   for (const button of reply.buttons) {
     parts.push(row(button.url ? urlBtn(button.label, button.url) : cb(button.label, button.callback ?? 'plans')))
   }
@@ -637,7 +637,7 @@ export function buildAbandonReplyScreen(input: RichScreenInput, reply: { text: s
 
 // Экран обязательной подписки на канал: видят приглашённые пользователи до вступления.
 export function buildChannelGateScreen(channelUrl: string, notice?: string) {
-  const parts = [brandHeader(), '<h3>📢 Подписка на канал</h3>']
+  const parts = [brandHeader(), '<p><b>📢 Подписка на канал</b></p>']
   if (notice) parts.push(`<blockquote>💬 ${escape(notice)}</blockquote>`)
   parts.push(
     '<p>Чтобы пользоваться ботом, подпишитесь на наш канал — там новости сервиса, промокоды и розыгрыши.</p>',
@@ -651,7 +651,7 @@ export function buildChannelGateScreen(channelUrl: string, notice?: string) {
 // Экран выставленного счёта Stars: живёт в едином окне, сам инвойс — под ним.
 export function buildStarsInvoiceScreen(input: { planName: string; durationLabel: string;
   starsAmount: number; promoCode?: string | null }) {
-  const parts = [brandHeader(), '<h3>⭐ Счёт на оплату</h3>']
+  const parts = [brandHeader(), '<p><b>⭐ Счёт на оплату</b></p>']
   parts.push(table([
     ['💎 Тариф', input.planName],
     ['📅 Срок', input.durationLabel],

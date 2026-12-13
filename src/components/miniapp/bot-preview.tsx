@@ -32,7 +32,7 @@ export function BotPreview({ brandName, bannerUrl, paymentQuote }: { brandName: 
     else if (action.startsWith('pay:')) { setView('payment'); setNotice('') }
     else setNotice('Демонстрация: действие не выполняется. В рабочем боте используются данные вашего кабинета.')
   }
-  return <main className="bot-preview"><aside><b>{brandName}</b><h1>Один сервис.<br />Весь Telegram.</h1><p>Предпросмотр оформления сообщений. Кнопки переключают экраны с вымышленными данными.</p><p>Telegram сам задаёт шрифты и цвета элементов. Реальное отображение нужно проверить в клиенте.</p><a href="/miniapp/preview">Открыть Mini App</a></aside>
+  return <main className="bot-preview"><aside><b>{brandName}</b><h1>Предпросмотр бота</h1><p>Кнопки переключают экраны с демонстрационными данными.</p><p>Цвета и отступы в Telegram зависят от клиента и темы.</p><a href="/miniapp/preview">Открыть Mini App</a></aside>
     <section className="chat-frame"><header><span className="chat-avatar">{Array.from(brandName)[0]}</span><div><b>{brandName}</b><small>бот · демонстрация</small></div></header>
       <div className="chat-body"><div className="chat-date">Предпросмотр</div><article className="rich-bubble">
         <div className="rich-body" onClick={event => {
@@ -44,6 +44,6 @@ export function BotPreview({ brandName, bannerUrl, paymentQuote }: { brandName: 
           else setNotice('Демонстрация: действие не выполняется. В рабочем боте используются данные вашего кабинета.')
         }} dangerouslySetInnerHTML={{ __html: html }} />
       </article></div>
-      <div className="chat-composer">Сообщение…</div><nav className="chat-keyboard" aria-label="Меню бота">{[['subscription','Моя подписка'],['plans','Тарифы'],['billing','Платежи'],['devices','Мои устройства'],['bonus','Бонусы'],['notifications','Уведомления'],['settings','Настройки'],['referrals','Пригласить друга'],['support','Поддержка']].map(([id,label]) => <button key={id} onClick={() => { setScreen(id as BotScreen); setView('screen'); setNotice('') }}>{label}</button>)}</nav>
+      <div className="chat-composer">Сообщение…</div>
     </section></main>
 }
