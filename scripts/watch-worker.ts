@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { getWatchConfig } from '../src/lib/watch-config'
 import { runWatchCycle } from '../src/lib/watch-service'
 import { runChannelGateSweep } from '../src/lib/miniapp/channel-gate-sweep'
+import { reconcileMiniAppWebhook } from '../src/lib/miniapp/webhook-ownership'
 import { logError, logInfo } from '../src/lib/logger'
 import { prisma } from '../src/lib/prisma'
 import { recordWorkerHeartbeat } from '../src/lib/worker-health'
@@ -21,8 +22,15 @@ async function main() {
   logInfo('watch_worker.started', { enabled: config.enabled, intervalSeconds: config.intervalSeconds })
 
   let lastGateSweep = 0
+  let firstWebhookCheck = true
   while (!stopRequested) {
     await heartbeat()
+    try {
+      if (await reconcileMiniAppWebhook(firstWebhookCheck)) logInfo('watch_worker.telegram_webhook_restored')
+      firstWebhookCheck = false
+    } catch (error) {
+      logError('watch_worker.telegram_webhook_check_failed', error)
+    }
     if (config.enabled) {
       try {
         await runWatchCycle('worker')
