@@ -81,7 +81,7 @@ describe('production deployment security', () => {
     const candidateStart = updater.indexOf('--force-recreate app-candidate')
     const candidateHealth = updater.indexOf('wait_for_healthy_container remnawave-cabinet-app-candidate')
     const trafficSwitch = updater.indexOf('switch_nginx_upstream "remnawave-cabinet-app-candidate:3000"')
-    const mainStart = updater.indexOf('--force-recreate "${runtime_services[@]}"')
+    const mainStart = updater.indexOf('for service in "${runtime_services[@]}"; do')
 
     expect(candidate).toContain('profiles:')
     expect(candidate).toContain('- deployment')
@@ -91,6 +91,8 @@ describe('production deployment security', () => {
     expect(candidateHealth).toBeGreaterThan(candidateStart)
     expect(trafficSwitch).toBeGreaterThan(candidateHealth)
     expect(mainStart).toBeGreaterThan(trafficSwitch)
+    expect(updater).toContain('for service in "${rollback_services[@]}"; do')
+    expect(updater).not.toContain('--force-recreate "${runtime_services[@]}"')
     expect(updater).toContain('up -d --remove-orphans seed')
     expect(updater).toContain('wait_for_successful_container remnawave-cabinet-seed')
     expect(updater).toContain('switch_nginx_upstream "remnawave-cabinet-app:3000"')

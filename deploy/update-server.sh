@@ -596,18 +596,20 @@ stop_deploy_candidate() {
 }
 
 rollback_runtime_services() {
-  local bind_address app_port
+  local bind_address app_port service
   local -a rollback_services=(app worker broadcast-worker watch-worker)
   [[ -n "${ROLLBACK_IMAGE}" ]] || return 1
   echo "Health-check failed. Restoring previous runtime image..." >&2
   if maintenance_profile_enabled; then
     rollback_services+=(retention-cleanup)
   fi
-  CABINET_IMAGE="${ROLLBACK_IMAGE}" CABINET_ENV_FILE="${ENV_FILE}" "${COMPOSE[@]}" up -d --no-deps --force-recreate \
-    "${rollback_services[@]}"
+  for service in "${rollback_services[@]}"; do
+    CABINET_IMAGE="${ROLLBACK_IMAGE}" CABINET_ENV_FILE="${ENV_FILE}" \
+      "${COMPOSE[@]}" up -d --no-deps --force-recreate "${service}" || return 1
+  done
   if [[ -n "${ROLLBACK_PROVISIONER_IMAGE}" ]] && provisioning_profile_enabled; then
     CABINET_PROVISIONER_IMAGE="${ROLLBACK_PROVISIONER_IMAGE}" CABINET_ENV_FILE="${ENV_FILE}" \
-      "${COMPOSE[@]}" up -d --no-deps --force-recreate node-provisioning-worker
+      "${COMPOSE[@]}" up -d --no-deps --force-recreate node-provisioning-worker || return 1
   fi
   bind_address="$(read_update_env_value CABINET_APP_BIND)"
   app_port="$(read_update_env_value CABINET_APP_PORT)"
@@ -1072,7 +1074,9 @@ if provisioning_profile_enabled; then
   runtime_services+=(node-provisioning-worker)
 fi
 ROLLBACK_ARMED="true"
-CABINET_ENV_FILE="${ENV_FILE}" "${COMPOSE[@]}" up -d --no-deps --force-recreate "${runtime_services[@]}"
+for service in "${runtime_services[@]}"; do
+  CABINET_ENV_FILE="${ENV_FILE}" "${COMPOSE[@]}" up -d --no-deps --force-recreate "${service}"
+done
 set_deploy_stage 75 "waiting_services" "Ожидание готовности сервисов" "Сервисы запущены. Ожидается их готовность."
 
 wait_for_container() {
