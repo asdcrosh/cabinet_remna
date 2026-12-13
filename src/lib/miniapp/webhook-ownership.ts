@@ -10,6 +10,7 @@ const defaultAllowedUpdates = [
   'message',
   'inline_query',
   'callback_query',
+  'widget_query',
   'pre_checkout_query',
   'my_chat_member',
   'chat_member',

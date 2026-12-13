@@ -29,6 +29,8 @@ import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
 import { recordReferralVisit } from '@/lib/referral-attribution'
 import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 import { parseAcquisitionSource, recordAcquisitionSource } from '@/lib/acquisition-source'
+import { widgetHtml } from './widget-html'
+import { widgetChatData } from './widget-state'
 
 const user = z.object({ id: z.number().int().positive().safe(), username: z.string().max(64).optional(),
   first_name: z.string().max(256).optional(), last_name: z.string().max(256).optional() })
@@ -38,6 +40,10 @@ export const telegramUpdateSchema = z.object({
     total_amount: z.number().int().positive(), invoice_payload: z.string().max(128) }).optional(),
   callback_query: z.object({ id: z.string().max(128), from: user, data: z.string().max(64).optional(),
     message: z.object({ message_id: z.number().int().positive(), chat: z.object({ id: z.number().int().safe(), type: z.string() }) }).optional(),
+  }).optional(),
+  widget_query: z.object({ id: z.string().max(128), from: user, data: z.string().min(1).max(64),
+    chat: z.object({ id: z.number().int().safe(), type: z.string() }).optional(),
+    message_id: z.number().int().positive().optional(),
   }).optional(),
   message: z.object({
     message_id: z.number().int().positive(),
@@ -88,6 +94,7 @@ export function isUnsupportedCallback(value: unknown) {
 
 export function isMiniAppOwnedUpdate(value: unknown) {
   if (!value || typeof value !== 'object') return false
+  if (Reflect.has(value, 'widget_query')) return true
   if (isPaymentUpdate(value)) return !isUnsupportedPaymentUpdate(value)
   if (Reflect.has(value, 'callback_query')) return !isUnsupportedCallback(value)
   const message = Reflect.get(value, 'message')
@@ -141,9 +148,31 @@ export function welcomeMessage(section = 'home', referral?: string) {
   }
 }
 
-const welcomeWidgetHtml = '<html><body><div style="padding:20px;background:#101b25;color:#eef6ef;border-radius:20px"><div style="font-size:12px;color:#b5d4bc">ЛИЧНЫЙ КАБИНЕТ</div><h2>Ваш интернет.<br>Ваши правила.</h2><p>Подписка, устройства и помощь<br>в одном приложении.</p></div></body></html>'
-
 export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateSchema>) {
+  if (update.widget_query) {
+    const query = update.widget_query
+    if (query.chat?.type !== 'private' || query.chat.id !== query.from.id || !query.message_id) {
+      await miniAppBotCall('answerWidgetQuery', { widget_query_id: query.id, data: 'Недоступно' })
+      return
+    }
+    if (query.data === 'refresh') {
+      await miniAppBotCall('answerWidgetQuery', { widget_query_id: query.id, data: 'Обновлено' })
+      const input = await getBotScreenInput(query.from.id, 'devices')
+      await miniAppBotCall('editMessageWidgetData', { chat_id: query.chat.id, message_id: query.message_id,
+        chat_data: widgetChatData(input) })
+      return
+    }
+    const screens: Record<string, BotScreen> = { connect: 'connect', renew: 'plans', invite: 'referrals',
+      add_device: 'devices', guide_happ: 'connect', guide_incy: 'connect', support: 'support', spin: 'bonus' }
+    const screen = screens[query.data]
+    await miniAppBotCall('answerWidgetQuery', { widget_query_id: query.id,
+      data: screen ? 'Раздел открыт ниже в чате' : 'Неизвестное действие' })
+    if (!screen) return
+    const gate = await channelGate(query.from.id, { fresh: true })
+    const html = gate ? buildChannelGateScreen(gate.channelUrl) : await getBotScreen(query.from.id, screen)
+    await miniAppBotCall('sendRichMessage', { chat_id: query.chat.id, rich_message: { html }, protect_content: true })
+    return
+  }
   if (update.pre_checkout_query) { await answerStarsPreCheckout(update.pre_checkout_query); return }
   if (update.message?.successful_payment || update.message?.refunded_payment) {
     const message = update.message
@@ -817,6 +846,14 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
   const screen = trial ? 'connect' : section
   const content = welcomeMessage(screen, referral)
   if (trial?.notice) content.text = `${trial.notice}\n\n${content.text}`
+  if (process.env.TELEGRAM_WIDGETS_ENABLED === 'true' && command === '/start' && (!startPayload || startPayload === 'home')) {
+    try {
+      const input = await getBotScreenInput(message.from.id, 'devices', trial?.notice, referral)
+      await miniAppBotCall('sendWidget', { chat_id: message.chat.id, html: widgetHtml,
+        chat_data: widgetChatData(input), allow_queries: true })
+      return
+    } catch (error) { logWarn('bot.widget_send_failed', { message: error instanceof Error ? error.message : 'unknown' }) }
+  }
   if (richMessages) {
     // Переход по ссылке из анонса в канале встречаем экраном новых возможностей.
     const html = command === '/start' && startPayload === 'update'
@@ -824,13 +861,6 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
       : await getBotScreen(message.from.id, screen, trial?.notice, referral)
     await showBotScreen(message.chat.id, html, message.message_id)
     return
-  }
-  if (process.env.TELEGRAM_WIDGETS_ENABLED === 'true' && command === '/start') {
-    try {
-      await miniAppBotCall('sendWidget', { chat_id: message.chat.id, html: welcomeWidgetHtml,
-        caption: content.text, reply_markup: content.reply_markup, allow_queries: false })
-      return
-    } catch { /* Older Bot API installations retain a usable standard message. */ }
   }
   await miniAppBotCall('sendMessage', { chat_id: message.chat.id, ...content })
 }

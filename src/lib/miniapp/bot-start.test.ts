@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   botCall: vi.fn(), findUser: vi.fn(), findFirstUser: vi.fn(), updateManyUser: vi.fn(), deleteDialogs: vi.fn(),
@@ -36,7 +36,54 @@ vi.mock('@/lib/referral-attribution', () => ({ recordReferralVisit: mocks.record
 vi.mock('@/lib/welcome-trial', () => ({ grantWelcomeTrialOnLogin: mocks.grantWelcomeTrialOnLogin }))
 
 import { handleMiniAppUpdate } from './bot'
-import { getBotScreen } from './bot-screens'
+import { getBotScreen, getBotScreenInput } from './bot-screens'
+
+describe('Telegram widget in the chat', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('TELEGRAM_WIDGETS_ENABLED', 'true')
+    vi.stubEnv('TELEGRAM_RICH_MESSAGES_ENABLED', 'true')
+    mocks.botCall.mockImplementation(async (method: string) => method === 'sendWidget' ? { message_id: 902 } : true)
+    mocks.findUser.mockResolvedValue({ id: 'account-1', role: 'USER' })
+    mocks.grantWelcomeTrialOnLogin.mockResolvedValue(null)
+  })
+
+  it('sends the supplied interactive design after /start with live chat data', async () => {
+    await handleMiniAppUpdate({ update_id: 1, message: { message_id: 10, from: { id: 123 },
+      chat: { id: 123, type: 'private' }, text: '/start' } })
+    const sent = mocks.botCall.mock.calls.find(([method]) => method === 'sendWidget')?.[1]
+    expect(sent).toMatchObject({ chat_id: 123, allow_queries: true })
+    expect(sent.html).toContain('id="connect"')
+    expect(JSON.parse(sent.chat_data).brand).toBe('AlekseevVP')
+    expect(getBotScreenInput).toHaveBeenCalledWith(123, 'devices', undefined, undefined)
+    expect(mocks.botCall.mock.calls.some(([method]) => method === 'sendRichMessage')).toBe(false)
+  })
+
+  it('answers widget requests and keeps section actions inside the chat', async () => {
+    await handleMiniAppUpdate({ update_id: 2, widget_query: { id: 'query-1', data: 'renew', from: { id: 123 },
+      chat: { id: 123, type: 'private' }, message_id: 902 } })
+    expect(mocks.botCall).toHaveBeenCalledWith('answerWidgetQuery', { widget_query_id: 'query-1', data: 'Раздел открыт ниже в чате' })
+    expect(getBotScreen).toHaveBeenCalledWith(123, 'plans')
+    expect(mocks.botCall).toHaveBeenCalledWith('sendRichMessage', expect.objectContaining({ chat_id: 123 }))
+  })
+
+  it('refreshes the existing widget without sending another message', async () => {
+    await handleMiniAppUpdate({ update_id: 4, widget_query: { id: 'query-refresh', data: 'refresh', from: { id: 123 },
+      chat: { id: 123, type: 'private' }, message_id: 902 } })
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageWidgetData', expect.objectContaining({
+      chat_id: 123, message_id: 902, chat_data: expect.any(String),
+    }))
+    expect(mocks.botCall.mock.calls.some(([method]) => method === 'sendRichMessage')).toBe(false)
+  })
+
+  it('does not execute actions from another chat', async () => {
+    await handleMiniAppUpdate({ update_id: 3, widget_query: { id: 'query-2', data: 'renew', from: { id: 123 },
+      chat: { id: 999, type: 'private' }, message_id: 902 } })
+    expect(getBotScreen).not.toHaveBeenCalled()
+    expect(mocks.botCall.mock.calls.some(([method]) => method === 'sendRichMessage')).toBe(false)
+  })
+})
 
 describe('Telegram /start в едином окне', () => {
   beforeEach(() => {
