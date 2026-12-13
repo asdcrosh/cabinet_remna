@@ -222,6 +222,12 @@
 .sheetTotal { display: flex; align-items: baseline; justify-content: space-between; padding: 14px 0 2px; }
 .sheetTotal span { color: var(--app-muted); font-size: 13px; }
 .sheetTotal strong { font-size: 28px; font-weight: 650; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.sheetStars { margin: 18px 0 8px; padding: 16px; border: 1px solid color-mix(in srgb, var(--app-accent) 28%, var(--app-border)); border-radius: 14px; background: var(--app-accent-soft); }
+.sheetStars > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.sheetStars span { color: var(--app-muted); font-size: 13px; }
+.sheetStars strong { color: var(--app-text); font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sheetStars .primary { margin: 0; }
+.sheetMethodHeading { margin: 18px 0 6px; color: var(--app-muted); font-size: 12px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
 .termsLink { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .sheetSecure { margin-top: 14px; color: var(--app-muted); font-size: 12px; line-height: 1.6; text-align: center; }
 

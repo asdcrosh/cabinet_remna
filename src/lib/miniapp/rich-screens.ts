@@ -556,15 +556,22 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
   if (promo) checkoutUrl.searchParams.set('promo', promo.code)
   if (devices != null) checkoutUrl.searchParams.set('devices', String(devices))
   const parts = [
-    `${brandHeader(input.bannerUrl, input.brandName)}<h3>💳 Способ оплаты</h3>`,
+    `${brandHeader(input.bannerUrl, input.brandName)}<h3>Оплата подписки</h3>`,
     `<h4>💎 ${escape(plan.name)}</h4>`,
     table([
       ['⏳ Срок', plan.unlimited ? 'Бессрочно' : `${plan.days} дней`],
       ...(promo ? [['🏷 Промокод', `${promo.code} · −${promo.discountPercent}%`]] : []),
       ['💰 Стоимость', formatPrice(quote?.amountKopecks ?? plan.priceKopecks)],
     ]),
-    '<p>Итоговая сумма со скидками появится перед оплатой.</p>',
+    '<p>Проверьте тариф и выберите способ оплаты.</p>',
   ]
+  // Повтор старого заказа с другим лимитом или промокодом не должен продавать иной состав тарифа.
+  const starsSellsSameOrder = !retry || (!promo && (devices == null || devices === plan.initialDevices))
+  const starsAvailable = Boolean(starsSellsSameOrder && input.overview?.starsEnabled && quote?.starsAmount != null)
+  if (starsAvailable && quote?.starsAmount != null) {
+    parts.push(row(cb(`⭐ Оплатить ${quote.starsAmount.toLocaleString('ru-RU')} Stars`,
+      promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`, 'success')))
+  }
   if (botCheckoutGrant) checkoutUrl.searchParams.set('botCheckout', botCheckoutGrant)
   else checkoutUrl.searchParams.set('browserCheckout', '1')
   const autoRenewal = botCheckoutGrant && renewal?.cardAvailable
@@ -577,18 +584,11 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
     const nextPrice = calculateRenewalPricing({ priceKopecks: plan.priceKopecks, deviceLimit: plan.devices,
       maxDeviceLimit: plan.maxDevices, extraDevicePriceKopecks: plan.extraDevicePriceKopecks },
       plan.initialDevices, renewal!.personalDiscountPercent).totalAmountKopecks
-    parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">🔁 Оплатить с автопродлением</tg-button>`),
+    parts.push(row(`<tg-button type="web_app" style="${starsAvailable ? 'primary' : 'success'}" url="${escape(checkoutUrl.toString())}">🔁 Оплатить с автопродлением</tg-button>`),
       row(`<tg-button type="web_app" url="${escape(oneTimeUrl.toString())}">💳 Оплатить один раз</tg-button>`),
       `<p>${escape(autoRenewalTermsLine(formatPrice(nextPrice), plan.days))} <a href="${escape(new URL('/offer', input.appUrl).toString())}">Условия автоплатежа</a></p>`)
   } else {
-    parts.push(row(`<tg-button type="web_app" style="success" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
-  }
-  // «Оплатить заново»: кнопка Stars продаёт тариф с устройствами по умолчанию и без промокода — другой заказ.
-  const starsSellsSameOrder = !retry || (!promo && (devices == null || devices === plan.initialDevices))
-  if (starsSellsSameOrder && input.overview?.starsEnabled && input.overview.starsRateKopecks) {
-    const label = quote?.starsAmount == null ? '⭐ Оплатить в Stars'
-      : `⭐ Оплатить ${quote.starsAmount.toLocaleString('ru-RU')} Stars`
-    parts.push(row(cb(label, promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`)))
+    parts.push(row(`<tg-button type="web_app" style="${starsAvailable ? 'primary' : 'success'}" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
   }
   parts.push('<hr><p>Бот и кабинет используют один аккаунт: оплата из любого места продлит ту же подписку.</p>', row(cb('💎 К тарифам', 'plans')))
   return parts.join('')

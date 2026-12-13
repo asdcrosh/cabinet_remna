@@ -301,11 +301,12 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
       if (result.redirectUrl) { setNotice('Ознакомительный доступ оформлен. Обновите подписку.'); await refresh(); return }
       const invoiceUrl = result.confirmationUrl && telegramStarsInvoiceUrl(result.confirmationUrl)
       if (!invoiceUrl) throw new Error('Ссылка на счёт не получена')
+      setStarsInvoice({ planId: plan.id, url: invoiceUrl })
       const webApp = window.Telegram?.WebApp
       if (webApp?.openInvoice && webApp.isVersionAtLeast?.('6.1') !== false) {
         try {
           webApp.openInvoice(invoiceUrl, status => {
-            if (status === 'paid') { setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); setPaidNotice(true); void refresh() }
+            if (status === 'paid') { setStarsInvoice(null); setCheckoutPlanId(null); setNotice('Оплата подтверждена. Подписка обновится после выдачи.'); setPaidNotice(true); void refresh() }
             else if (status === 'failed') setError(`Telegram отклонил оплату. Повторите попытку${result.localPaymentId ? ` или сообщите поддержке номер заказа ${result.localPaymentId}` : ''}.`)
           })
           return
@@ -313,7 +314,6 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
           // Some Telegram clients do not provide the invoice window.
         }
       }
-      setStarsInvoice({ planId: plan.id, url: invoiceUrl })
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать счёт') }
     finally { setBusy(false) }
   }
@@ -506,7 +506,6 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
             <item.icon /><b>{item.title}{item.badge ? ` · ${item.badge}` : ''}</b><span>{item.hint}</span></button>)}</div>
         </section>}
         {tab === 'plans' && <section><Heading title="Тарифы и подписка" description="Тарифы и условия обновляются из личного кабинета." />
-          {data.starsEnabled && data.starsRateKopecks && <p className={styles.rate}>Курс Stars · 1 ⭐ = {(data.starsRateKopecks / 100).toLocaleString('ru-RU')} ₽</p>}
           {plans.length === 0 && <div className={styles.empty}>Для вашего аккаунта сейчас нет доступных тарифов.</div>}
           {plans.map(plan => <article className={styles.plan} key={plan.id}><div>
               <div className={styles.planHead}>
@@ -524,27 +523,12 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
               {plan.description && <p>{plan.description}</p>}
               {plan.isPlanSwitch && <p className={styles.planNote}>При смене тарифа начнётся новый срок. Оставшиеся дни текущего тарифа не переносятся.</p>}
             </div>
-            {!plan.isPromo && <>
-              <button className={styles.sitePay} onClick={() => openBrowserCheckout(plan)}>Открыть кабинет в браузере<ArrowUpRight size={18} /></button>
-              {methodsForPlan(plan.id).length > 0 && <button className={styles.primary} onClick={() => setCheckoutPlanId(plan.id)}><CreditCard size={18} />Оплатить в Telegram</button>}
-            </>}
-            {data.starsEnabled && data.starsRateKopecks && <div className={styles.planBuy}>
-              {plan.deviceAddonEnabled && !plan.unlimitedDevices && <label>Количество устройств
-                <select value={selectedLimits[plan.id] ?? plan.initialDevices} onChange={e => setSelectedLimits(previous => ({ ...previous, [plan.id]: Number(e.target.value) }))}>
-                  {Array.from({ length: plan.maxDevices - plan.devices + 1 }, (_, index) => plan.devices + index).map(limit =>
-                    <option key={limit} value={limit}>{limit}</option>)}
-                </select></label>}
-              {!plan.isPromo && <>
-                <div className={styles.starsPrice}><span>Стоимость в Stars{promoCodes[plan.id]?.trim() && ' до скидки'}</span><strong>{Math.ceil((plan.priceKopecks + Math.max(0, (selectedLimits[plan.id] ?? plan.initialDevices) - plan.devices) * plan.extraDevicePriceKopecks) / data.starsRateKopecks)} ⭐</strong></div>
-                <details className={styles.promo} open={promoCodes[plan.id]?.trim() ? true : undefined}>
-                  <summary>Промокод</summary>
-                  <input className={styles.linkInput} aria-label={`Промокод для ${plan.name}`} placeholder="Введите промокод" value={promoCodes[plan.id] ?? ''} onChange={e => setPromoCodes(previous => ({ ...previous, [plan.id]: e.target.value }))} />
-                </details>
+            {plan.isPromo ? data.starsEnabled && <button className={styles.primary} disabled={busy} onClick={() => void buyPlan(plan)}>Получить доступ<ArrowRight size={18} /></button>
+              : <>
+                {(data.starsEnabled && data.starsRateKopecks || methodsForPlan(plan.id).length > 0) &&
+                  <button className={styles.primary} onClick={() => { setError(''); setCheckoutPlanId(plan.id) }}>Выбрать оплату<ArrowRight size={18} /></button>}
+                {data.sitePaymentAvailable !== false && <button className={styles.sitePay} onClick={() => openBrowserCheckout(plan)}>Оплатить в браузере<ArrowUpRight size={18} /></button>}
               </>}
-              {starsInvoice?.planId === plan.id
-                ? <a className={styles.primary} href={starsInvoice.url} target="_blank" rel="noopener noreferrer">Открыть счёт Stars в Telegram<ArrowUpRight size={18} /></a>
-                : <button className={styles.primary} disabled={busy} onClick={() => void buyPlan(plan)}>{plan.isPromo ? 'Получить доступ' : 'Оплатить Stars'}<ArrowUpRight size={18} /></button>}
-            </div>}
             </article>)}
         </section>}
         {tab === 'billing' && <section><Heading title="Платежи" description="История оплат и автопродление — как в кабинете на сайте." />
@@ -660,24 +644,33 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
         {tab === 'support' && <section><Heading title="Поможем разобраться" description="Опишите, что произошло. История обращений общая с кабинетом." />
           {demo ? <DemoSupport /> : tickets && <SupportPanelDynamic mode="user" initialTickets={tickets} />}</section>}
         {busy && tab !== 'bonus' && <div role="status" className={styles.loading}><LoaderCircle className="animate-spin" size={18} />Загрузка…</div>}
-        {checkoutPlan && methodsForPlan(checkoutPlan.id).length > 0 && <div className={styles.sheetBackdrop} onClick={() => setCheckoutPlanId(null)}>
+        {checkoutPlan && ((data.starsEnabled && data.starsRateKopecks) || methodsForPlan(checkoutPlan.id).length > 0) && <div className={styles.sheetBackdrop} onClick={() => setCheckoutPlanId(null)}>
           <section className={styles.sheet} role="dialog" aria-modal="true" aria-label="Оплата подписки" onClick={event => event.stopPropagation()}>
             <button className={styles.sheetClose} aria-label="Закрыть оплату" onClick={() => setCheckoutPlanId(null)}><X size={18} /></button>
             <small className={styles.sheetEyebrow}>{brandName} · Заказ</small>
             <h2>{checkoutPlan.name}</h2>
             <p className={styles.sheetSub}>{checkoutPlan.unlimited ? 'Бессрочно' : duration.format(checkoutPlan.days)} · {checkoutPlan.unlimitedDevices ? 'безлимит устройств' : formatDeviceCount(checkoutLimit)}{checkoutPlan.trafficLimitGb == null ? ' · безлимит трафика' : ` · ${checkoutPlan.trafficLimitGb} ГБ`}</p>
             {checkoutPlan.deviceAddonEnabled && !checkoutPlan.unlimitedDevices && <label className={styles.sheetField}>Количество устройств
-              <select value={checkoutLimit} onChange={e => setSelectedLimits(previous => ({ ...previous, [checkoutPlan.id]: Number(e.target.value) }))}>
+              <select value={checkoutLimit} onChange={e => { setStarsInvoice(null); setSelectedLimits(previous => ({ ...previous, [checkoutPlan.id]: Number(e.target.value) })) }}>
                 {Array.from({ length: checkoutPlan.maxDevices - checkoutPlan.devices + 1 }, (_, index) => checkoutPlan.devices + index).map(limit =>
                   <option key={limit} value={limit}>{limit}</option>)}
               </select></label>}
             <input className={styles.linkInput} aria-label="Промокод" placeholder="Промокод, если есть" value={promoCodes[checkoutPlan.id] ?? ''}
-              onChange={e => setPromoCodes(previous => ({ ...previous, [checkoutPlan.id]: e.target.value }))} />
+              onChange={e => { setStarsInvoice(null); setPromoCodes(previous => ({ ...previous, [checkoutPlan.id]: e.target.value })) }} />
             <div className={styles.sheetLines}>
               <div className={styles.sheetLine}><span>{checkoutPlan.name} · {checkoutPlan.unlimited ? 'бессрочно' : duration.format(checkoutPlan.days)}</span><b>{rub.format(checkoutPlan.priceKopecks / 100)}</b></div>
               {checkoutExtraKopecks > 0 && <div className={styles.sheetLine}><span>Дополнительные устройства · {checkoutLimit - checkoutPlan.devices}</span><b>+{rub.format(checkoutExtraKopecks / 100)}</b></div>}
             </div>
             <div className={styles.sheetTotal}><span>Итого{promoCodes[checkoutPlan.id]?.trim() ? ' до скидки' : ''}</span><strong>{rub.format(checkoutTotalKopecks / 100)}</strong></div>
+            {error && <div className={styles.alert} role="alert">{error}</div>}
+            {data.starsEnabled && data.starsRateKopecks && <div className={styles.sheetStars}>
+              <div><span>Оплата в Telegram Stars{promoCodes[checkoutPlan.id]?.trim() ? ' · до скидки' : ''}</span>
+                <strong>{Math.ceil(checkoutTotalKopecks / data.starsRateKopecks)} ⭐</strong></div>
+              {starsInvoice?.planId === checkoutPlan.id
+                ? <a className={styles.primary} href={starsInvoice.url} target="_blank" rel="noopener noreferrer">Открыть счёт Stars<ArrowUpRight size={18} /></a>
+                : <button className={styles.primary} disabled={busy} onClick={() => void buyPlan(checkoutPlan)}>Оплатить Stars<ArrowUpRight size={18} /></button>}
+            </div>}
+            {methodsForPlan(checkoutPlan.id).length > 0 && <p className={styles.sheetMethodHeading}>Другие способы оплаты</p>}
             {methodsForPlan(checkoutPlan.id).map(method => {
               const { actions, hint } = getCheckoutActions({ provider: 'YOOKASSA', paymentMethodType: method,
                 unlimitedDuration: checkoutPlan.unlimited, autoRenewalActiveForPlan: checkoutRenewalActive, oneTimeOnly })
@@ -693,7 +686,7 @@ export function MiniApp({ demo = false, brandName = 'VPN Cabinet', bannerUrl }: 
                 {hint && <p className={styles.sheetSecure}>{hint}</p>}
               </div>
             })}
-            <p className={styles.sheetSecure}>ЮKassa покажет итоговую сумму с учётом скидок.</p>
+            {methodsForPlan(checkoutPlan.id).length > 0 && <p className={styles.sheetSecure}>ЮKassa покажет итоговую сумму с учётом скидок.</p>}
           </section>
         </div>}
         {addon && addonOption && addonSheetOpen && addonMethods.length > 0 && <div className={styles.sheetBackdrop} onClick={() => setAddonSheetOpen(false)}>
