@@ -94,9 +94,10 @@ describe('admin global search route', () => {
       take: 6,
       where: {
         OR: [
-          { id: { equals: '@ivan' } },
+          { id: { contains: '@ivan', mode: 'insensitive' } },
           { user: { email: { contains: '@ivan', mode: 'insensitive' } } },
           { user: { name: { contains: '@ivan', mode: 'insensitive' } } },
+          { user: { telegramUsername: { contains: 'ivan', mode: 'insensitive' } } },
           { plan: { name: { contains: '@ivan', mode: 'insensitive' } } },
           { yookassaId: { contains: '@ivan', mode: 'insensitive' } },
           { externalPaymentId: { contains: '@ivan', mode: 'insensitive' } },

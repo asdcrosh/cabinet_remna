@@ -720,6 +720,33 @@ async function notifyPlainPaymentCanceled(payment: CanceledPayment, reason: stri
   })
 }
 
+export async function notifyAdminCanceledPayment(paymentId: string, reason?: string | null) {
+  const { recordPaymentEvent } = await import('./payment-events')
+  const payment = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    include: {
+      user: { select: { id: true, name: true } },
+      plan: { select: { name: true } },
+    },
+  })
+  if (!payment) return
+
+  const trimmedReason = reason?.trim()
+  const message = trimmedReason
+    ? `Заказ отменён администратором: ${trimmedReason}.`
+    : 'Заказ отменён администратором.'
+
+  await notifyPlainPaymentCanceled(payment, message)
+  await recordPaymentEvent({
+    paymentId: payment.id,
+    stage: 'NOTIFICATION',
+    status: 'INFO',
+    source: 'admin-payment-cancel',
+    message: 'Пользователю отправлено уведомление об отмене заказа',
+    dedupeKey: 'notification-admin-payment-canceled',
+  })
+}
+
 export async function notifyPaymentStuck(paymentId: string, reason = 'Платёж требует проверки.') {
   const { recordPaymentEvent } = await import('./payment-events')
   const payment = await prisma.payment.findUnique({

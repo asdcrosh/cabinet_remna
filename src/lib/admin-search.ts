@@ -17,10 +17,20 @@ export function buildAdminPaymentSearchFilters(rawQuery: string): Prisma.Payment
   const query = rawQuery.trim()
   if (!query) return []
 
+  const telegramHandle = query.replace(/^@+/, '')
+  const telegramIdFilter = /^\d{5,20}$/.test(telegramHandle)
+    ? [{ user: { telegramId: BigInt(telegramHandle) } }]
+    : []
+  const telegramUsernameFilter = telegramHandle
+    ? [{ user: { telegramUsername: { contains: telegramHandle, mode: 'insensitive' as const } } }]
+    : []
+
   return [
-    { id: { equals: query } },
+    { id: { contains: query, mode: 'insensitive' } },
     { user: { email: { contains: query, mode: 'insensitive' } } },
     { user: { name: { contains: query, mode: 'insensitive' } } },
+    ...telegramUsernameFilter,
+    ...telegramIdFilter,
     { plan: { name: { contains: query, mode: 'insensitive' } } },
     { yookassaId: { contains: query, mode: 'insensitive' } },
     { externalPaymentId: { contains: query, mode: 'insensitive' } },

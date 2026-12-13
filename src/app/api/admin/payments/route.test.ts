@@ -43,4 +43,53 @@ describe('GET /api/admin/payments', () => {
     await expect(GET(new Request('http://localhost/api/admin/payments'))).rejects.toThrow('Forbidden')
     expect(mocks.findMany).not.toHaveBeenCalled()
   })
+
+  it('exports CSV respecting TELEGRAM_STARS, purchaseType, and channel filters', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'pay-csv-1',
+        createdAt: new Date('2026-12-10T10:00:00Z'),
+        paidAt: new Date('2026-12-10T10:01:00Z'),
+        amountKopecks: 29900,
+        originalAmountKopecks: 29900,
+        discountKopecks: 0,
+        promoCodeSnapshot: { code: 'WINTER' },
+        starsAmount: 150,
+        purchaseType: 'SUBSCRIPTION',
+        origin: 'MANUAL',
+        purchaseChannel: 'MINIAPP',
+        status: 'SUCCEEDED',
+        provider: 'TELEGRAM_STARS',
+        providerStatus: 'paid',
+        externalPaymentId: 'tg-1',
+        yookassaId: null,
+        subscriptionProvisionedAt: new Date('2026-12-10T10:01:05Z'),
+        remnashopSyncedAt: null,
+        user: {
+          email: 'tg_42@pending.invalid',
+          name: 'Иван',
+          telegramUsername: 'ivan_tg',
+          telegramId: 42n,
+        },
+        plan: { name: 'Месяц' },
+      },
+    ])
+
+    const res = await GET(
+      new Request('http://localhost/api/admin/payments?format=csv&provider=TELEGRAM_STARS&purchaseType=SUBSCRIPTION&channel=MINIAPP')
+    )
+    expect(res.status).toBe(200)
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        provider: 'TELEGRAM_STARS',
+        purchaseType: 'SUBSCRIPTION',
+        purchaseChannel: 'MINIAPP',
+      }),
+    }))
+    const csv = await res.text()
+    expect(csv).toContain('userTelegram')
+    expect(csv).toContain('@ivan_tg')
+    expect(csv).toContain('WINTER')
+    expect(csv).toContain('Mini App')
+  })
 })
