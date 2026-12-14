@@ -397,11 +397,12 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     : visibleExpireAt
       ? `до ${formatDate(visibleExpireAt)}`
       : null
-  const title = isPaid ? (isRenewal ? 'Подписка продлена' : 'Подписка оплачена') : payment.providerStatus === 'CHANNEL_REWARD' ? 'Бонусные дни начислены' : 'Пробный тариф активирован'
+  const bonusDays = payment.providerStatus === 'CHANNEL_REWARD' || payment.providerStatus === 'ADMIN_BONUS'
+  const title = isPaid ? (isRenewal ? 'Подписка продлена' : 'Подписка оплачена') : bonusDays ? 'Бонусные дни начислены' : 'Пробный тариф активирован'
   const body = [
     isPaid
       ? `${isRenewal ? 'Продление' : 'Оплата'} ${amount} за ${planName} прошло успешно.`
-      : `Тариф ${planName} активирован.`,
+      : bonusDays ? `Срок действия тарифа «${planName}» продлён.` : `Тариф ${planName} активирован.`,
     expireText ? `Подписка действует ${expireText}.` : 'Подписка уже доступна в кабинете.',
   ].join(' ')
   const inviteLine = isPaid ? await getPaymentInviteLine() : null
@@ -416,6 +417,7 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     deviceLimit,
     expireAt: visibleExpireAt,
     paidAt: payment.paidAt ?? payment.subscriptionProvisionedAt ?? payment.updatedAt,
+    bonusDays,
     isPaid,
     isRenewal,
   })
@@ -1609,6 +1611,7 @@ function buildPaymentSuccessTelegramText(input: {
   expireAt: Date | null
   paidAt: Date
   isPaid: boolean
+  bonusDays?: boolean
   isRenewal: boolean
 }) {
   const greeting = input.userName?.trim()
@@ -1618,7 +1621,7 @@ function buildPaymentSuccessTelegramText(input: {
     ? input.isRenewal
       ? 'Продление подписки успешно применено.'
       : 'Оплата прошла успешно, подписка активна.'
-    : 'Пробный тариф активирован, подписка уже доступна.'
+    : input.bonusDays ? 'Срок подписки увеличен.' : 'Пробный тариф активирован, подписка уже доступна.'
   const rawDetails: Array<[string, string | null]> = [
     ['Тариф', input.planName],
     ['Срок', input.durationDays ? formatDurationDays(input.durationDays) : null],

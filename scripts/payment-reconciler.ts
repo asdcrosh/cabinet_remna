@@ -19,6 +19,7 @@ import { recordPaymentWorkerHeartbeat } from '../src/lib/worker-health'
 import { logError, logInfo } from '../src/lib/logger'
 import { reconcileSubscriptionHealthBatch } from '../src/lib/subscription-health'
 import { processAdminTelegramDeliveries } from '../src/lib/admin-telegram-notifications'
+import { enqueueAdminDailyReport } from '../src/lib/admin-daily-report'
 import { processDueAutoRenewals } from '../src/lib/auto-renewal'
 import { resumeDuePausedSubscriptions } from '../src/lib/subscription-retention'
 import {
@@ -178,6 +179,7 @@ async function runOnce() {
 
   await runTask('remnashop_sync.retry_batch_failed', retryRemnashopSyncEvents)
   await runTask('remnashop_reverse_sync.batch_failed', retryRemnashopReverseSync)
+  await runTask('admin_telegram.daily_report_failed', enqueueAdminDailyReport)
   await runTask('admin_telegram.batch_failed', deliverAdminTelegramNotifications)
   await runTask('subscription_expiry.batch_failed', () => reconcileSubscriptionExpiryNotifications({
     batchSize: notificationBatchSize,

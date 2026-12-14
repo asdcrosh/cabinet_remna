@@ -56,6 +56,7 @@ export interface EnsureSubscriptionInput {
  * Локальную запись Subscription создаёт/обновляет по результату.
  */
 export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput) {
+  let bonus: { paymentId: string; subscriptionId: string; base: string; days: number } | undefined
   if (input.paymentId) {
     const payment = await prisma.payment.findUnique({
       where: { id: input.paymentId },
@@ -63,6 +64,15 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
     })
     if (payment?.subscriptionProvisionedAt && payment.subscription) {
       return { subscription: payment.subscription, remnawaveUser: null, isNew: false, idempotent: true }
+    }
+    if (payment?.provider === 'LOCAL' && payment.providerStatus === 'ADMIN_BONUS') {
+      const snap = payment.planSnapshot
+      if (payment.status !== 'SUCCEEDED' || payment.userId !== input.userId || !payment.subscriptionId
+        || !snap || typeof snap !== 'object' || Array.isArray(snap) || typeof snap.bonusBase !== 'string'
+        || typeof snap.durationDays !== 'number' || ![1, 3, 7].includes(snap.durationDays)) {
+        throw new Error('Invalid admin bonus')
+      }
+      bonus = { paymentId: payment.id, subscriptionId: payment.subscriptionId, base: snap.bonusBase, days: snap.durationDays }
     }
   }
 
@@ -86,6 +96,29 @@ export async function ensureRemnawaveSubscription(input: EnsureSubscriptionInput
 
   const now = new Date()
   const latestSubscription = getLatestActiveSubscription(user.subscriptions)
+  if (bonus) {
+    // Повтор после сбоя отправляет ту же дату, без повторного начисления и смены лимитов.
+    const expireAt = new Date(Date.parse(bonus.base) + bonus.days * 86_400_000)
+    if (!latestSubscription || latestSubscription.id !== bonus.subscriptionId || !hasRemnawaveUserReference(user)
+      || latestSubscription.planId !== input.plan.id || latestSubscription.status !== 'ACTIVE'
+      || latestSubscription.expireAt <= now || latestSubscription.plan?.unlimitedDuration
+      || ![bonus.base, expireAt.toISOString()].includes(latestSubscription.expireAt.toISOString())) {
+      throw new Error('Subscription changed before admin bonus')
+    }
+    const { response } = await remnawave.updateUser(remnawaveUserReference(user), {
+      expireAt: expireAt.toISOString(), expectedExpireAt: bonus.base,
+    })
+    const subscription = await prisma.$transaction(async tx => {
+      const row = await tx.subscription.update({
+        where: { id: latestSubscription.id, expireAt: latestSubscription.expireAt, status: 'ACTIVE', planId: input.plan.id },
+        data: { expireAt: new Date(response.expireAt) },
+      })
+      await tx.payment.update({ where: { id: bonus.paymentId, subscriptionProvisionedAt: null, status: 'SUCCEEDED' },
+        data: { subscriptionProvisionedAt: new Date(), provisioningError: null } })
+      return row
+    })
+    return { subscription, remnawaveUser: response, isNew: false, idempotent: false }
+  }
   const preservesDeviceLimit = input.periodMode === 'EXTEND'
     && latestSubscription?.planId === input.plan.id
     && latestSubscription.expireAt > now

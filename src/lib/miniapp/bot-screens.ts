@@ -1,4 +1,5 @@
 import { getBrandName } from '@/lib/branding'
+import { paidDuring, reportStart } from '@/lib/admin-daily-report'
 import { isAdminRole, isStaffRole } from '@/lib/auth/roles'
 import { prisma } from '@/lib/prisma'
 import { logError } from '@/lib/logger'
@@ -107,11 +108,11 @@ export async function getBotScreenInput(telegramId: number, screen: BotScreen, n
       input.prefs = { telegram: prefs?.telegramEnabled ?? true, email: prefs?.emailEnabled ?? true, broadcasts: prefs?.broadcastsEnabled ?? true }
     }
     if (screen === 'admin' && input.adminAccess) {
-      const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0)
+      const todayStart = reportStart(new Date())
       const [users, activeSubscriptions, paymentsToday, openTickets] = await Promise.all([
         prisma.user.count(),
         prisma.subscription.count({ where: { status: 'ACTIVE', expireAt: { gt: new Date() } } }),
-        prisma.payment.count({ where: { status: 'SUCCEEDED', paidAt: { gte: todayStart } } }),
+        prisma.payment.count({ where: paidDuring(todayStart) }),
         prisma.supportTicket.count({ where: { status: { in: ['OPEN', 'WAITING_ADMIN'] } } }),
       ])
       input.adminStats = { users, activeSubscriptions, paymentsToday, openTickets }
@@ -321,7 +322,7 @@ export async function getBotAdminThreadScreen(telegramId: number, ticketId: stri
   const ticket = await prisma.supportTicket.findUnique({
     where: { id: ticketId },
     select: {
-      id: true, subject: true, status: true, satisfactionRating: true,
+      id: true, userId: true, subject: true, status: true, satisfactionRating: true,
       user: { select: { name: true, telegramUsername: true, email: true } },
       assignee: { select: { name: true, telegramUsername: true, email: true } },
       messages: { orderBy: { createdAt: 'desc' }, take: 6,
@@ -347,6 +348,7 @@ export async function getBotAdminThreadScreen(telegramId: number, ticketId: stri
     status: adminTicketStatusLabel(ticket.status),
     userLabel: adminUserLabel(ticket.user),
     assigneeLabel: ticket.assignee ? adminUserLabel(ticket.assignee) : null,
+    clientId: isAdminRole(account.role) ? ticket.userId : undefined,
     rating: ticket.satisfactionRating == null ? null : ticket.satisfactionRating >= 5 ? 'up' : 'down',
     messages,
   }, { viewer: 'admin' })

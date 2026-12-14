@@ -245,6 +245,12 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
         buildChannelGateScreen(callbackGate.channelUrl), miniAppUrl())
       return
     }
+    if (action.startsWith('ops:')) {
+      const { adminScreen } = await import('./admin-ops')
+      const html = await adminScreen(callback.from.id, action.slice(4))
+      await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
+      return
+    }
     if (action.startsWith('buyp:')) {
       // Оплата Stars с промокодом: payp:<planId>:<code>
       const rest = action.slice(5)
@@ -980,7 +986,11 @@ async function handleBotDialogMessage(chatId: number, userId: string, state: str
   let consumeMessage = false
   // Для рассылки годится только фото (sendPhoto), документы остаются поддержке.
   const imageFileId = media?.kind === 'photo' ? media.fileId : null
-  if (state.startsWith('broadcast:text:') || state.startsWith('broadcast:preview:')) {
+  if (state === 'admin:search' || state.startsWith('admin:confirm:')) {
+    const { adminScreen } = await import('./admin-ops')
+    html = await adminScreen(chatId, state === 'admin:search' ? 'find' : 'cancel', text)
+    consumeMessage = true
+  } else if (state.startsWith('broadcast:text:') || state.startsWith('broadcast:preview:')) {
     const prefix = state.startsWith('broadcast:text:') ? 'broadcast:text:' : 'broadcast:preview:'
     const theme = findBroadcastTheme(state.slice(prefix.length))
     const previousDraft = parseBroadcastDraft(payload)

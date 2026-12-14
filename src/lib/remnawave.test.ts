@@ -42,6 +42,24 @@ describe('Remnawave v2/v3 user identifiers', () => {
     delete process.env.REMNAWAVE_TOKEN
   })
 
+  it('guards a bonus against stale expiry and skips an already applied update', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ response: v3User }))
+      .mockResolvedValueOnce(jsonResponse({ response: v3User }))
+      .mockResolvedValueOnce(jsonResponse({ response: v3User }))
+      .mockResolvedValueOnce(jsonResponse({ response: v3User }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { remnawave } = await import('./remnawave')
+    const ref = { username: v3User.username }
+    const expectedExpireAt = '2026-08-01T00:00:00Z'
+    const expireAt = '2026-09-04T00:00:00Z'
+    await expect(remnawave.updateUser(ref, { expireAt, expectedExpireAt })).rejects.toThrow('Remote expiry changed')
+    await remnawave.updateUser(ref, { expireAt: v3User.expireAt, expectedExpireAt })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await remnawave.updateUser(ref, { expireAt, expectedExpireAt: v3User.expireAt })
+    expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body)).toEqual({ id: 42, expireAt })
+  })
+
   it('uses numeric id for a v3 update resolved by unchanged username lookup', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ response: v3User }))

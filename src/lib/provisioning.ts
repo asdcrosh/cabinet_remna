@@ -50,6 +50,7 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
   const isSubscriptionPurchase = !isWhitelistAddon && !isDeviceLimitAddon
   // Ручная оплата из админки: без реферальных наград и попыток, клиенту сообщает только сам админ.
   const isAdminPayment = payment.purchaseChannel === 'ADMIN'
+  const notifyCustomer = !isAdminPayment || payment.providerStatus === 'ADMIN_BONUS'
 
   const purchaseSnapshot = readPlanPurchaseSnapshot(payment.planSnapshot)
   const bundledWhitelistAddon = readBundledWhitelistAddonSnapshot(payment.addonSnapshot)
@@ -112,7 +113,7 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
     } else if (isDeviceLimitAddon) {
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     }
-    if (!isAdminPayment) await notifyPaymentSuccessBestEffort(input.paymentId)
+    if (notifyCustomer) await notifyPaymentSuccessBestEffort(input.paymentId)
     await recordPaymentEvent({
       paymentId: input.paymentId,
       stage: 'PROVISIONING',
@@ -191,7 +192,7 @@ async function provisionPaymentSubscriptionLocked(input: ProvisionPaymentSubscri
     } else if (isDeviceLimitAddon) {
       await refreshAutoRenewalScheduleBestEffort(input.userId, input.paymentId)
     }
-    if (!isAdminPayment) await notifyPaymentSuccessBestEffort(input.paymentId)
+    if (notifyCustomer) await notifyPaymentSuccessBestEffort(input.paymentId)
     await recordPaymentEvent({
       paymentId: input.paymentId,
       stage: 'PROVISIONING',

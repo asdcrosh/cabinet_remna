@@ -74,6 +74,28 @@ const remnawaveUser = {
 }
 
 describe('ensureRemnawaveSubscription', () => {
+  it('extends only the expiry for an admin bonus and refuses a changed subscription', async () => {
+    const base = '2026-02-11T00:00:00.000Z'
+    const sub = { id: 's1', planId: plan.id, plan, status: 'ACTIVE', expireAt: new Date(base) }
+    const user = { remnawaveUuid: 'rw-1', subscriptions: [sub] }
+    const input = { userId: 'u1', paymentId: 'p1', email: 'u@test.local', plan }
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      id: 'p1', userId: 'u1', subscriptionId: sub.id, status: 'SUCCEEDED',
+      provider: 'LOCAL', providerStatus: 'ADMIN_BONUS', planSnapshot: { bonusBase: base, durationDays: 3 },
+    })
+    mocks.prisma.user.findUnique.mockResolvedValue(user)
+    mocks.remnawave.updateUser.mockResolvedValue({ response: remnawaveUser })
+    mocks.prisma.subscription.update.mockResolvedValue(sub)
+    await ensureRemnawaveSubscription(input)
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledWith(expect.anything(), { expireAt: remnawaveUser.expireAt, expectedExpireAt: base })
+    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: sub.id }), data: { expireAt: new Date(remnawaveUser.expireAt) },
+    })
+    sub.planId = 'different'
+    await expect(ensureRemnawaveSubscription(input)).rejects.toThrow('Subscription changed')
+    expect(mocks.remnawave.updateUser).toHaveBeenCalledTimes(1)
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.useFakeTimers()

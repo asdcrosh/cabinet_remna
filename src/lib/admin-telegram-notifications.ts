@@ -218,6 +218,10 @@ export function buildAdminSupportTelegramText(input: {
   ].join('\n')
 }
 
+export function adminTelegramConfigured() {
+  return Boolean(adminTelegramRecipient())
+}
+
 function adminTelegramRecipient() {
   if (isFalse(process.env.ADMIN_TELEGRAM_NOTIFICATIONS_ENABLED)) return null
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim()

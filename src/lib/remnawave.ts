@@ -810,9 +810,17 @@ export const remnawave = {
 
   async updateUser(
     reference: RemnawaveUserReference,
-    { externalSquadUuidIfMissing, ...input }: UpdateUserRequest & { externalSquadUuidIfMissing?: string }
+    { externalSquadUuidIfMissing, expectedExpireAt, ...input }: UpdateUserRequest & {
+      externalSquadUuidIfMissing?: string
+      expectedExpireAt?: string
+    }
   ) {
     const user = await resolveUser(reference)
+    if (expectedExpireAt) {
+      if (user.status !== 'ACTIVE') throw new Error('Remote subscription is not active')
+      if (input.expireAt && Date.parse(user.expireAt) === Date.parse(input.expireAt)) return { response: user }
+      if (Date.parse(user.expireAt) !== Date.parse(expectedExpireAt)) throw new Error('Remote expiry changed')
+    }
     const identifier = resolvedIdentifier(user)
     return request<{ response: UserResponse }>('PATCH', '/api/users', {
       ...identifier.body,

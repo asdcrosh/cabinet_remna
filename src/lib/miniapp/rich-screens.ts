@@ -9,6 +9,8 @@ import { calculateRenewalPricing } from '@/lib/renewal-pricing'
 import { buildRabbitHoleLink } from '@/lib/rabbit-hole'
 import { VPN_APP_INSTALL_URLS } from '@/lib/vpn-app-links'
 
+export { cb, row, table }
+
 export type BotScreen = 'home' | 'more' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
 export type BotConnectPlatform = 'ios' | 'android' | 'windows' | 'macos'
 export const botScreens: BotScreen[] = ['home', 'more', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
@@ -301,8 +303,10 @@ export function buildRichScreen(input: RichScreenInput) {
           ['🛟 Открытые тикеты', String(input.adminStats.openTickets)],
         ]))
         if (input.adminAccess) {
-          parts.push(row(cb('🛟 Обращения пользователей', 'admt', 'success'), cb('📢 Рассылка', 'bc:new', 'success')))
-          parts.push('<p>Пользователи, платежи и тарифы — в панели управления.</p>', row(app('🛠 Открыть панель управления', 'admin')))
+          parts.push(row(cb('🔎 Найти клиента', 'ops:search', 'success')),
+            row(cb('🛟 Обращения', 'admt'), cb('💳 Проблемы с оплатой', 'ops:issues')),
+            row(cb('📊 Отчёт', 'ops:report'), cb('📡 Серверы', 'ops:watch')),
+            row(cb('📢 Рассылка', 'bc:new'), app('🛠 Панель', 'admin')))
         } else {
           parts.push(row(cb('🛟 Обращения пользователей', 'admt', 'success')))
         }
@@ -449,7 +453,7 @@ export function buildSupportPromptScreen(input: RichScreenInput, prompt: { title
 
 // Диалог с поддержкой внутри бота: последние сообщения и действия с тикетом.
 // viewer 'admin' меняет подписи сторон и набор кнопок на административные.
-export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: string; subject: string; status: string; userLabel?: string; assigneeLabel?: string | null; rating?: 'up' | 'down' | null; messages: BotThreadMessage[] }, opts?: { viewer?: 'user' | 'admin' }) {
+export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: string; subject: string; status: string; clientId?: string; userLabel?: string; assigneeLabel?: string | null; rating?: 'up' | 'down' | null; messages: BotThreadMessage[] }, opts?: { viewer?: 'user' | 'admin' }) {
   const viewer = opts?.viewer ?? 'user'
   const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>🛟 Обращение</b></p>',
     `<p><b>${escape(thread.subject)}</b></p>`,
@@ -459,6 +463,7 @@ export function buildSupportThreadScreen(input: RichScreenInput, thread: { id: s
       ['Статус', thread.status],
       ...(thread.rating ? [[viewer === 'admin' ? 'Оценка пользователя' : 'Ваша оценка', thread.rating === 'up' ? '👍' : '👎']] : []),
     ])]
+  if (viewer === 'admin' && input.adminAccess && thread.clientId) parts.push(row(cb('Карточка клиента', `ops:user:${thread.clientId}`)))
   if (input.notice) parts.push(`<blockquote>💬 ${escape(input.notice)}</blockquote>`)
   if (!thread.messages.length) parts.push('<p>Сообщений пока нет.</p>')
   if (thread.messages.length) {

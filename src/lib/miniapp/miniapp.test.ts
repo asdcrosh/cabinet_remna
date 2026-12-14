@@ -329,11 +329,13 @@ describe('Telegram Mini App boundaries', () => {
       admin: true, adminAccess: false, adminStats: { users: 120, activeSubscriptions: 87, paymentsToday: 5, openTickets: 2 } })
     expect(html).toContain('avp:admt')
     expect(html).not.toContain('avp:bc:new')
+    expect(html).not.toContain('avp:ops:')
     expect(html).not.toContain('Активные подписки')
     expect(html).not.toContain('tab=admin')
     const adminHtml = buildRichScreen({ screen: 'admin', overview: miniAppDemo, appUrl: 'https://cabinet.example.test/miniapp',
       admin: true, adminAccess: true })
     expect(adminHtml).toContain('avp:bc:new')
+    for (const action of ['search', 'issues', 'report', 'watch']) expect(adminHtml).toContain(`avp:ops:${action}`)
     expect(adminHtml).toContain('tab=admin')
   })
   it('runs in-chat actions: device removal, wheel spin and mark-all-read', () => {
