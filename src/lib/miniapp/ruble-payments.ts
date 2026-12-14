@@ -11,6 +11,12 @@ export function telegramRubleMethods(channel: keyof typeof methodFlags): Telegra
     .filter(method => process.env[methodFlags[channel][method]] === 'true')
 }
 
+export function botPaymentReturnUrl() {
+  const username = (process.env.TELEGRAM_MINIAPP_BOT_USERNAME || process.env.TELEGRAM_BOT_USERNAME || '')
+    .trim().replace(/^@/, '')
+  return /^[A-Za-z0-9_]{5,32}$/.test(username) ? `https://t.me/${username}?start=subscription` : null
+}
+
 function signBotCheckout(userId: string, planId: string, expiresAt: number) {
   const secret = process.env.TELEGRAM_MINIAPP_WEBHOOK_SECRET
   if (!secret || secret.length < 32) return null

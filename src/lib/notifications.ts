@@ -25,6 +25,7 @@ import { readDeviceLimitAddonSnapshot } from './device-limit-addon'
 import { sendPushToUser } from './push'
 import { sendSupportReplyBotMessage } from './miniapp/support-notify'
 import { sendBroadcastBotMessage } from './miniapp/broadcast-notify'
+import { botPaymentReturnUrl } from './miniapp/ruble-payments'
 import { isTelegramUnreachableStatus, markTelegramBlocked } from './telegram-blocked'
 import {
   ABANDON_REASON_CODES,
@@ -418,6 +419,7 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     isPaid,
     isRenewal,
   })
+  const botReturnUrl = payment.purchaseChannel === 'BOT' ? botPaymentReturnUrl() : null
 
   if (!welcomeTrial) await notifyUser({
     userId: payment.user.id,
@@ -428,13 +430,13 @@ export async function notifyPaymentSucceeded(paymentId: string) {
     actionHref: SUBSCRIPTION_PATH,
     actionLabel: 'Открыть подписку',
     telegramText,
-    telegramActionUrl: `${appUrl}${SUBSCRIPTION_PATH}`,
-    telegramActionLabel: 'Открыть подписку',
-    telegramActionOpenInTelegram: true,
-    ...(inviteLine ? {
+    telegramActionUrl: botReturnUrl ?? `${appUrl}${SUBSCRIPTION_PATH}`,
+    telegramActionLabel: botReturnUrl ? 'Вернуться в бот' : 'Открыть подписку',
+    telegramActionOpenInTelegram: !botReturnUrl,
+    ...(inviteLine || botReturnUrl ? {
       telegramBotButtons: [
         { label: '🔑 Открыть подписку', data: 'avp:subscription' },
-        { label: '🤝 Пригласить друга', data: 'avp:referrals' },
+        ...(inviteLine ? [{ label: '🤝 Пригласить друга', data: 'avp:referrals' }] : []),
       ],
     } : {}),
     emailSubject: `${title} в ${getBrandName()}`,

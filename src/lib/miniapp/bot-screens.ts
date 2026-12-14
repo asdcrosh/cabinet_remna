@@ -13,7 +13,7 @@ import { ensureUserReferralCode } from '@/lib/referrals'
 import { getReferralInvite } from '@/lib/referral-invite'
 import { syncLocalDevicesFromRemnawave } from '@/lib/remnawave-device-sync'
 import { hasRemnawaveUserReference, remnawave, remnawaveUserReference } from '@/lib/remnawave'
-import { createBotCheckoutGrant, telegramRubleMethods } from './ruble-payments'
+import { botPaymentReturnUrl, createBotCheckoutGrant, telegramRubleMethods } from './ruble-payments'
 import { isYookassaConfigured } from '@/lib/yookassa'
 import { getFeatureFlags } from '@/lib/feature-flags'
 import { calculatePlanPurchase, DeviceLimitSelectionError } from '@/lib/plan-purchase'
@@ -209,7 +209,9 @@ export async function getBotPaymentScreen(telegramId: number, planId: string, pr
   ])
   const grant = account && yookassaAvailable ? createBotCheckoutGrant(account.id, planId) : null
   return buildRichPaymentScreen(input, planId, grant, promo, quoteBotPayment(input.overview, planId, promo, account, devices),
-    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'), personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices, retry)
+    { cardAvailable: telegramRubleMethods('bot').includes('bank_card'),
+      sbpAvailable: Boolean(account && yookassaAvailable && botPaymentReturnUrl() && telegramRubleMethods('bot').includes('sbp')),
+      personalDiscountPercent: account?.personalDiscountPercent ?? 0 }, devices, retry)
 }
 
 // Экран докупки устройства: экран устройств плюс свежий грант на оплату в мини-приложении.

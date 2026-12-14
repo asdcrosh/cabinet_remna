@@ -6,12 +6,14 @@ import { miniAppUrl } from './config'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getBotAbandonReplyScreen, getBotAdminThreadScreen, getBotAdminTicketsScreen, getBotBroadcastThemesScreen, getBotDeviceAddonScreen, getBotPaymentScreen, getBotPlansPromoScreen, getBotRetryScreen, getBotScreen, getBotScreenInput, getBotSupportThreadScreen, validateBotPromoCode } from './bot-screens'
-import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
+import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildSbpInvoiceScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
 import { broadcastThemeView, createBotBroadcast, extractBroadcastButton, findBroadcastTheme, parseBroadcastDraft, serializeBroadcastDraft, validateBroadcastText, type BroadcastDraft } from './broadcast-bot'
 import { channelGate, claimChannelReward } from './channel-referrals'
 import { unbindUserDevice } from '@/lib/device-unbind'
 import { BonusBoxError, openBonusBox } from '@/lib/bonus-box'
 import { starsEnabled } from './stars'
+import { botPaymentReturnUrl, telegramRubleMethods } from './ruble-payments'
+import { isYookassaConfigured } from '@/lib/yookassa'
 import { buildPlanCatalog } from '@/lib/plan-catalog'
 import { createPaymentForUser } from '@/lib/payment-checkout'
 import { withDistributedLock } from '@/lib/distributed-lock'
@@ -259,6 +261,22 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
     }
     if (action.startsWith('buy:')) {
       await sendStarsInvoiceFromBot(callback.from.id, callback.id, action.slice(4))
+      return
+    }
+    if (action.startsWith('sbpp:') || action.startsWith('sbp:')) {
+      const promoAction = action.startsWith('sbpp:')
+      const rest = action.slice(promoAction ? 5 : 4)
+      const sep = promoAction ? rest.lastIndexOf(':') : -1
+      const planId = sep > 0 ? rest.slice(0, sep) : rest
+      const code = sep > 0 ? rest.slice(sep + 1) : ''
+      const promo = promoAction && code ? await validateBotPromoCode(callback.from.id, code) : null
+      if (promoAction && !promo) {
+        const html = await getBotScreen(callback.from.id, 'plans', 'Промокод недоступен — возможно, он уже использован или истёк')
+        await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
+        return
+      }
+      const html = await createSbpInvoiceFromBot(callback.from.id, callback.id, planId, promo?.code)
+      await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
       return
     }
     if (action.startsWith('payp:')) {
@@ -1092,6 +1110,41 @@ async function handleBotDialogMessage(chatId: number, userId: string, state: str
 function callbackUuid(salt: string, callbackId: string) {
   const hash = createHash('sha256').update(`${salt}:${callbackId}`).digest('hex')
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`
+}
+
+async function createSbpInvoiceFromBot(telegramId: number, callbackId: string, planId: string, promoCode?: string) {
+  const fail = (notice: string, screen: BotScreen = 'plans') => getBotScreen(telegramId, screen, notice)
+  const returnUrl = botPaymentReturnUrl()
+  if (!returnUrl || !telegramRubleMethods('bot').includes('sbp') || !(await isYookassaConfigured())) {
+    return fail('Оплата СБП сейчас недоступна.')
+  }
+  const account = await prisma.user.findUnique({ where: { telegramId: BigInt(telegramId) }, select: { id: true } })
+  if (!account) return fail('Войдите в кабинет через Telegram, затем выберите тариф.', 'home')
+  const catalog = await buildPlanCatalog({ userId: account.id })
+  const plan = catalog.plans.find(item => item.id === planId)
+  if (!plan) return fail('Тариф больше недоступен. Откройте актуальный список.')
+  const limited = await rateLimitKey(`bot-sbp:${createHash('sha256').update(String(telegramId)).digest('hex')}`, 10, 60_000)
+  if (!limited.ok) return fail('Слишком много попыток оплаты. Попробуйте позже.')
+  const request = new Request(miniAppUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    planId, purchaseType: 'SUBSCRIPTION', provider: 'YOOKASSA', deviceLimit: plan.initialDeviceLimit,
+    idempotencyKey: callbackUuid('bot-sbp', callbackId),
+    ...(promoCode ? { promoCode } : {}),
+  }) })
+  const locked = await withDistributedLock(`billing-operation:${account.id}`,
+    () => createPaymentForUser(request, account.id, { telegramBot: true, paymentMethodType: 'sbp', channel: 'BOT', returnUrl }),
+    { timeoutMs: 30_000 })
+  if (!locked.acquired) return fail('Другая операция оплаты ещё выполняется. Повторите позже.')
+  const result = await locked.value.json() as { confirmationUrl?: string; localPaymentId?: string; error?: string; redirectUrl?: string }
+  if (result.error) return fail(result.error)
+  if (result.redirectUrl) return getBotScreen(telegramId, 'subscription', '🎉 Оплата прошла — подписка обновлена!')
+  if (!result.confirmationUrl || !result.localPaymentId || !/^https:\/\//.test(result.confirmationUrl)) {
+    throw new Error('SBP checkout URL was not created')
+  }
+  const payment = await prisma.payment.findUnique({ where: { id: result.localPaymentId }, select: { amountKopecks: true } })
+  if (!payment) throw new Error('SBP payment was not saved')
+  return buildSbpInvoiceScreen({ planName: plan.name,
+    durationLabel: plan.unlimitedDuration ? 'Бессрочная' : `${plan.durationDays} дней`,
+    amountKopecks: payment.amountKopecks, confirmationUrl: result.confirmationUrl, promoCode })
 }
 
 async function sendStarsInvoiceFromBot(telegramId: number, callbackId: string, planId: string, promoCode?: string) {

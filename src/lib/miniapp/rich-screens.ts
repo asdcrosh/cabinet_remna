@@ -555,7 +555,7 @@ export function buildAutoRenewalOffConfirm(input: RichScreenInput) {
 
 export function buildRichPaymentScreen(input: RichScreenInput, planId: string, botCheckoutGrant: string | null,
   promo?: Pick<BotPromoCode, 'code' | 'discountPercent'> | null, quote?: BotPaymentQuote | null,
-  renewal?: { cardAvailable: boolean; personalDiscountPercent: number }, devices?: number | null, retry = false) {
+  renewal?: { cardAvailable: boolean; sbpAvailable?: boolean; personalDiscountPercent: number }, devices?: number | null, retry = false) {
   const plan = input.overview?.plans.find(item => item.id === planId && !item.isPromo)
   if (!plan) return `${brandHeader(input.bannerUrl, input.brandName)}<p><b>💳 Тариф недоступен</b></p><p>Откройте актуальный список тарифов.</p>${row(cb('💎 К тарифам', 'plans'))}`
   const checkoutUrl = new URL(input.appUrl)
@@ -580,6 +580,13 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
     parts.push(row(cb(`⭐ Оплатить ${quote.starsAmount.toLocaleString('ru-RU')} Stars`,
       promo ? `buyp:${plan.id}:${promo.code}` : `buy:${plan.id}`, 'success')))
   }
+  const sbpAction = promo ? `sbpp:${plan.id}:${promo.code}` : `sbp:${plan.id}`
+  const sbpSellsSameOrder = !retry || (devices == null || devices === plan.initialDevices)
+  const sbpAvailable = Boolean(renewal?.sbpAvailable && sbpSellsSameOrder && `avp:${sbpAction}`.length <= 64)
+  if (sbpAvailable) {
+    parts.push(row(cb(`🏦 СБП · ${formatPrice(quote?.amountKopecks ?? plan.priceKopecks)}`, sbpAction,
+      starsAvailable ? 'primary' : 'success')))
+  }
   if (botCheckoutGrant) checkoutUrl.searchParams.set('botCheckout', botCheckoutGrant)
   else checkoutUrl.searchParams.set('browserCheckout', '1')
   const autoRenewal = botCheckoutGrant && renewal?.cardAvailable
@@ -596,7 +603,9 @@ export function buildRichPaymentScreen(input: RichScreenInput, planId: string, b
       row(`<tg-button type="web_app" url="${escape(oneTimeUrl.toString())}">💳 Оплатить один раз</tg-button>`),
       `<p>${escape(autoRenewalTermsLine(formatPrice(nextPrice), plan.days))} <a href="${escape(new URL('/offer', input.appUrl).toString())}">Условия автоплатежа</a></p>`)
   } else {
-    parts.push(row(`<tg-button type="web_app" style="${starsAvailable ? 'primary' : 'success'}" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
+    if (!sbpAvailable || renewal?.cardAvailable) {
+      parts.push(row(`<tg-button type="web_app" style="${starsAvailable || sbpAvailable ? 'primary' : 'success'}" url="${escape(checkoutUrl.toString())}">${botCheckoutGrant ? '💳 Выбрать способ оплаты' : '🌐 Оплата на сайте'}</tg-button>`))
+    }
   }
   parts.push('<hr><p>Бот и кабинет используют один аккаунт: оплата из любого места продлит ту же подписку.</p>', row(cb('💎 К тарифам', 'plans')))
   return parts.join('')
@@ -650,6 +659,23 @@ export function buildChannelGateScreen(channelUrl: string, notice?: string) {
     row(cb('✅ Я подписался — проверить', 'chan:check', 'success')),
   )
   return parts.join('')
+}
+
+export function buildSbpInvoiceScreen(input: { planName: string; durationLabel: string;
+  amountKopecks: number; confirmationUrl: string; promoCode?: string | null }) {
+  return [
+    brandHeader(),
+    '<p><b>🏦 Счёт СБП готов</b></p>',
+    table([
+      ['💎 Тариф', input.planName],
+      ['📅 Срок', input.durationLabel],
+      ...(input.promoCode ? [['🏷 Промокод', input.promoCode]] : []),
+      ['💰 К оплате', formatPrice(input.amountKopecks)],
+    ]),
+    '<p>Откройте счёт, выберите банк и подтвердите платёж. После подтверждения подписка обновится автоматически.</p>',
+    row(urlBtn('🏦 Оплатить через СБП', input.confirmationUrl)),
+    row(cb('✅ Проверить подписку', 'subscription'), cb('💳 История платежей', 'billing')),
+  ].join('')
 }
 
 // Экран выставленного счёта Stars: живёт в едином окне, сам инвойс — под ним.

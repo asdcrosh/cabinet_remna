@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichPaymentScreen, buildRichScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen, toBotSpinResult } from './rich-screens'
+import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichPaymentScreen, buildRichScreen, buildSbpInvoiceScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen, toBotSpinResult } from './rich-screens'
 import { channelCampaign, isChannelMember, isChannelReference } from './channel-referrals'
 import { miniAppDemo } from './model'
 import { isMiniAppOwnedUpdate, isPaymentUpdate, isUnsupportedPaymentUpdate, isUnsupportedCallback, telegramUpdateSchema, validWebhookSecret } from './bot'
@@ -102,6 +102,25 @@ describe('Telegram Mini App boundaries', () => {
     const rublesOnly = buildRichPaymentScreen({ ...input, overview: { ...overview, starsEnabled: false } }, 'demo', null)
     expect(rublesOnly).toContain('400 ₽')
     expect(rublesOnly).not.toContain('avp:buy:demo')
+  })
+  it('offers direct SBP on the selected tariff and keeps the amount visible', () => {
+    const input = { screen: 'plans' as const, overview: miniAppDemo, appUrl: 'https://cabinet.example.test/miniapp' }
+    const html = buildRichPaymentScreen(input, 'demo', 'grant', null, { amountKopecks: 29_900, starsAmount: 100 },
+      { cardAvailable: false, sbpAvailable: true, personalDiscountPercent: 0 })
+    expect(html).toContain('avp:sbp:demo')
+    expect(html).toContain('🏦 СБП · 299 ₽')
+    expect(html).toContain('avp:buy:demo')
+    expect(html).not.toContain('Выбрать способ оплаты')
+    const promo = buildRichPaymentScreen(input, 'demo', 'grant', { code: 'SALE10', discountPercent: 10 },
+      { amountKopecks: 26_910, starsAmount: 90 },
+      { cardAvailable: false, sbpAvailable: true, personalDiscountPercent: 0 })
+    expect(promo).toContain('avp:sbpp:demo:SALE10')
+    expect(promo).toContain('🏦 СБП · 269,10 ₽')
+    const invoice = buildSbpInvoiceScreen({ planName: 'Демо', durationLabel: '30 дней',
+      amountKopecks: 26_910, confirmationUrl: 'https://yoomoney.ru/checkout/123', promoCode: 'SALE10' })
+    expect(invoice).toContain('url="https://yoomoney.ru/checkout/123"')
+    expect(invoice).toContain('269,10 ₽')
+    expect(invoice).toContain('avp:subscription')
   })
   it('offers two payment buttons with auto-renewal terms when a card is available', () => {
     const overview = { ...miniAppDemo, plans: [{ ...miniAppDemo.plans[0]!, priceKopecks: 40_000,

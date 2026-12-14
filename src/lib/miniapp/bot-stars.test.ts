@@ -5,20 +5,26 @@ const mocks = vi.hoisted(() => ({
   lock: vi.fn(), checkout: vi.fn(), paymentScreen: vi.fn(),
   settle: vi.fn(), refund: vi.fn(), getBotScreen: vi.fn(),
   findPayment: vi.fn(), updatePayment: vi.fn(),
+  yookassaConfigured: vi.fn(),
   findFirstUser: vi.fn(), updateManyUser: vi.fn(),
   retryScreen: vi.fn(), abandonReplyScreen: vi.fn(), deviceAddonScreen: vi.fn(),
+  validatePromo: vi.fn(),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall }))
 vi.mock('./config', () => ({ miniAppUrl: () => 'https://cabinet.example.test/miniapp' }))
 vi.mock('./stars', () => ({ starsEnabled: () => true }))
+vi.mock('./ruble-payments', () => ({ botPaymentReturnUrl: () => 'https://t.me/example_bot?start=subscription',
+  telegramRubleMethods: () => ['sbp'] }))
+vi.mock('@/lib/yookassa', () => ({ isYookassaConfigured: mocks.yookassaConfigured }))
 vi.mock('./stars-payments', () => ({ answerStarsPreCheckout: vi.fn(), isOurStarsPayload: vi.fn(),
   refundStarsPayment: mocks.refund, settleStarsPayment: mocks.settle }))
 vi.mock('./bot-screens', () => ({ getBotScreen: mocks.getBotScreen, getBotPaymentScreen: mocks.paymentScreen,
   getBotRetryScreen: mocks.retryScreen, getBotAbandonReplyScreen: mocks.abandonReplyScreen,
-  getBotDeviceAddonScreen: mocks.deviceAddonScreen }))
+  getBotDeviceAddonScreen: mocks.deviceAddonScreen, validateBotPromoCode: mocks.validatePromo }))
 vi.mock('./rich-screens', () => ({ botScreens: [],
-  buildStarsInvoiceScreen: vi.fn(() => '<h3>⭐ Счёт на оплату</h3>') }))
+  buildStarsInvoiceScreen: vi.fn(() => '<h3>⭐ Счёт на оплату</h3>'),
+  buildSbpInvoiceScreen: vi.fn(() => '<h3>🏦 Счёт СБП готов</h3>') }))
 vi.mock('./channel-referrals', () => ({ claimChannelReward: vi.fn(), channelGate: vi.fn(async () => null) }))
 vi.mock('@/lib/prisma', () => ({ prisma: {
   user: { findUnique: mocks.findUser, findFirst: mocks.findFirstUser, updateMany: mocks.updateManyUser },
@@ -46,6 +52,8 @@ describe('Telegram bot Stars checkout', () => {
     mocks.deviceAddonScreen.mockResolvedValue('<h3>Докупка устройства</h3>')
     mocks.findPayment.mockResolvedValue(null)
     mocks.updatePayment.mockResolvedValue({})
+    mocks.yookassaConfigured.mockResolvedValue(true)
+    mocks.validatePromo.mockResolvedValue(null)
     mocks.findFirstUser.mockResolvedValue(null)
     mocks.updateManyUser.mockResolvedValue({ count: 1 })
     mocks.settle.mockResolvedValue({ alreadySettled: false })
@@ -63,6 +71,37 @@ describe('Telegram bot Stars checkout', () => {
     expect(mocks.botCall).toHaveBeenCalledWith('sendInvoice', expect.objectContaining({
       chat_id: 123, currency: 'XTR', prices: [{ label: 'Стандарт 7 дн.', amount: 44 }],
     }))
+  })
+
+  it('creates a direct SBP checkout and shows its payment link in the chat', async () => {
+    mocks.checkout.mockResolvedValue(Response.json({ confirmationUrl: 'https://yoomoney.ru/checkout/123', localPaymentId: 'payment-1' }))
+    mocks.findPayment.mockResolvedValue({ amountKopecks: 29_900 })
+    await handleMiniAppUpdate({ update_id: 8, callback_query: { id: 'callback-sbp', from: { id: 123 },
+      data: 'avp:sbp:plan-1', message: { message_id: 8, chat: { id: 123, type: 'private' } } } })
+
+    const request = mocks.checkout.mock.calls[0]?.[0] as Request
+    expect(await request.json()).toMatchObject({ provider: 'YOOKASSA', planId: 'plan-1', deviceLimit: 1 })
+    expect(mocks.checkout.mock.calls[0]?.[2]).toEqual({ telegramBot: true, paymentMethodType: 'sbp',
+      channel: 'BOT', returnUrl: 'https://t.me/example_bot?start=subscription' })
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
+      chat_id: 123, rich_message: { html: '<h3>🏦 Счёт СБП готов</h3>' },
+    }))
+  })
+
+  it('rejects an expired SBP promo before creating a payment', async () => {
+    await handleMiniAppUpdate({ update_id: 9, callback_query: { id: 'callback-promo', from: { id: 123 },
+      data: 'avp:sbpp:plan-1:EXPIRED', message: { message_id: 9, chat: { id: 123, type: 'private' } } } })
+    expect(mocks.checkout).not.toHaveBeenCalled()
+  })
+
+  it('passes a valid SBP promo to the shared checkout', async () => {
+    mocks.validatePromo.mockResolvedValue({ code: 'SALE10', discountPercent: 10 })
+    mocks.checkout.mockResolvedValue(Response.json({ confirmationUrl: 'https://yoomoney.ru/checkout/123', localPaymentId: 'payment-2' }))
+    mocks.findPayment.mockResolvedValue({ amountKopecks: 26_910 })
+    await handleMiniAppUpdate({ update_id: 10, callback_query: { id: 'callback-promo-valid', from: { id: 123 },
+      data: 'avp:sbpp:plan-1:SALE10', message: { message_id: 10, chat: { id: 123, type: 'private' } } } })
+    const request = mocks.checkout.mock.calls[0]?.[0] as Request
+    expect(await request.json()).toMatchObject({ provider: 'YOOKASSA', promoCode: 'SALE10' })
   })
 
   it('sends the existing invoice link if Telegram cannot deliver an invoice message', async () => {

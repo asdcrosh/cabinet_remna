@@ -11,7 +11,8 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('./overview', () => ({ getMiniAppOverview: mocks.getOverview }))
 vi.mock('./config', () => ({ miniAppUrl: () => 'https://cabinet.example.test/miniapp', miniAppBannerUrl: () => undefined }))
 vi.mock('@/lib/yookassa', () => ({ isYookassaConfigured: async () => true }))
-vi.mock('./ruble-payments', () => ({ telegramRubleMethods: () => ['bank_card'], createBotCheckoutGrant: () => 'grant' }))
+vi.mock('./ruble-payments', () => ({ telegramRubleMethods: () => ['bank_card'], createBotCheckoutGrant: () => 'grant',
+  botPaymentReturnUrl: () => 'https://t.me/example_bot?start=subscription' }))
 vi.mock('@/lib/feature-flags', () => ({ getFeatureFlags: vi.fn() }))
 vi.mock('@/lib/referrals', () => ({ ensureUserReferralCode: vi.fn() }))
 vi.mock('@/lib/remnawave-device-sync', () => ({ syncLocalDevicesFromRemnawave: vi.fn() }))
