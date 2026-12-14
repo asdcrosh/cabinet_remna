@@ -113,10 +113,16 @@ jobs:
             artifact: 3
             project: desktop-firefox
             browser: firefox
-          - shard: 4/4
-            artifact: 4
+          - shard: 4a/4
+            artifact: 4a
             project: desktop-webkit
             browser: webkit
+            args: --shard=1/2
+          - shard: 4b/4
+            artifact: 4b
+            project: desktop-webkit
+            browser: webkit
+            args: --shard=2/2
     services:
       postgres:
         image: postgres:16-alpine
