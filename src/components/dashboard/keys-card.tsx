@@ -24,6 +24,7 @@ import { toast } from '@/components/ui/toaster'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { cn } from '@/lib/cn'
 import { buildRabbitHoleLink } from '@/lib/rabbit-hole'
+import { VPN_APP_INSTALL_URLS } from '@/lib/vpn-app-links'
 import { VpnConnectionCheck } from './vpn-connection-check'
 
 type Device = 'ios' | 'android' | 'macos' | 'windows' | 'desktop'
@@ -60,7 +61,7 @@ const appOptions: AppOption[] = [
     primaryDevices: ['android'],
     icon: ShieldCheck,
     deepLinks: (subscriptionUrl) => [`incy://import/${subscriptionUrl}`],
-    installUrl: 'https://play.google.com/store/apps/details?id=llc.itdev.incy',
+    installUrl: VPN_APP_INSTALL_URLS.incy,
     steps: [
       'Установите INCY из Google Play.',
       'Вернитесь в кабинет, нажмите «Уже установлено», затем «Добавить в INCY».',
@@ -76,7 +77,7 @@ const appOptions: AppOption[] = [
     icon: ShieldCheck,
     deepLinks: () => [],
     getOpenLinks: ({ subscriptionUrl, happLink }) => buildHappLinks(subscriptionUrl, happLink),
-    installUrl: 'https://happ.su',
+    installUrl: VPN_APP_INSTALL_URLS.happ,
     steps: [
       'Установите HAPP на устройство.',
       'На втором шаге нажмите «Добавить в HAPP». Если приложение не открылось, скопируйте ссылку.',
@@ -91,7 +92,7 @@ const appOptions: AppOption[] = [
     primaryDevices: ['ios', 'macos'],
     icon: Rabbit,
     deepLinks: (subscriptionUrl) => [buildRabbitHoleLink(subscriptionUrl)].filter(Boolean),
-    installUrl: 'https://apps.apple.com/app/rabbithole-vpn-client/id6683309629',
+    installUrl: VPN_APP_INSTALL_URLS.rabbitHole,
     steps: [
       'Установите Rabbit Hole из App Store.',
       'Вернитесь в кабинет и нажмите «Уже установлено», затем «Добавить в Rabbit Hole». Подтвердите добавление конфигурации.',

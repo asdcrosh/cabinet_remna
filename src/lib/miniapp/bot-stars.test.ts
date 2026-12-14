@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   findFirstUser: vi.fn(), updateManyUser: vi.fn(),
   retryScreen: vi.fn(), abandonReplyScreen: vi.fn(), deviceAddonScreen: vi.fn(),
   validatePromo: vi.fn(),
+  screenInput: vi.fn(), connectionGuide: vi.fn(), connectionCheck: vi.fn(), refreshConnection: vi.fn(),
 }))
 
 vi.mock('./bot-api', () => ({ miniAppBotCall: mocks.botCall }))
@@ -21,10 +22,13 @@ vi.mock('./stars-payments', () => ({ answerStarsPreCheckout: vi.fn(), isOurStars
   refundStarsPayment: mocks.refund, settleStarsPayment: mocks.settle }))
 vi.mock('./bot-screens', () => ({ getBotScreen: mocks.getBotScreen, getBotPaymentScreen: mocks.paymentScreen,
   getBotRetryScreen: mocks.retryScreen, getBotAbandonReplyScreen: mocks.abandonReplyScreen,
-  getBotDeviceAddonScreen: mocks.deviceAddonScreen, validateBotPromoCode: mocks.validatePromo }))
+  getBotDeviceAddonScreen: mocks.deviceAddonScreen, getBotScreenInput: mocks.screenInput,
+  validateBotPromoCode: mocks.validatePromo }))
 vi.mock('./rich-screens', () => ({ botScreens: [],
   buildStarsInvoiceScreen: vi.fn(() => '<h3>⭐ Счёт на оплату</h3>'),
-  buildSbpInvoiceScreen: vi.fn(() => '<h3>🏦 Счёт СБП готов</h3>') }))
+  buildSbpInvoiceScreen: vi.fn(() => '<h3>🏦 Счёт СБП готов</h3>'),
+  buildRichConnectionGuide: mocks.connectionGuide, buildRichConnectionCheck: mocks.connectionCheck }))
+vi.mock('@/lib/vpn-connection-sync', () => ({ refreshUserVpnConnection: mocks.refreshConnection }))
 vi.mock('./channel-referrals', () => ({ claimChannelReward: vi.fn(), channelGate: vi.fn(async () => null) }))
 vi.mock('@/lib/prisma', () => ({ prisma: {
   user: { findUnique: mocks.findUser, findFirst: mocks.findFirstUser, updateMany: mocks.updateManyUser },
@@ -54,6 +58,10 @@ describe('Telegram bot Stars checkout', () => {
     mocks.updatePayment.mockResolvedValue({})
     mocks.yookassaConfigured.mockResolvedValue(true)
     mocks.validatePromo.mockResolvedValue(null)
+    mocks.screenInput.mockResolvedValue({ screen: 'connect', overview: {}, appUrl: 'https://cabinet.example.test/miniapp' })
+    mocks.connectionGuide.mockReturnValue('<h3>Инструкция Android</h3>')
+    mocks.connectionCheck.mockReturnValue('<h3>Проверка подключения</h3>')
+    mocks.refreshConnection.mockResolvedValue({ updated: true })
     mocks.findFirstUser.mockResolvedValue(null)
     mocks.updateManyUser.mockResolvedValue({ count: 1 })
     mocks.settle.mockResolvedValue({ alreadySettled: false })
@@ -102,6 +110,25 @@ describe('Telegram bot Stars checkout', () => {
       data: 'avp:sbpp:plan-1:SALE10', message: { message_id: 10, chat: { id: 123, type: 'private' } } } })
     const request = mocks.checkout.mock.calls[0]?.[0] as Request
     expect(await request.json()).toMatchObject({ provider: 'YOOKASSA', promoCode: 'SALE10' })
+  })
+
+  it('opens the selected platform guide in the bot chat', async () => {
+    await handleMiniAppUpdate({ update_id: 11, callback_query: { id: 'connect-android', from: { id: 123 },
+      data: 'avp:conn:android', message: { message_id: 11, chat: { id: 123, type: 'private' } } } })
+    expect(mocks.connectionGuide).toHaveBeenCalledWith(expect.objectContaining({ screen: 'connect' }), 'android')
+    expect(mocks.refreshConnection).not.toHaveBeenCalled()
+    expect(mocks.botCall).toHaveBeenCalledWith('editMessageText', expect.objectContaining({
+      rich_message: { html: '<h3>Инструкция Android</h3>' },
+    }))
+  })
+
+  it('checks first connection against the panel before showing success', async () => {
+    mocks.findUser.mockResolvedValueOnce({ id: 'account-1', vpnFirstConnectedAt: null })
+      .mockResolvedValueOnce({ vpnFirstConnectedAt: new Date('2026-12-14T12:00:00Z') })
+    await handleMiniAppUpdate({ update_id: 12, callback_query: { id: 'connect-check', from: { id: 123 },
+      data: 'avp:conn:check:android', message: { message_id: 12, chat: { id: 123, type: 'private' } } } })
+    expect(mocks.refreshConnection).toHaveBeenCalledWith('account-1')
+    expect(mocks.connectionCheck).toHaveBeenCalledWith(expect.anything(), 'android', true, false)
   })
 
   it('sends the existing invoice link if Telegram cannot deliver an invoice message', async () => {

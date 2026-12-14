@@ -6,7 +6,7 @@ import { miniAppUrl } from './config'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getBotAbandonReplyScreen, getBotAdminThreadScreen, getBotAdminTicketsScreen, getBotBroadcastThemesScreen, getBotDeviceAddonScreen, getBotPaymentScreen, getBotPlansPromoScreen, getBotRetryScreen, getBotScreen, getBotScreenInput, getBotSupportThreadScreen, validateBotPromoCode } from './bot-screens'
-import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildSpinResultScreen, buildSbpInvoiceScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotScreen } from './rich-screens'
+import { botScreens, buildAdminAssignScreen, buildAdminTemplatesScreen, buildAutoRenewalOffConfirm, buildBroadcastPreviewScreen, buildBroadcastPromptScreen, buildBroadcastSentScreen, buildChannelGateScreen, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichConnectionCheck, buildRichConnectionGuide, buildSpinResultScreen, buildSbpInvoiceScreen, buildStarsInvoiceScreen, toBotSpinResult, buildSupportCategoryScreen, buildSupportPromptScreen, buildWhatsNewScreen, type BotConnectPlatform, type BotScreen } from './rich-screens'
 import { broadcastThemeView, createBotBroadcast, extractBroadcastButton, findBroadcastTheme, parseBroadcastDraft, serializeBroadcastDraft, validateBroadcastText, type BroadcastDraft } from './broadcast-bot'
 import { channelGate, claimChannelReward } from './channel-referrals'
 import { unbindUserDevice } from '@/lib/device-unbind'
@@ -28,6 +28,7 @@ import { buildSupportAttachment, SUPPORT_ATTACHMENT_MAX_SIZE, SupportAttachmentE
 import { disableAutoRenewal } from '@/lib/auto-renewal'
 import { logWarn } from '@/lib/logger'
 import { upsertTelegramUser } from '@/lib/telegram-miniapp-login'
+import { refreshUserVpnConnection } from '@/lib/vpn-connection-sync'
 import { recordReferralVisit } from '@/lib/referral-attribution'
 import { grantWelcomeTrialOnLogin } from '@/lib/welcome-trial'
 import { parseAcquisitionSource, recordAcquisitionSource } from '@/lib/acquisition-source'
@@ -318,6 +319,38 @@ export async function handleMiniAppUpdate(update: z.infer<typeof telegramUpdateS
     if (action.startsWith('promo:')) {
       const html = await getBotPlansPromoScreen(callback.from.id, action.slice(6))
       await displayCallbackScreen(callback.from.id, callback.message.message_id, html, miniAppUrl())
+      return
+    }
+    if (action.startsWith('conn:')) {
+      const check = action.startsWith('conn:check:')
+      const platform = action.slice(check ? 11 : 5)
+      if (!(['ios', 'android', 'windows', 'macos'] as string[]).includes(platform)) return
+      const selected = platform as BotConnectPlatform
+      const input = await getBotScreenInput(callback.from.id, 'connect')
+      if (!check) {
+        await displayCallbackScreen(callback.from.id, callback.message.message_id,
+          buildRichConnectionGuide(input, selected), miniAppUrl())
+        return
+      }
+      const account = await prisma.user.findUnique({ where: { telegramId: BigInt(callback.from.id) },
+        select: { id: true, vpnFirstConnectedAt: true } })
+      if (!account) {
+        await displayCallbackScreen(callback.from.id, callback.message.message_id,
+          await getBotScreen(callback.from.id, 'home', 'Сначала войдите через Telegram'), miniAppUrl())
+        return
+      }
+      let connected = Boolean(account.vpnFirstConnectedAt)
+      let limitedCheck = false
+      if (!connected) {
+        const limited = await rateLimitKey(`bot-connection-check:${createHash('sha256').update(String(callback.from.id)).digest('hex')}`, 5, 60_000)
+        if (limited.ok) {
+          await refreshUserVpnConnection(account.id)
+          const updated = await prisma.user.findUnique({ where: { id: account.id }, select: { vpnFirstConnectedAt: true } })
+          connected = Boolean(updated?.vpnFirstConnectedAt)
+        } else limitedCheck = true
+      }
+      await displayCallbackScreen(callback.from.id, callback.message.message_id,
+        buildRichConnectionCheck(input, selected, connected, limitedCheck), miniAppUrl())
       return
     }
     if (action.startsWith('dev:')) {

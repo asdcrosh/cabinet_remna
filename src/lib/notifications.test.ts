@@ -67,6 +67,8 @@ import {
   notifyRewardDeviceEnded,
   notifyDeviceLimitReached,
   notifyWhitelistRewardEnded,
+  notifyPaymentStuck,
+  notifyTrafficLimit,
 } from './notifications'
 import { deviceLimitOfferDedupeKey } from './device-limit-offers'
 
@@ -588,6 +590,7 @@ describe('notifyUser', () => {
       subscriptionId: 'subscription-1',
       expireAt: new Date('2026-08-25T12:00:00.000Z'),
       stage: 'grace_1d',
+      planId: 'plan-1',
       planName: 'Стандарт',
     })
 
@@ -606,6 +609,35 @@ describe('notifyUser', () => {
       'https://api.telegram.org/bottelegram-token/sendMessage',
       expect.objectContaining({ body: expect.stringContaining('Льготный период закончится через сутки') })
     )
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: expect.arrayContaining([{ label: '💎 Продлить подписку', data: 'avp:pay:plan-1' }]),
+    }))
+  })
+
+  it('lets the user check a delayed payment and contact support in the bot', async () => {
+    mocks.prisma.payment.findUnique.mockResolvedValue({ id: 'pay-1', userId: 'user-1', amountKopecks: 29_900,
+      provider: 'YOOKASSA', providerStatus: 'succeeded', externalPaymentId: 'external-1',
+      plan: { name: 'Стандарт' }, user: { name: 'User', email: 'user@example.test', telegramUsername: null } })
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: 'user-1', telegramId: 123n, email: null, name: 'User' })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    await notifyPaymentStuck('pay-1')
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: [{ label: '💳 Проверить платежи', data: 'avp:billing' },
+        { label: '🛟 Написать в поддержку', data: 'avp:sup:new' }],
+    }))
+  })
+
+  it('opens subscription and plans from the traffic warning', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: 'user-1', telegramId: 123n, email: null, name: 'User' })
+    mocks.prisma.notificationLog.createMany.mockResolvedValue({ count: 1 })
+    mocks.prisma.userNotification.createMany.mockResolvedValue({ count: 1 })
+    await notifyTrafficLimit({ userId: 'user-1', subscriptionId: 'sub-1', stage: '95',
+      usedBytes: 95n, limitBytes: 100n })
+    expect(broadcastBotMock.sendBroadcastBotMessage).toHaveBeenCalledWith(123, expect.objectContaining({
+      buttons: [{ label: '📊 Моя подписка', data: 'avp:subscription' },
+        { label: '💎 Посмотреть тарифы', data: 'avp:plans' }],
+    }))
   })
 
   it('sends Telegram action button as Web App when requested', async () => {

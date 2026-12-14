@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichPaymentScreen, buildRichScreen, buildSbpInvoiceScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen, toBotSpinResult } from './rich-screens'
+import { buildAdminAssignScreen, buildAdminTemplatesScreen, buildAdminTicketsScreen, buildAutoRenewalOffConfirm, buildDeviceDeleteConfirm, buildDeviceScreen, buildRichConnectionCheck, buildRichConnectionGuide, buildRichPaymentScreen, buildRichScreen, buildSbpInvoiceScreen, buildSpinResultScreen, buildSupportCategoryScreen, buildSupportPromptScreen, buildSupportThreadScreen, toBotSpinResult } from './rich-screens'
 import { channelCampaign, isChannelMember, isChannelReference } from './channel-referrals'
 import { miniAppDemo } from './model'
 import { isMiniAppOwnedUpdate, isPaymentUpdate, isUnsupportedPaymentUpdate, isUnsupportedCallback, telegramUpdateSchema, validWebhookSecret } from './bot'
@@ -237,6 +237,20 @@ describe('Telegram Mini App boundaries', () => {
     expect(connect).toContain('type="copy_text"')
     expect(connect).toContain('https://panel.example.test/sub/abc123')
     expect(connect).not.toContain('type="web_app"')
+    expect(connect).toContain('avp:conn:ios')
+    expect(connect).toContain('avp:conn:android')
+    const guide = buildRichConnectionGuide({ screen: 'connect', overview: miniAppDemo, appUrl,
+      connectUrl: 'https://panel.example.test/sub/abc123' }, 'android')
+    expect(guide).toContain('Установить INCY')
+    expect(guide).toContain('type="copy_text"')
+    expect(guide).toContain('/open-app?url=incy%3A%2F%2Fimport%2F')
+    expect(guide).toContain('avp:conn:check:android')
+    expect(buildRichConnectionGuide({ screen: 'connect', overview: miniAppDemo, appUrl,
+      connectUrl: 'https://panel.example.test/sub/abc123' }, 'ios')).toContain('Установить Rabbit Hole')
+    expect(buildRichConnectionCheck({ screen: 'connect', overview: miniAppDemo, appUrl }, 'android', false))
+      .toContain('Подключение пока не подтверждено')
+    expect(buildRichConnectionCheck({ screen: 'connect', overview: miniAppDemo, appUrl }, 'android', true))
+      .toContain('Первое подключение подтверждено')
     const connectNoKey = buildRichScreen({ screen: 'connect', overview: { ...miniAppDemo, subscription: null }, appUrl })
     expect(connectNoKey).toContain('avp:plans')
     const confirm = buildAutoRenewalOffConfirm({ screen: 'billing', overview: miniAppDemo, appUrl })

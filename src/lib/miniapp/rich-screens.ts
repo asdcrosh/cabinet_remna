@@ -6,8 +6,11 @@ import type { ActiveDiscountView } from '@/lib/bonus-box-overview'
 import { autoRenewalTermsLine, getCheckoutActions } from '@/lib/checkout-actions'
 import { formatMonthlyHint, planMonthlyPriceKopecks, showsMonthlyPrice } from '@/lib/plan-showcase'
 import { calculateRenewalPricing } from '@/lib/renewal-pricing'
+import { buildRabbitHoleLink } from '@/lib/rabbit-hole'
+import { VPN_APP_INSTALL_URLS } from '@/lib/vpn-app-links'
 
 export type BotScreen = 'home' | 'more' | 'subscription' | 'plans' | 'billing' | 'devices' | 'bonus' | 'promos' | 'notifications' | 'referrals' | 'support' | 'connect' | 'settings' | 'admin'
+export type BotConnectPlatform = 'ios' | 'android' | 'windows' | 'macos'
 export const botScreens: BotScreen[] = ['home', 'more', 'subscription', 'plans', 'billing', 'devices', 'bonus', 'promos', 'notifications', 'referrals', 'support', 'connect', 'settings', 'admin']
 export type BotDevice = { id: string; title: string; platform: string }
 export type BotSpinResult = { prizeTitle: string; prizeDescription: string | null; promoCode: string | null; promoCodeExpiresAt: string | null; remainingAttempts: number; discountText?: string | null }
@@ -176,19 +179,18 @@ export function buildRichScreen(input: RichScreenInput) {
       break
     }
     case 'connect': {
-      parts.push('<p><b>1. Скопируйте ссылку подписки</b></p>')
-      if (input.connectUrl) {
-        parts.push(row(copyBtn('📋 Скопировать ссылку подписки', input.connectUrl)),
-          '<p>Ссылка персональная — не пересылайте её и не публикуйте: по ней любой получит ваш доступ.</p>')
-      } else if (sub?.usable) {
-        parts.push('<p>Не удалось получить ссылку. Нажмите «Обновить» или попробуйте позже.</p>')
-      } else {
-        parts.push('<p>Ссылка появится после оформления подписки.</p>', row(cb('💎 Выбрать тариф', 'plans', 'success')))
+      if (!sub?.usable) {
+        parts.push('<p>Сначала оформите подписку — после этого появится ключ для подключения.</p>',
+          row(cb('💎 Выбрать тариф', 'plans', 'success')))
+        break
       }
-      parts.push('<p><b>2. Добавьте её в приложение</b></p>',
-        '<p>iPhone / Mac — <b>Rabbit Hole</b><br>Android — <b>INCY</b><br>Windows — <b>HAPP</b></p>',
-        '<p>Выберите «Добавить подписку» и вставьте ссылку из буфера обмена.</p>',
-        '<p><b>3. Включите VPN</b></p><p>После импорта нажмите «Подключить» в VPN-клиенте.</p>')
+      parts.push('<p>На каком устройстве хотите включить VPN?</p>',
+        row(cb('📱 iPhone / iPad', 'conn:ios'), cb('🤖 Android', 'conn:android')),
+        row(cb('💻 Windows', 'conn:windows'), cb('🖥 Mac', 'conn:macos')))
+      if (input.connectUrl) parts.push(row(copyBtn('📋 Просто скопировать ключ', input.connectUrl)),
+        '<p>Ключ персональный — не пересылайте его другим.</p>')
+      else parts.push('<p>Ключ пока недоступен. Обновите экран или напишите в поддержку.</p>',
+        row(cb('🔄 Обновить', 'connect'), cb('🛟 Поддержка', 'sup:new')))
       break
     }
     case 'bonus': {
@@ -316,9 +318,9 @@ export function buildWhatsNewScreen(input: RichScreenInput) {
   const parts = [brandHeader(input.bannerUrl, input.brandName), '<p><b>⚡️ Обновление: всё главное — прямо в боте</b></p>',
     '<p>Больше не нужно заходить в кабинет за каждой мелочью. Самое нужное делается прямо в чате — быстро и в пару тапов:</p>',
     table([
-      ['💳 Оплата', 'Stars в Telegram, карта и СБП в веб-кабинете'],
+      ['💳 Оплата', 'Stars и СБП прямо из бота'],
       ['🛟 Поддержка', 'Обращение и переписка — как обычный чат'],
-      ['🔌 Подключение', 'Ссылка подписки копируется в один тап'],
+      ['🔌 Подключение', 'Инструкция по устройству и проверка первого подключения'],
       ['⚙️ Настройки', 'Каналы уведомлений переключаются кнопками'],
       ['💰 Биллинг и бонусы', 'Автопродление и промокоды под рукой'],
     ]),
@@ -331,6 +333,59 @@ export function buildWhatsNewScreen(input: RichScreenInput) {
     parts.push('<p>Войдите через Telegram, чтобы бот показал вашу подписку.</p>',
       row(cb('🏠 На главную', 'home', 'success')))
   }
+  return parts.join('')
+}
+
+export function buildRichConnectionGuide(input: RichScreenInput, platform: BotConnectPlatform) {
+  const sub = input.overview?.subscription
+  if (!sub?.usable) return buildRichScreen({ ...input, screen: 'connect' })
+  const details = {
+    ios: { device: 'iPhone / iPad', app: 'Rabbit Hole', installUrl: VPN_APP_INSTALL_URLS.rabbitHole,
+      step: 'В Rabbit Hole откройте Configs, нажмите «+» и добавьте подписку. Затем выберите сервер и включите VPN.' },
+    android: { device: 'Android', app: 'INCY', installUrl: VPN_APP_INSTALL_URLS.incy,
+      step: 'В INCY добавьте подписку из буфера обмена, выберите сервер и включите VPN.' },
+    windows: { device: 'Windows', app: 'HAPP', installUrl: VPN_APP_INSTALL_URLS.happ,
+      step: 'В HAPP добавьте подписку из буфера обмена, выберите сервер и включите VPN.' },
+    macos: { device: 'Mac', app: 'Rabbit Hole', installUrl: VPN_APP_INSTALL_URLS.rabbitHole,
+      step: 'В Rabbit Hole откройте Configs, нажмите «+» и добавьте подписку. Затем выберите сервер и включите VPN.' },
+  }[platform]
+  const parts = [brandHeader(input.bannerUrl, input.brandName),
+    `<p><b>🔌 Подключение · ${details.device}</b></p>`,
+    `<p><b>1. Установите ${details.app}</b></p>`, row(urlBtn(`⬇️ Установить ${details.app}`, details.installUrl))]
+  if (!input.connectUrl) {
+    parts.push('<p>Ключ пока недоступен. Обновите экран или напишите в поддержку.</p>',
+      row(cb('🔄 Обновить', `conn:${platform}`), cb('🛟 Поддержка', 'sup:new')),
+      row(cb('← Другое устройство', 'connect')))
+    return parts.join('')
+  }
+  const target = platform === 'android' ? `incy://import/${input.connectUrl}`
+    : platform === 'windows' ? `happ://add/${input.connectUrl}`
+    : buildRabbitHoleLink(input.connectUrl)
+  const bridge = new URL('/open-app', input.appUrl)
+  bridge.searchParams.set('url', target)
+  bridge.searchParams.set('app', details.app)
+  parts.push('<p><b>2. Добавьте подписку</b></p>',
+    row(urlBtn(`↗️ Добавить в ${details.app}`, bridge.toString())),
+    row(copyBtn('📋 Скопировать ключ', input.connectUrl)),
+    '<p>Если приложение не открылось автоматически, скопируйте ключ и добавьте его вручную. Не пересылайте ключ другим.</p>',
+    '<p><b>3. Включите VPN</b></p>', `<p>${details.step}</p>`,
+    row(cb('✅ Проверить первое подключение', `conn:check:${platform}`, 'success')),
+    row(cb('🛟 Не получилось', 'sup:new'), cb('← Другое устройство', 'connect')))
+  return parts.join('')
+}
+
+export function buildRichConnectionCheck(input: RichScreenInput, platform: BotConnectPlatform, connected: boolean, limited = false) {
+  const parts = [brandHeader(input.bannerUrl, input.brandName),
+    connected ? '<p><b>✅ Первое подключение подтверждено</b></p>'
+      : limited ? '<p><b>⏳ Повторите проверку через минуту</b></p>'
+        : '<p><b>⏳ Подключение пока не подтверждено</b></p>',
+    connected
+      ? '<p>Панель зафиксировала подключение VPN. Это не проверка текущей скорости или доступности сети.</p>'
+      : limited ? '<p>Вы уже несколько раз проверили подключение. Подождите минуту и попробуйте снова.</p>'
+        : '<p>Включите VPN в приложении и попробуйте ещё раз через минуту. Если не выходит — напишите в поддержку.</p>',
+    row(connected ? cb('📱 Мои устройства', 'devices', 'success')
+      : cb('🔄 Проверить ещё раз', `conn:check:${platform}`, 'success')),
+    row(cb('← К инструкции', `conn:${platform}`), cb('🛟 Поддержка', 'sup:new'))]
   return parts.join('')
 }
 

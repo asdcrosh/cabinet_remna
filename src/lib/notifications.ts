@@ -772,7 +772,7 @@ export async function notifyPaymentStuck(paymentId: string, reason = 'Платё
   })
   if (!payment) return
 
-  const body = `${reason} Если доступ не появился, напишите в поддержку из кабинета.`
+  const body = `${reason} Если доступ не появился, напишите в поддержку.`
   await notifyUser({
     userId: payment.userId,
     type: 'PAYMENT_STUCK',
@@ -782,6 +782,10 @@ export async function notifyPaymentStuck(paymentId: string, reason = 'Платё
     actionHref: '/dashboard/support',
     actionLabel: 'Написать в поддержку',
     telegramText: [`<b>Платёж в проверке</b>`, escapeTelegram(body)].join('\n'),
+    telegramBotButtons: [
+      { label: '💳 Проверить платежи', data: 'avp:billing' },
+      { label: '🛟 Написать в поддержку', data: 'avp:sup:new' },
+    ],
     emailSubject: `Платёж в проверке — ${getBrandName()}`,
     emailText: `${body}\n\nПоддержка: ${getAppUrl()}/dashboard/support`,
     emailHtml: renderNotificationEmail({
@@ -930,6 +934,7 @@ export async function notifySubscriptionExpiring(input: {
   subscriptionId: string
   expireAt: Date
   stage: '3d' | '1d' | 'grace_1d' | 'expired'
+  planId?: string | null
   planName?: string | null
 }) {
   const plan = input.planName ? ` «${input.planName}»` : ''
@@ -944,6 +949,7 @@ export async function notifySubscriptionExpiring(input: {
     ? `Подписка${plan} закончилась ${formatDate(input.expireAt)}. Продлите её, чтобы вернуть доступ.`
     : `Подписка${plan} закончится ${input.stage === '3d' ? 'через 3 дня' : 'через сутки'}, ${formatDate(input.expireAt)}.`
   const expiryKey = input.expireAt.toISOString()
+  const payAction = input.planId ? `avp:pay:${input.planId}` : null
   await notifyUser({
     userId: input.userId,
     type: 'SUBSCRIPTION_EXPIRING',
@@ -953,6 +959,10 @@ export async function notifySubscriptionExpiring(input: {
     actionHref: RENEW_PATH,
     actionLabel: 'Продлить',
     telegramText: [`<b>${title}</b>`, escapeTelegram(body)].join('\n'),
+    telegramBotButtons: [
+      { label: '💎 Продлить подписку', data: payAction && payAction.length <= 64 ? payAction : 'avp:plans' },
+      { label: '🛟 Нужна помощь', data: 'avp:sup:new' },
+    ],
     telegramActionUrl: `${getAppUrl()}${RENEW_PATH}`,
     telegramActionLabel: 'Продлить',
     telegramActionOpenInTelegram: true,
@@ -1124,7 +1134,7 @@ export async function notifySubscriptionTerminated(input: {
   const body = adminRemoval
     ? 'Доступ остановлен на всех устройствах. Профиль сохранён, его можно активировать снова. Если это произошло неожиданно, напишите в поддержку.'
     : userRemoval
-      ? 'Доступ остановлен на всех устройствах. Профиль сохранён, новый тариф можно выбрать в кабинете.'
+      ? 'Доступ остановлен на всех устройствах. Профиль сохранён, новый тариф можно выбрать снова.'
       : input.source === 'PLATEGA_CHARGEBACK'
         ? 'Платёж был возвращён или оспорен, поэтому доступ остановлен. Профиль подключения сохранён.'
         : 'Возврат платежа подтверждён, поэтому доступ остановлен. Профиль подключения сохранён.'
@@ -1141,6 +1151,10 @@ export async function notifySubscriptionTerminated(input: {
     actionHref,
     actionLabel,
     telegramText: [`<b>${escapeTelegram(title)}</b>`, escapeTelegram(body)].join('\n'),
+    telegramBotButtons: adminRemoval
+      ? [{ label: '🛟 Написать в поддержку', data: 'avp:sup:new' }]
+      : [{ label: '💎 Выбрать тариф', data: 'avp:plans' },
+        { label: '🛟 Нужна помощь', data: 'avp:sup:new' }],
     telegramActionUrl: actionUrl,
     telegramActionLabel: actionLabel,
     telegramActionOpenInTelegram: true,
@@ -1177,6 +1191,10 @@ export async function notifyTrafficLimit(input: {
     actionHref: '/dashboard/subscription',
     actionLabel: 'Открыть подписку',
     telegramText: [`<b>Трафик подходит к лимиту</b>`, escapeTelegram(body)].join('\n'),
+    telegramBotButtons: [
+      { label: '📊 Моя подписка', data: 'avp:subscription' },
+      { label: '💎 Посмотреть тарифы', data: 'avp:plans' },
+    ],
     emailSubject: `Трафик подходит к лимиту — ${getBrandName()}`,
     emailText: `${body}\n\nОткрыть подписку: ${getAppUrl()}/dashboard/subscription`,
     emailHtml: renderNotificationEmail({

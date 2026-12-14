@@ -72,6 +72,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
       select: {
         id: true,
         userId: true,
+        planId: true,
         graceExpireAt: true,
         plan: { select: { name: true } },
       },
@@ -103,6 +104,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
       subscriptionId: subscription.id,
       expireAt: subscription.expireAt,
       stage: leftMs <= DAY_MS ? '1d' : '3d',
+      planId: subscription.planId,
       planName: subscription.plan?.name,
     })
     sent += 1
@@ -116,6 +118,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
       subscriptionId: subscription.id,
       expireAt: subscription.graceExpireAt,
       stage: 'grace_1d',
+      planId: subscription.planId,
       planName: subscription.plan?.name,
     })
     sent += 1
@@ -129,6 +132,7 @@ export async function reconcileSubscriptionExpiryNotifications(options?: {
       subscriptionId: subscription.id,
       expireAt: subscription.expireAt,
       stage: 'expired',
+      planId: subscription.planId,
       planName: subscription.plan?.name,
     })
     sent += 1
