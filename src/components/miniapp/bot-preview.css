@@ -24,7 +24,7 @@
 .rich-body tg-button-row { display: flex; gap: 8px; margin: 9px 0; }
 .rich-body tg-button { display: grid; flex: 1; min-height: 42px; place-items: center; padding: 8px; border-radius: 20px; background: #2782ca; color: #fff; text-align: center; font-weight: 700; font-size: 13px; cursor: pointer; }
 .rich-body tg-button[style="success"] { background: #4aab78; }
-.rich-body tg-button[style="link"] { min-height: 32px; border-radius: 6px; background: transparent; color: #247bc2; font-weight: 600; }
+.rich-body tg-button[style="link"] { min-height: 42px; border-radius: 20px; background: #e8e8ec; color: #111827; font-weight: 600; }
 .chat-composer { padding: 16px 21px; background: #f9fbfe; color: #a0acbb; font-size: 13px; }
 @media (max-width: 780px) { .bot-preview { display: block; padding: 16px 10px; } .bot-preview aside { max-width: 540px; margin: auto; padding: 0 10px 18px; } .bot-preview aside h1 { margin: 10px 0; font-size: 27px; } .bot-preview aside p { display: none; } .bot-preview aside a { margin: 0 0 7px; } .chat-frame { max-width: 570px; margin: auto; } }
 @media (max-width: 390px) { .chat-frame { border-width: 4px; } .chat-body { padding: 12px 10px; } .rich-body { padding: 0 13px 13px; } .rich-body img { width: calc(100% + 26px); margin: 0 -13px 14px; } }

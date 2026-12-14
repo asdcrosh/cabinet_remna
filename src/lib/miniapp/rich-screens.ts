@@ -60,7 +60,7 @@ export type RichScreenInput = {
   notice?: string
 }
 const titles: Record<BotScreen, string> = {
-  home: 'Главная', more: 'Ещё', subscription: 'Моя подписка', plans: 'Тарифы', billing: 'Платежи', devices: 'Устройства',
+  home: 'Главная', more: 'Все функции', subscription: 'Моя подписка', plans: 'Тарифы', billing: 'Платежи', devices: 'Устройства',
   bonus: '🎁 Бонусы', promos: '🏷 Промокоды', notifications: '🔔 Уведомления', referrals: '🤝 Пригласить друга', support: '🛟 Поддержка',
   connect: '🔌 Подключение', settings: '⚙️ Настройки', admin: '🛠 Управление сервисом',
 }
@@ -111,14 +111,18 @@ export function buildRichScreen(input: RichScreenInput) {
       if (sub?.rewardDeviceLine) parts.push(`<p>🎁 ${escape(sub.rewardDeviceLine)}</p>`)
       if (!sub) parts.push('<p>Оформите подписку, чтобы получить персональную ссылку для подключения.</p>')
       parts.push(row(cb(sub?.usable ? 'Подключить VPN  →' : 'Выбрать тариф  →', sub?.usable ? 'connect' : 'plans')))
-      if (input.screen === 'home') parts.push('<p><b>Разделы</b></p>',
-        row(cb('Тарифы', 'plans', 'link'), cb('Устройства', 'devices', 'link')),
-        row(cb('Платежи', 'billing', 'link'), cb('Ещё', 'more', 'link')))
+      if (input.screen === 'home') parts.push(
+        row(cb(sub?.usable ? 'Тарифы и продление' : 'Как подключиться', sub?.usable ? 'plans' : 'connect', 'link'),
+          cb('Мои устройства', 'devices', 'link')),
+        row(cb('История оплат', 'billing', 'link'),
+          ...(data.support ? [cb('Поддержка', 'support', 'link')] : [cb('Все функции', 'more', 'link')])),
+        ...(data.support ? [row(cb('Все функции  →', 'more', 'link'))] : []))
       break
     case 'more':
-      parts.push(row(cb('Бонусы', 'bonus', 'link'), ...(data.support ? [cb('Поддержка', 'support', 'link')] : [])),
-        row(cb('Подписка', 'subscription', 'link'), cb('Уведомления', 'notifications', 'link')),
-        row(cb('Промокоды', 'promos', 'link'), ...(data.referrals ? [cb('Пригласить друга', 'referrals', 'link')] : [])),
+      parts.push(row(cb('Моя подписка', 'subscription', 'link'), cb('Уведомления', 'notifications', 'link')),
+        row(cb('Бонусы', 'bonus', 'link'), cb('Промокоды', 'promos', 'link')),
+        ...(data.referrals || data.support ? [row(...(data.referrals ? [cb('Пригласить друга', 'referrals', 'link')] : []),
+          ...(data.support ? [cb('Поддержка', 'support', 'link')] : []))] : []),
         row(cb('Настройки', 'settings', 'link'), ...(input.admin ? [cb('Управление', 'admin', 'link')] : [])))
       break
     case 'plans': {
